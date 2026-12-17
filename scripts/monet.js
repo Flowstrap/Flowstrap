@@ -18,9 +18,25 @@ window.FlowstrapMonet = (function () {
     return [Math.round(hue), Math.round(s * 100), Math.round(l * 100)];
   }
 
+  function rgbToHex(color) {
+    if (!color) return '';
+    if (color.startsWith('#')) return color.toUpperCase();
+    const match = color.match(/rgba?\((\d+)[,\s]+(\d+)[,\s]+(\d+)/i);
+    if (!match) return color;
+    const hex = n => Number(n).toString(16).padStart(2, '0').toUpperCase();
+    return `#${hex(match[1])}${hex(match[2])}${hex(match[3])}`;
+  }
+
   function apply(seedHex, scheme, variant) {
-    const [h, sat] = hexToHsl(seedHex);
     const isDark = scheme !== 'light';
+    document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+
+    // When <m3e-theme> is defined, official Material Color Utilities HCT tokens
+    // (--md-sys-color-*) drive the entire UI via CSS variable binding in tokens.css.
+    // Only compute fallback HSL tokens when <m3e-theme> has not hydrated.
+    if (customElements.get('m3e-theme')) return;
+
+    const [h, sat] = hexToHsl(seedHex);
     const isMono = variant === 'monochrome';
     const boost = variant === 'vibrant' ? 1.25 : variant === 'expressive' ? 1.15 : 1;
     const pSat = isMono ? 0 : Math.min(92, Math.max(40, Math.round(sat * boost)));
@@ -53,7 +69,13 @@ window.FlowstrapMonet = (function () {
       '--sys-tertiary': hsl(tHue, tSat, 78),
       '--sys-on-tertiary': hsl(tHue, tSat, 18),
       '--sys-tertiary-container': hsl(tHue, tSat, 27),
-      '--sys-on-tertiary-container': hsl(tHue, tSat, 92)
+      '--sys-on-tertiary-container': hsl(tHue, tSat, 92),
+      '--sys-error': '#ffb4ab',
+      '--sys-on-error': '#690005',
+      '--sys-error-container': '#93000a',
+      '--sys-on-error-container': '#ffdad6',
+      '--sys-inverse-surface': '#e0e3e5',
+      '--sys-inverse-on-surface': '#2b3133'
     } : {
       '--sys-surface': hsl(h, nSat + 8, 97),
       '--sys-surface-container-lowest': '#ffffff',
@@ -76,13 +98,23 @@ window.FlowstrapMonet = (function () {
       '--sys-tertiary': hsl(tHue, tSat, 38),
       '--sys-on-tertiary': '#ffffff',
       '--sys-tertiary-container': hsl(tHue, tSat + 10, 87),
-      '--sys-on-tertiary-container': hsl(tHue, tSat, 15)
+      '--sys-on-tertiary-container': hsl(tHue, tSat, 15),
+      '--sys-error': '#ba1a1a',
+      '--sys-on-error': '#ffffff',
+      '--sys-error-container': '#ffdad6',
+      '--sys-on-error-container': '#410002',
+      '--sys-inverse-surface': '#2b3133',
+      '--sys-inverse-on-surface': '#edf1f3'
     };
 
     const root = document.documentElement;
     Object.entries(tokens).forEach(([k, v]) => root.style.setProperty(k, v));
-    document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
   }
 
-  return { apply };
+  function readComputedHex(el, prop) {
+    if (!el) return '';
+    return rgbToHex(getComputedStyle(el).getPropertyValue(prop).trim());
+  }
+
+  return { apply, readComputedHex };
 })();

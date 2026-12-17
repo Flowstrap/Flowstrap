@@ -8,7 +8,7 @@
 
   /* Official Material 3 Expressive Spring Motion */
   --m3e-spring-spatial: cubic-bezier(0.38, 1.21, 0.22, 1);
-  --m3e-spring-fast: cubic-bezier(0.34, 1.32, 0.26, 1);
+  --m3e-spring-fast: cubic-bezier(0.42, 1.67, 0.21, 0.9);
   --m3e-spring-effects: cubic-bezier(0.31, 0.94, 0.34, 1);
 
   /* Official Material 3 Expressive Corner Radius Tokens */
@@ -22,7 +22,7 @@
   --shape-xxl: 48px;
   --shape-full: 9999px;
 
-  /* Monet Dynamic Color Roles (updated live by <m3e-theme> + scripts/monet.js) */
+  /* Pre-hydration fallback palette */
   --sys-surface: #0e1416;
   --sys-surface-container-lowest: #090f11;
   --sys-surface-container-low: #151c1e;
@@ -33,19 +33,59 @@
   --sys-on-surface-variant: #bec8cb;
   --sys-outline: #889296;
   --sys-outline-variant: #3f484b;
-
   --sys-primary: #5cd5ee;
   --sys-on-primary: #003640;
   --sys-primary-container: #004e5d;
   --sys-on-primary-container: #b5ebff;
-
   --sys-secondary: #b2cbd2;
   --sys-on-secondary: #1d343a;
   --sys-secondary-container: #334a50;
   --sys-on-secondary-container: #cee7ee;
-
   --sys-tertiary: #c1c3eb;
   --sys-on-tertiary: #2a2e4d;
   --sys-tertiary-container: #414465;
   --sys-on-tertiary-container: #e0e0ff;
+  --sys-error: #ffb4ab;
+  --sys-on-error: #690005;
+  --sys-error-container: #93000a;
+  --sys-on-error-container: #ffdad6;
+  --sys-inverse-surface: #e0e3e5;
+  --sys-inverse-on-surface: #2b3133;
+}
+
+/* Bind all layout surfaces directly to <m3e-theme>'s official Material Color Utilities HCT tokens */
+m3e-theme:defined {
+  --sys-surface: var(--md-sys-color-surface);
+  --sys-surface-container-lowest: var(--md-sys-color-surface-container-lowest);
+  --sys-surface-container-low: var(--md-sys-color-surface-container-low);
+  --sys-surface-container: var(--md-sys-color-surface-container);
+  --sys-surface-container-high: var(--md-sys-color-surface-container-high);
+  --sys-surface-container-highest: var(--md-sys-color-surface-container-highest);
+  --sys-on-surface: var(--md-sys-color-on-surface);
+  --sys-on-surface-variant: var(--md-sys-color-on-surface-variant);
+  --sys-outline: var(--md-sys-color-outline);
+  --sys-outline-variant: var(--md-sys-color-outline-variant);
+
+  --sys-primary: var(--md-sys-color-primary);
+  --sys-on-primary: var(--md-sys-color-on-primary);
+  --sys-primary-container: var(--md-sys-color-primary-container);
+  --sys-on-primary-container: var(--md-sys-color-on-primary-container);
+
+  --sys-secondary: var(--md-sys-color-secondary);
+  --sys-on-secondary: var(--md-sys-color-on-secondary);
+  --sys-secondary-container: var(--md-sys-color-secondary-container);
+  --sys-on-secondary-container: var(--md-sys-color-on-secondary-container);
+
+  --sys-tertiary: var(--md-sys-color-tertiary);
+  --sys-on-tertiary: var(--md-sys-color-on-tertiary);
+  --sys-tertiary-container: var(--md-sys-color-tertiary-container);
+  --sys-on-tertiary-container: var(--md-sys-color-on-tertiary-container);
+
+  --sys-error: var(--md-sys-color-error);
+  --sys-on-error: var(--md-sys-color-on-error);
+  --sys-error-container: var(--md-sys-color-error-container);
+  --sys-on-error-container: var(--md-sys-color-on-error-container);
+
+  --sys-inverse-surface: var(--md-sys-color-inverse-surface);
+  --sys-inverse-on-surface: var(--md-sys-color-inverse-on-surface);
 }

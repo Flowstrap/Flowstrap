@@ -18,6 +18,34 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     deployment: '渠道与缓存'
   };
 
+  const CHANNEL_DESCRIPTIONS = {
+    LIVE: 'LIVE 为官方正式分支，日常游玩最稳定',
+    zlive: 'zlive 为预发布测试分支，略早于正式版推送更新',
+    zcanary: 'zcanary 为金丝雀实验分支，可能存在不稳定变更',
+    zintegration: 'zintegration 为内部集成分支，仅建议排查兼容性时使用'
+  };
+
+  const FALLBACK_ALLOWED_FLAGS = [
+    'DFIntCSGLevelOfDetailSwitchingDistance',
+    'DFIntCSGLevelOfDetailSwitchingDistanceL12',
+    'DFIntCSGLevelOfDetailSwitchingDistanceL23',
+    'DFIntCSGLevelOfDetailSwitchingDistanceL34',
+    'FFlagHandleAltEnterFullscreenManually',
+    'DFFlagTextureQualityOverrideEnabled',
+    'DFIntTextureQualityOverride',
+    'FIntDebugForceMSAASamples',
+    'DFFlagDisableDPIScale',
+    'FFlagDebugGraphicsPreferD3D11',
+    'FFlagDebugSkyGray',
+    'DFFlagDebugPauseVoxelizer',
+    'DFIntDebugFRMQualityLevelOverride',
+    'FIntFRMMaxGrassDistance',
+    'FIntFRMMinGrassDistance',
+    'FFlagDebugGraphicsPreferVulkan',
+    'FFlagDebugGraphicsPreferOpenGL',
+    'FIntGrassMovementReducedMotionFactor'
+  ];
+
   const DEFAULT_STATE = {
     activePage: 'home',
     sidebarCollapsed: false,
@@ -29,6 +57,7 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
       expressiveMotion: true,
       splashStyle: 'm3e'
     },
+    contrast: 'standard',
     integrations: {
       activityTracking: false,
       serverLocation: false,
@@ -50,6 +79,7 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     fastFlags: [],
     ffSearch: '',
     ffCategory: 'all',
+    modsSearch: '',
     font: 'Builder Sans',
     mods: [],
     deployment: {
@@ -58,7 +88,11 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     },
     cacheItems: [],
     recentGames: [],
-    capabilities: null
+    pinnedPlaces: [],
+    capabilities: null,
+    playerAllowedFlags: [...FALLBACK_ALLOWED_FLAGS],
+    playerAllowlistUpdatedAt: null,
+    lastUpdateInfo: null
   };
 
   const clone = obj => JSON.parse(JSON.stringify(obj));
@@ -67,10 +101,19 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
   let activityLabel = '';
   let clientStatus = { playerRunning: false, studioRunning: false };
   let launching = false;
+  let demoTimer = null;
   let revision = 0;
   let snackTimer = null;
   let activitySync = Promise.resolve();
   let activitySyncRevision = 0;
+
+  // Load local-only UI preferences (contrast & pinned places) safely
+  try {
+    const savedContrast = localStorage.getItem('flowstrap_contrast_v1');
+    if (['standard', 'medium', 'high'].includes(savedContrast)) state.contrast = savedContrast;
+    const savedPins = JSON.parse(localStorage.getItem('flowstrap_pinned_places_v1') || '[]');
+    if (Array.isArray(savedPins)) state.pinnedPlaces = savedPins.filter(p => p && /^\d+$/.test(String(p.id))).slice(0, 12);
+  } catch (_) {}
 
   /* Public bridge hooks for desktop backend integration (Tauri / Electron / WebView) */
   const handlers = {
@@ -117,18 +160,24 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
       });
       await listen('flowstrap:launch-result', event => finishLaunch(event.payload || {}));
       await listen('flowstrap:update-result', event => {
-        document.getElementById('menuCheckUpdate').disabled = false;
+        setUpdateButtonsDisabled(false);
         const payload = event.payload || {};
+        state.lastUpdateInfo = payload;
+        renderDeploymentStatus();
         showSnackbar(payload.message || '已完成版本检查', payload.updateAvailable ? 'cloud' : 'checkCircle');
       });
       await listen('flowstrap:update-error', event => {
-        document.getElementById('menuCheckUpdate').disabled = false;
-        showSnackbar(event.payload?.message || '更新检查失败', 'alert');
+        setUpdateButtonsDisabled(false);
+        const msg = event.payload?.message || '更新检查失败';
+        const line = document.getElementById('updateStatusLine');
+        if (line) line.textContent = msg;
+        showSnackbar(msg, 'alert');
       });
       await listen('flowstrap:allowlist-updated', event => {
         const payload = event.payload || {};
-        state.playerAllowedFlags = Array.isArray(payload.flags) ? payload.flags : [];
+        state.playerAllowedFlags = Array.isArray(payload.flags) && payload.flags.length ? payload.flags : [...FALLBACK_ALLOWED_FLAGS];
         state.playerAllowlistUpdatedAt = payload.updatedAt || null;
+        populateAllowlistDatalist();
         applyEngineCapabilities();
         renderFastFlags();
         updateKPIs();
@@ -149,6 +198,13 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     }
   };
 
+  function setUpdateButtonsDisabled(disabled) {
+    for (const id of ['menuCheckUpdate', 'checkUpdatePageBtn']) {
+      const el = document.getElementById(id);
+      if (el) el.disabled = disabled;
+    }
+  }
+
   function showStartupError(error) {
     state.desktopReady = false;
     document.querySelector('.app-shell').inert = false;
@@ -156,14 +212,16 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     document.getElementById('heroSubLine').textContent = String(error?.message || error);
     document.getElementById('topChannelText').textContent = '后端未就绪';
     for (const id of ['heroLaunchBtn', 'heroSplitToggle', 'saveConfigBtn', 'saveAndLaunchBtn', 'resetConfigBtn']) {
-      document.getElementById(id).disabled = true;
+      const el = document.getElementById(id);
+      if (el) el.disabled = true;
     }
   }
 
   function mergeMods(scanned) {
     const edits = new Map(state.mods.map(m => [m.id, m.enabled]));
     state.mods = scanned.map(m => ({ ...m, enabled: edits.get(m.id) ?? m.enabled }));
-    renderMods(); updateKPIs();
+    renderMods();
+    updateKPIs();
   }
 
   async function confirmAction(text) {
@@ -199,7 +257,6 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
         if (event === 'saveConfig') {
           showSnackbar('配置已保存');
         } else {
-          // The worker owns version resolution, installation and any local fallback.
           await tauri.call('launch', { request: payload });
           launchReserved = false;
         }
@@ -215,7 +272,7 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
         return true;
       }
       if (event === 'checkUpdate') {
-        document.getElementById('menuCheckUpdate').disabled = true;
+        setUpdateButtonsDisabled(true);
         showSnackbar('正在检查 Player 版本…', 'cloud');
         return await tauri.call('check_update', { channel: payload });
       }
@@ -228,7 +285,8 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
       }
       if (event === 'scanCache') {
         state.cacheItems = await tauri.call('scan_cache') || [];
-        renderCacheItems(); updateKPIs();
+        renderCacheItems();
+        updateKPIs();
         showSnackbar('缓存目录扫描完成');
         return state.cacheItems;
       }
@@ -236,7 +294,8 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
         if (!payload.length) { showSnackbar('请先选择要清理的缓存', 'alert'); return []; }
         if (!await confirmAction(`将删除以下目录中的文件，无法撤销：\n${payload.map(c => c.path).join('\n')}`)) return;
         state.cacheItems = await tauri.call('clean_cache', { ids: payload.map(c => c.id) }) || [];
-        renderCacheItems(); updateKPIs();
+        renderCacheItems();
+        updateKPIs();
         showSnackbar('已清理选中的缓存');
         return state.cacheItems;
       }
@@ -255,7 +314,7 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
       }
       throw new Error(`未知操作：${event}`);
     } catch (error) {
-      if (event === 'checkUpdate') document.getElementById('menuCheckUpdate').disabled = false;
+      if (event === 'checkUpdate') setUpdateButtonsDisabled(false);
       if (event === 'stopLaunch' && String(error?.message || error).includes('已提交')) {
         document.getElementById('launchStepLabel').textContent = '启动已提交';
         document.getElementById('launchSubStatus').textContent = '客户端已进入启动流程，无法撤回。';
@@ -266,21 +325,28 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
       if (event === 'launch') {
         if (launchReserved) await tauri.call('abort_launch').catch(() => {});
         finishLaunch({ mode: payload?.mode, error: error?.message || String(error) });
+      } else {
+        showSnackbar(error?.message || String(error), 'alert');
       }
-      else showSnackbar(error?.message || String(error), 'alert');
       return null;
     }
   }
 
   function applyBackendSnapshot(backend) {
     if (!backend) return;
+    const savedContrast = state.contrast;
+    const savedPins = state.pinnedPlaces;
     if (backend.config) state = hydrateState(backend.config);
+    state.contrast = savedContrast;
+    state.pinnedPlaces = savedPins;
     state.recentGames = Array.isArray(backend.recentGames) ? backend.recentGames : state.recentGames;
     state.mods = Array.isArray(backend.mods) ? backend.mods : state.mods;
     state.cacheItems = Array.isArray(backend.cacheItems) ? backend.cacheItems : state.cacheItems;
     state.desktopReady = true;
     state.capabilities = backend.capabilities || null;
-    state.playerAllowedFlags = backend.playerAllowedFlags || [];
+    state.playerAllowedFlags = Array.isArray(backend.playerAllowedFlags) && backend.playerAllowedFlags.length
+      ? backend.playerAllowedFlags
+      : [...FALLBACK_ALLOWED_FLAGS];
     state.playerAllowlistUpdatedAt = backend.playerAllowlistUpdatedAt || null;
     initRender();
   }
@@ -288,8 +354,10 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
   function applyIntegrationCapabilities() {
     for (const id of ['swActivityTracking', 'swServerLocation', 'swDiscordRpc', 'swDiscordJoin', 'swMultiInstance']) {
       const control = document.getElementById(id);
-      control.disabled = false;
-      control.removeAttribute('title');
+      if (control) {
+        control.disabled = false;
+        control.removeAttribute('title');
+      }
     }
   }
 
@@ -297,9 +365,9 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     const allowed = new Set(state.playerAllowedFlags || []);
     const allowlistDate = state.playerAllowlistUpdatedAt
       ? new Date(state.playerAllowlistUpdatedAt).toLocaleDateString()
-      : '本机回退列表';
+      : '本机允许列表';
     document.getElementById('engineAllowlistStatus').textContent =
-      `Player FastFlags 允许列表：${allowed.size} 项 · ${allowlistDate}。列表只作参考；Flowstrap 会尝试写入所有格式有效的设置，Roblox 可能忽略不接受的项。`;
+      `Player FastFlags 允许列表：${allowed.size} 项（${allowlistDate}）。Flowstrap 会尝试写入所有格式有效的设置，客户端可能忽略列表外的项。`;
   }
 
   function configureActivityRuntime() {
@@ -344,9 +412,9 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
   }
 
   function inferFlagCategory(name) {
-    if (/Render|Graphics|MSAA|Texture|FRM|Shadow|Grass|Voxel|CSG/i.test(name)) return 'render';
-    if (/UI|Fullscreen|Motion/i.test(name)) return 'ui';
-    if (/Http|Network|Replication|Network/i.test(name)) return 'network';
+    if (/Render|Graphics|MSAA|Texture|FRM|Shadow|Grass|Voxel|CSG|Sky/i.test(name)) return 'render';
+    if (/UI|Fullscreen|Motion|DPI/i.test(name)) return 'ui';
+    if (/Http|Network|Replication/i.test(name)) return 'network';
     return 'custom';
   }
 
@@ -365,22 +433,10 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
   }
 
   function setSwitchState(el, value) {
+    if (!el) return;
     el.checked = Boolean(value);
     if (!customElements.get('m3e-switch')) el.toggleAttribute('checked', el.checked);
   }
-
-  document.addEventListener('click', (e) => {
-    const sw = e.target.closest('m3e-switch');
-    if (sw && !sw.disabled && !customElements.get('m3e-switch')) {
-      setSwitchState(sw, !getSwitchState(sw));
-      sw.dispatchEvent(new Event('change', { bubbles: true }));
-    }
-    const wrap = document.getElementById('heroSplitWrap');
-    if (wrap && wrap.classList.contains('open') && !e.target.closest('#heroSplitWrap')) {
-      wrap.classList.remove('open');
-      document.getElementById('heroSplitToggle').setAttribute('aria-expanded', 'false');
-    }
-  });
 
   function showSnackbar(text, iconName = 'checkCircle') {
     const bar = document.getElementById('snackbar');
@@ -388,7 +444,7 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     document.getElementById('snackbarIcon').innerHTML = svgIcon(iconName);
     bar.classList.add('show');
     clearTimeout(snackTimer);
-    snackTimer = setTimeout(() => bar.classList.remove('show'), iconName === 'alert' ? 6500 : 3000);
+    snackTimer = setTimeout(() => bar.classList.remove('show'), iconName === 'alert' ? 6000 : 3000);
   }
 
   function markDirty(dirty = true) {
@@ -397,11 +453,24 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     document.getElementById('dirtyPill').classList.toggle('show', dirty);
   }
 
+  function updateMonetHexes() {
+    requestAnimationFrame(() => {
+      const themeEl = document.getElementById('appTheme');
+      document.querySelectorAll('#monetStrip .monet-cell').forEach(cell => {
+        const token = cell.dataset.token;
+        const hex = window.FlowstrapMonet.readComputedHex(themeEl, token);
+        const out = cell.querySelector('.monet-hex');
+        if (out && hex) out.textContent = hex;
+      });
+    });
+  }
+
   function applyTheme() {
     const themeEl = document.getElementById('appTheme');
     themeEl.setAttribute('color', state.theme.color);
     themeEl.setAttribute('scheme', state.theme.scheme);
     themeEl.setAttribute('variant', state.theme.variant);
+    themeEl.setAttribute('contrast', state.contrast || 'standard');
     themeEl.setAttribute('motion', state.theme.expressiveMotion ? 'expressive' : 'standard');
 
     window.FlowstrapMonet.apply(state.theme.color, state.theme.scheme, state.theme.variant);
@@ -413,6 +482,7 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     setSwitchState(document.getElementById('swExpressiveMotion'), state.theme.expressiveMotion);
 
     selectSegment('schemeChips', segment => segment.dataset.scheme === state.theme.scheme);
+    selectSegment('contrastChips', segment => segment.dataset.contrast === state.contrast);
     document.querySelectorAll('#seedSwatches .swatch-tile').forEach(btn => {
       const match = btn.dataset.color.toLowerCase() === state.theme.color.toLowerCase();
       btn.classList.toggle('active', match);
@@ -425,6 +495,7 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
       if (state.theme.splashStyle !== 'm3e') block.classList.add('style-' + state.theme.splashStyle);
     }
     selectSegment('splashStyleChips', segment => segment.dataset.style === state.theme.splashStyle);
+    updateMonetHexes();
   }
 
   function switchPage(pageId) {
@@ -443,6 +514,11 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     else state.fastFlags.unshift({ id: 'ff-' + Date.now() + Math.random().toString(16).slice(2, 5), name, value: String(value), category });
   }
 
+  function removeFastFlags(names) {
+    const set = new Set(names);
+    state.fastFlags = state.fastFlags.filter(f => !set.has(f.name));
+  }
+
   const rendererFlags = {
     'Direct3D 11': 'FFlagDebugGraphicsPreferD3D11',
     'Direct3D 10': 'FFlagDebugGraphicsPreferD3D11FL10',
@@ -458,16 +534,21 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
   const altEnterKey = 'FFlagHandleAltEnterFullscreenManually';
   const msaaKey = 'FIntDebugForceMSAASamples';
   const shadowIntensityKey = 'FIntRenderShadowIntensity';
+  const dpiScaleKey = 'DFFlagDisableDPIScale';
+  const grassKeys = ['FIntFRMMaxGrassDistance', 'FIntFRMMinGrassDistance', 'FIntGrassMovementReducedMotionFactor'];
+  const graySkyKey = 'FFlagDebugSkyGray';
 
-  // A preset only owns its own keys, and only when the user changes that preset.
-  // Import, refresh, reopening the editor and changing FPS never remove custom flags.
   function syncEngineToFlags(key) {
     const groups = {
-      renderer: Object.values(rendererFlags), lighting: Object.values(lightingFlags), texture: textureKeys,
-      msaa: [msaaKey], disableShadows: [shadowIntensityKey], disableAltEnter: [altEnterKey]
+      renderer: Object.values(rendererFlags),
+      lighting: Object.values(lightingFlags),
+      texture: textureKeys,
+      msaa: [msaaKey],
+      disableShadows: [shadowIntensityKey],
+      disableAltEnter: [altEnterKey]
     };
     if (!groups[key]) return;
-    state.fastFlags = state.fastFlags.filter(f => !groups[key].includes(f.name));
+    removeFastFlags(groups[key]);
     const value = state.engine[key];
     if (key === 'renderer' && rendererFlags[value]) upsertFastFlag(rendererFlags[value], 'True', 'render');
     if (key === 'lighting' && lightingFlags[value]) upsertFastFlag(lightingFlags[value], 'True', 'render');
@@ -493,12 +574,187 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     state.engine.texture = yes(textureKeys[0]) && /^[0-3]$/.test(texture) ? texture : 'Auto';
     const msaa = String(flags[msaaKey]);
     state.engine.msaa = /^[124]$/.test(msaa) ? msaa : 'Auto';
+
+    setSwitchState(document.getElementById('swDisableDpi'), yes(dpiScaleKey));
+    setSwitchState(document.getElementById('swReduceGrass'), String(flags.FIntFRMMaxGrassDistance) === '0');
+    setSwitchState(document.getElementById('swGraySky'), yes(graySkyKey));
+
+    syncQuickFlagChips(flags);
     syncControls();
     if (state.desktopReady) applyEngineCapabilities();
   }
 
+  function syncQuickFlagChips(flags) {
+    document.querySelectorAll('#quickFlagChips m3e-filter-chip').forEach(chip => {
+      const name = chip.dataset.quickFlag;
+      const expected = String(chip.dataset.quickVal).toLowerCase();
+      const current = flags[name];
+      chip.selected = current !== undefined && String(current).toLowerCase() === expected;
+    });
+  }
+
+  function applyEnginePreset(presetId) {
+    if (presetId === 'balanced') {
+      state.engine.fps = 0;
+      state.engine.renderer = 'Automatic';
+      state.engine.lighting = 'Game';
+      state.engine.texture = 'Auto';
+      state.engine.msaa = 'Auto';
+      state.engine.disableShadows = false;
+      state.engine.disableAltEnter = false;
+      ['renderer', 'lighting', 'texture', 'msaa', 'disableShadows', 'disableAltEnter'].forEach(syncEngineToFlags);
+      removeFastFlags([dpiScaleKey, graySkyKey, ...grassKeys]);
+      showSnackbar('已应用「默认均衡」方案');
+    } else if (presetId === 'lowend') {
+      state.engine.fps = 120;
+      state.engine.renderer = 'Direct3D 11';
+      state.engine.lighting = 'Game';
+      state.engine.texture = '1';
+      state.engine.msaa = '1';
+      state.engine.disableShadows = true;
+      state.engine.disableAltEnter = false;
+      ['renderer', 'lighting', 'texture', 'msaa', 'disableShadows', 'disableAltEnter'].forEach(syncEngineToFlags);
+      upsertFastFlag('FIntFRMMaxGrassDistance', '0', 'render');
+      upsertFastFlag('FIntFRMMinGrassDistance', '0', 'render');
+      upsertFastFlag('FIntGrassMovementReducedMotionFactor', '0', 'render');
+      removeFastFlags([dpiScaleKey, graySkyKey]);
+      showSnackbar('已应用「低配流畅」方案');
+    } else if (presetId === 'competitive') {
+      state.engine.fps = 240;
+      state.engine.renderer = 'Direct3D 11';
+      state.engine.lighting = 'Game';
+      state.engine.texture = 'Auto';
+      state.engine.msaa = '1';
+      state.engine.disableShadows = false;
+      state.engine.disableAltEnter = true;
+      ['renderer', 'lighting', 'texture', 'msaa', 'disableShadows', 'disableAltEnter'].forEach(syncEngineToFlags);
+      upsertFastFlag(dpiScaleKey, 'True', 'ui');
+      upsertFastFlag(graySkyKey, 'True', 'render');
+      removeFastFlags(grassKeys);
+      showSnackbar('已应用「高帧竞技」方案');
+    } else if (presetId === 'quality') {
+      state.engine.fps = 144;
+      state.engine.renderer = 'Direct3D 11';
+      state.engine.lighting = 'Future';
+      state.engine.texture = '3';
+      state.engine.msaa = '4';
+      state.engine.disableShadows = false;
+      state.engine.disableAltEnter = false;
+      ['renderer', 'lighting', 'texture', 'msaa', 'disableShadows', 'disableAltEnter'].forEach(syncEngineToFlags);
+      upsertFastFlag(dpiScaleKey, 'True', 'ui');
+      removeFastFlags([graySkyKey, ...grassKeys]);
+      showSnackbar('已应用「高清画质」方案');
+    }
+
+    document.querySelectorAll('#enginePresetGrid .preset-tile').forEach(tile => {
+      tile.classList.toggle('active', tile.dataset.enginePreset === presetId);
+    });
+    flagsEdited();
+  }
+
   function flagsEdited() {
-    syncFlagsToEngine(); renderFastFlags(); updateKPIs(); markDirty(true);
+    syncFlagsToEngine();
+    renderFastFlags();
+    updateKPIs();
+    markDirty(true);
+  }
+
+  function parsePlaceInput(raw) {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return null;
+    if (/^[1-9][0-9]{0,19}$/.test(trimmed)) return { id: trimmed, label: `Place ${trimmed}` };
+    const urlMatch = trimmed.match(/roblox\.com\/(?:[a-z]{2}\/)?games\/([1-9][0-9]{0,19})(?:\/([^/?#]+))?/i);
+    if (urlMatch) {
+      const id = urlMatch[1];
+      const slug = urlMatch[2] ? decodeURIComponent(urlMatch[2]).replace(/-/g, ' ') : `Place ${id}`;
+      return { id, label: slug.slice(0, 32) };
+    }
+    const placeParam = trimmed.match(/placeId=([1-9][0-9]{0,19})/i);
+    if (placeParam) return { id: placeParam[1], label: `Place ${placeParam[1]}` };
+    return null;
+  }
+
+  function savePinnedPlaces() {
+    try { localStorage.setItem('flowstrap_pinned_places_v1', JSON.stringify(state.pinnedPlaces)); } catch (_) {}
+  }
+
+  function renderPinnedPlaces() {
+    const row = document.getElementById('pinnedPlacesRow');
+    if (!row) return;
+    if (!state.pinnedPlaces.length) {
+      row.innerHTML = '';
+      return;
+    }
+    row.innerHTML = state.pinnedPlaces.map(p => `
+      <span class="pinned-chip">
+        <button class="pinned-chip-launch" type="button" data-pin-launch="${escapeHTML(p.id)}">
+          <span class="ico sm">${svgIcon('gamepad')}</span>
+          <span>${escapeHTML(p.label)}</span>
+        </button>
+        <button class="pinned-chip-remove" type="button" data-pin-remove="${escapeHTML(p.id)}" aria-label="移除收藏">
+          <span class="ico sm">${svgIcon('close')}</span>
+        </button>
+      </span>
+    `).join('');
+    row.querySelectorAll('[data-pin-launch]').forEach(btn => {
+      btn.addEventListener('click', () => triggerLaunch('player', { gameId: btn.dataset.pinLaunch }));
+    });
+    row.querySelectorAll('[data-pin-remove]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.pinnedPlaces = state.pinnedPlaces.filter(p => p.id !== btn.dataset.pinRemove);
+        savePinnedPlaces();
+        renderPinnedPlaces();
+      });
+    });
+  }
+
+  function renderDeploymentStatus() {
+    const channel = state.deployment.channel;
+    const desc = document.getElementById('channelDescText');
+    if (desc) desc.textContent = CHANNEL_DESCRIPTIONS[channel] || 'Roblox 客户端部署分支';
+
+    const pill = document.getElementById('installStatusPill');
+    const heroBadge = document.getElementById('heroInstallBadge');
+    const heroChannel = document.getElementById('heroChannelBadge');
+    if (heroChannel) heroChannel.textContent = `${channel} 分支`;
+
+    if (state.capabilities) {
+      const installedText = state.capabilities.installed ? 'Player 已安装' : '首次启动自动安装';
+      const studioText = state.capabilities.studioInstalled ? ' · Studio 已安装' : '';
+      if (pill) pill.textContent = installedText;
+      if (heroBadge) heroBadge.textContent = `${installedText}${studioText}`;
+    } else {
+      const text = isTauri ? '正在检测客户端' : '网页预览模式';
+      if (pill) pill.textContent = text;
+      if (heroBadge) heroBadge.textContent = text;
+    }
+
+    const updateLine = document.getElementById('updateStatusLine');
+    if (updateLine && state.lastUpdateInfo) {
+      updateLine.textContent = state.lastUpdateInfo.message || '已完成版本检查';
+    }
+  }
+
+  function validateDiscordAppIdUI() {
+    const input = document.getElementById('discordAppId');
+    const hint = document.getElementById('discordAppIdHint');
+    if (!input || !hint) return;
+    const val = input.value.trim();
+    hint.classList.remove('is-error', 'is-ok');
+    if (!val) {
+      hint.textContent = state.integrations.discordRpc
+        ? '已开启 Discord Rich Presence，请填写 16–20 位纯数字 Application ID'
+        : '填写自己应用的 16–20 位纯数字 ID，不需要令牌或密钥。';
+      if (state.integrations.discordRpc) hint.classList.add('is-error');
+      return;
+    }
+    if (/^[1-9][0-9]{15,19}$/.test(val)) {
+      hint.textContent = 'Application ID 格式有效。';
+      hint.classList.add('is-ok');
+    } else {
+      hint.textContent = '格式无效：需为 16–20 位纯数字，且不能以 0 开头。';
+      hint.classList.add('is-error');
+    }
   }
 
   function updateKPIs() {
@@ -507,6 +763,12 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     document.getElementById('heroSubLine').textContent = `${state.deployment.channel} 渠道 · ${state.engine.fps === 0 ? '默认帧率' : state.engine.fps + ' FPS'} · ${state.engine.renderer === 'Automatic' ? '自动渲染' : state.engine.renderer}`;
     document.getElementById('kpiFlags').textContent = String(state.fastFlags.length);
     document.getElementById('badgeFlags').textContent = String(state.fastFlags.length);
+
+    const allowedSet = new Set(state.playerAllowedFlags || []);
+    const allowedCount = state.fastFlags.filter(f => allowedSet.has(f.name)).length;
+    document.getElementById('kpiFlagsSub').textContent = state.fastFlags.length
+      ? `${allowedCount} 项在允许列表内`
+      : '已配置项';
 
     const enabledMods = state.mods.filter(m => m.enabled).length;
     document.getElementById('kpiMods').textContent = String(enabledMods);
@@ -522,19 +784,20 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
 
     if (state.desktopReady !== false) {
       const clientLabel = clientStatus.studioRunning ? 'Studio 运行中' : clientStatus.playerRunning ? 'Player 运行中' : '';
-      const status = activityLabel || clientLabel || (launching ? '启动中' : isTauri ? state.desktopReady ? '就绪' : '正在连接' : '网页预览');
+      const status = activityLabel || clientLabel || (launching ? '启动中' : isTauri ? (state.desktopReady ? '就绪' : '正在连接') : '网页预览');
       const pill = document.getElementById('topChannelText');
       pill.textContent = `${state.deployment.channel} · ${status}`;
       pill.title = pill.textContent;
       document.getElementById('heroTitle').textContent = launching ? '正在启动' : activityLabel ? '正在游玩' : clientStatus.studioRunning ? 'Roblox Studio 运行中' : clientStatus.playerRunning ? 'Roblox 正在运行' : state.desktopReady ? 'Flowstrap 已就绪' : 'Flowstrap';
     }
     document.getElementById('splashPreviewSub').textContent = `当前已配置 ${state.fastFlags.length} 项 FastFlags`;
+    renderDeploymentStatus();
   }
 
   function renderRecentGames() {
     const el = document.getElementById('recentGamesList');
     if (!state.recentGames.length) {
-      el.innerHTML = `<div class="empty-block"><div class="item-title">暂无游玩记录</div><div class="item-desc">在「集成」中开启活动追踪后，新加入的体验会显示在这里；关闭追踪会立即停止记录，但不会删除已有记录。</div></div>`;
+      el.innerHTML = `<div class="empty-block"><div class="item-title">暂无游玩记录</div><div class="item-desc">在「集成」中开启活动追踪后，新加入的体验会自动记录在这里，随时一键重进。</div></div>`;
       return;
     }
     el.innerHTML = state.recentGames.map(g => `
@@ -567,7 +830,7 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
           <div class="item-desc" style="font-family: var(--font-mono);">${escapeHTML(app.path)}</div>
         </div>
         <div style="display: flex; align-items: center; gap: 10px;">
-          <m3e-switch aria-label="${escapeHTML(app.name)}" data-toggle-app="${escapeHTML(app.id)}" ${app.enabled ? 'checked' : ''}></m3e-switch>
+          <m3e-switch icons="selected" aria-label="${escapeHTML(app.name)}" data-toggle-app="${escapeHTML(app.id)}" ${app.enabled ? 'checked' : ''}></m3e-switch>
           <m3e-icon-button data-del-app="${escapeHTML(app.id)}" aria-label="删除">
             <span class="ico sm">${svgIcon('trash')}</span>
           </m3e-icon-button>
@@ -583,18 +846,31 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     el.querySelectorAll('[data-del-app]').forEach(btn => {
       btn.addEventListener('click', () => {
         state.customApps = state.customApps.filter(a => a.id !== btn.dataset.delApp);
-        renderCustomApps(); markDirty(true);
+        renderCustomApps();
+        markDirty(true);
         showSnackbar('已删除集成', 'trash');
       });
     });
   }
 
+  function populateAllowlistDatalist() {
+    const dl = document.getElementById('allowlistDatalist');
+    if (!dl) return;
+    dl.innerHTML = (state.playerAllowedFlags || FALLBACK_ALLOWED_FLAGS)
+      .map(name => `<option value="${escapeHTML(name)}"></option>`)
+      .join('');
+  }
+
   function renderFastFlags() {
     const el = document.getElementById('ffListBody');
-    const allowed = new Set(state.playerAllowedFlags);
+    const allowed = new Set(state.playerAllowedFlags || FALLBACK_ALLOWED_FLAGS);
+    const clearBtn = document.getElementById('clearAllFlagsBtn');
+    if (clearBtn) clearBtn.disabled = state.fastFlags.length === 0;
+
     document.getElementById('flagSummary').textContent = state.desktopReady
-      ? `Player 与 Studio 都会尝试写入 ${state.fastFlags.length} 项格式有效的设置。名单外或已失效的项目可能被 Roblox 忽略；格式无效的项目才会跳过。`
-      : 'Player 与 Studio 会尝试写入格式有效的设置；名单外或已失效的项目可能被 Roblox 忽略。';
+      ? `Player 与 Studio 都会尝试写入 ${state.fastFlags.length} 项格式有效的设置。名单外或已失效的项目可能被 Roblox 忽略。`
+      : `当前已配置 ${state.fastFlags.length} 项 FastFlags；「官方允许列表内」标签表示该项受 Roblox Player 允许列表支持。`;
+
     const q = state.ffSearch.trim().toLowerCase();
     const cat = state.ffCategory;
     const filtered = state.fastFlags.filter(f =>
@@ -602,14 +878,16 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
       (!q || f.name.toLowerCase().includes(q) || String(f.value).toLowerCase().includes(q))
     );
     if (!filtered.length) {
-      el.innerHTML = `<div class="empty-block"><div class="item-title">暂无 FastFlags</div><div class="item-desc">可通过上方输入框添加、导入 JSON，或在「引擎」页调整预设自动生成</div></div>`;
+      el.innerHTML = `<div class="empty-block"><div class="item-title">暂无匹配的 FastFlags</div><div class="item-desc">可点击上方常用开关一键启用、导入 JSON 文件，或在「引擎」页选择一键性能方案。</div></div>`;
       return;
     }
-    el.innerHTML = filtered.map(f => `
+    el.innerHTML = filtered.map(f => {
+      const inList = allowed.has(f.name);
+      return `
       <div class="m3e-list-item">
         <div class="item-copy">
           <div class="item-title" style="font-family: var(--font-mono); font-size: 14px; word-break: break-all;">${escapeHTML(f.name)}</div>
-          ${state.desktopReady && !allowed.has(f.name) ? '<div class="item-desc">允许列表外 · 仍会尝试写入，客户端可能忽略</div>' : ''}
+          <span class="flag-badge ${inList ? 'allowed' : 'warn'}">${inList ? '官方允许列表内' : '允许列表外 · 客户端可能忽略'}</span>
         </div>
         <div style="display: flex; align-items: center; gap: 10px;">
           <input class="ff-val-input" aria-label="${escapeHTML(f.name)}" data-edit-flag="${escapeHTML(f.id)}" value="${escapeHTML(f.value)}" />
@@ -617,18 +895,22 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
             <span class="ico sm">${svgIcon('trash')}</span>
           </m3e-icon-button>
         </div>
-      </div>
-    `).join('');
+      </div>`;
+    }).join('');
     el.querySelectorAll('[data-edit-flag]').forEach(inp => {
       inp.addEventListener('change', () => {
         const flag = state.fastFlags.find(f => f.id === inp.dataset.editFlag);
         if (!flag) return;
         if (new TextEncoder().encode(inp.value).length > 1024) {
-          inp.value = flag.value; showSnackbar('Flag 值不能超过 1024 字节', 'alert'); return;
+          inp.value = flag.value;
+          showSnackbar('Flag 值不能超过 1024 字节', 'alert');
+          return;
         }
         flag.value = inp.value;
         delete flag.original;
-        syncFlagsToEngine(); updateKPIs(); markDirty(true);
+        syncFlagsToEngine();
+        updateKPIs();
+        markDirty(true);
       });
     });
     el.querySelectorAll('[data-del-flag]').forEach(btn => {
@@ -642,19 +924,30 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
 
   function renderMods() {
     const grid = document.getElementById('modsGrid');
+    const searchBar = document.getElementById('modsSearchBar');
+    if (searchBar) searchBar.hidden = state.mods.length < 2;
+
+    const q = state.modsSearch.trim().toLowerCase();
+    const visibleMods = state.mods.filter(m =>
+      !q || m.name.toLowerCase().includes(q) || (m.desc || '').toLowerCase().includes(q)
+    );
+
     if (!state.mods.length) {
       grid.classList.remove('two-col');
-      grid.innerHTML = `<div class="empty-block"><div class="item-title">暂无资源包</div><div class="item-desc">导入含 content 或 shaders 子目录的文件夹，或放入 Mods 目录后重新扫描。</div></div>`;
+      grid.innerHTML = `<div class="empty-block"><div class="item-title">暂无资源包</div><div class="item-desc">点击「导入文件夹」选择包含 content 或 shaders 子目录的资源包，或放入 Mods 目录后重新扫描。</div></div>`;
+    } else if (!visibleMods.length) {
+      grid.classList.remove('two-col');
+      grid.innerHTML = `<div class="empty-block"><div class="item-title">没有找到匹配的资源包</div><div class="item-desc">试试清空搜索关键词</div></div>`;
     } else {
       grid.classList.add('two-col');
-      grid.innerHTML = state.mods.map(mod => `
+      grid.innerHTML = visibleMods.map(mod => `
         <div class="mod-card ${mod.enabled ? 'enabled' : ''}">
           <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 14px;">
             <div class="item-copy">
               <div class="item-title">${escapeHTML(mod.name)}</div>
               <div class="item-desc">${escapeHTML(mod.desc || '')}</div>
             </div>
-            <m3e-switch aria-label="${escapeHTML(mod.name)}" data-toggle-mod="${escapeHTML(mod.id)}" ${mod.enabled ? 'checked' : ''}></m3e-switch>
+            <m3e-switch icons="selected" aria-label="${escapeHTML(mod.name)}" data-toggle-mod="${escapeHTML(mod.id)}" ${mod.enabled ? 'checked' : ''}></m3e-switch>
           </div>
           <div class="mod-meta">
             <span>${escapeHTML(mod.files || 0)} 个文件</span>
@@ -684,7 +977,7 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
   function renderCacheItems() {
     const el = document.getElementById('cacheItemsList');
     if (!state.cacheItems.length) {
-      el.innerHTML = `<div class="empty-block"><div class="item-title">没有可清理的缓存</div><div class="item-desc">可在客户端运行或更新后重新扫描。</div></div>`;
+      el.innerHTML = `<div class="empty-block"><div class="item-title">没有可清理的缓存</div><div class="item-desc">可在客户端运行或更新后点击「扫描缓存」检查空间占用。</div></div>`;
       return;
     }
     el.innerHTML = state.cacheItems.map(item => `
@@ -693,7 +986,7 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
           <div class="item-title">${escapeHTML(item.name)} · ${escapeHTML(item.sizeMB ?? item.sizeMb ?? 0)} MB</div>
           <div class="item-desc" style="font-family: var(--font-mono);">${escapeHTML(item.path)}</div>
         </div>
-        <m3e-switch aria-label="${escapeHTML(item.name)}" data-toggle-cache="${escapeHTML(item.id)}" ${item.selected ? 'checked' : ''}></m3e-switch>
+        <m3e-switch icons="selected" aria-label="${escapeHTML(item.name)}" data-toggle-cache="${escapeHTML(item.id)}" ${item.selected ? 'checked' : ''}></m3e-switch>
       </div>
     `).join('');
     el.querySelectorAll('[data-toggle-cache]').forEach(sw => {
@@ -704,6 +997,16 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     });
   }
 
+  function syncFpsSlider(fps) {
+    const thumb = document.getElementById('fpsSliderThumb');
+    if (thumb) {
+      thumb.value = fps;
+      thumb.setAttribute('value', String(fps));
+    }
+    document.getElementById('fpsValueReadout').textContent = fps === 0 ? '默认' : `${fps} FPS`;
+    selectSegment('fpsPresetChips', segment => Number(segment.dataset.fps) === Number(fps));
+  }
+
   function syncControls() {
     document.getElementById('discordAppId').value = state.integrations.discordAppId;
     applyIntegrationCapabilities();
@@ -712,10 +1015,9 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     setSwitchState(document.getElementById('swDiscordRpc'), state.integrations.discordRpc);
     setSwitchState(document.getElementById('swDiscordJoin'), state.integrations.discordJoin);
     setSwitchState(document.getElementById('swMultiInstance'), state.integrations.multiInstance);
+    validateDiscordAppIdUI();
 
-    document.getElementById('fpsSlider').value = state.engine.fps;
-    document.getElementById('fpsValueReadout').textContent = state.engine.fps === 0 ? '默认' : state.engine.fps + ' FPS';
-    selectSegment('fpsPresetChips', segment => Number(segment.dataset.fps) === Number(state.engine.fps));
+    syncFpsSlider(state.engine.fps);
     document.getElementById('selRenderer').value = state.engine.renderer;
     document.getElementById('selLighting').value = state.engine.lighting;
     document.getElementById('selTexture').value = state.engine.texture;
@@ -725,6 +1027,7 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
 
     document.getElementById('selChannel').value = state.deployment.channel;
     setSwitchState(document.getElementById('swAutoUpdate'), state.deployment.autoUpdate);
+    renderDeploymentStatus();
   }
 
   function setLaunchLogCollapsed(collapsed) {
@@ -733,7 +1036,6 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     block.classList.toggle('logs-collapsed', collapsed);
     button.setAttribute('aria-expanded', String(!collapsed));
     button.setAttribute('aria-label', collapsed ? '展开启动日志' : '收起启动日志');
-    button.title = collapsed ? '展开启动日志' : '收起启动日志';
     document.getElementById('launchLogToggleIcon').innerHTML = svgIcon(collapsed ? 'chevronDown' : 'chevronUp');
     document.getElementById('launchLogBox').hidden = collapsed;
   }
@@ -763,7 +1065,8 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
   function setLaunching(value) {
     launching = value;
     for (const id of ['heroLaunchBtn', 'heroSplitToggle', 'saveAndLaunchBtn', 'resetConfigBtn']) {
-      document.getElementById(id).disabled = value;
+      const el = document.getElementById(id);
+      if (el) el.disabled = value;
     }
     const button = document.getElementById('stopLaunchBtn');
     button.textContent = value ? '取消启动' : '收起';
@@ -773,7 +1076,9 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     updateKPIs();
   }
 
-  function finishLaunch({started, error, warnings = [], mode}) {
+  function finishLaunch({ started, error, warnings = [], mode }) {
+    clearInterval(demoTimer);
+    demoTimer = null;
     setLaunching(false);
     const client = mode === 'studio' ? 'Roblox Studio' : 'Roblox Player';
     const cancelled = error === '启动流程已取消';
@@ -783,14 +1088,46 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     setLaunchProgress({ title, sub, pct: started ? 100 : 0, logLine: `${title} · ${sub}` });
     if (!started) document.getElementById('launchPctLabel').textContent = '';
     if (state.activePage !== 'home') showSnackbar(`${title} · ${sub}`, started && !warnings.length ? 'checkCircle' : 'alert');
-    if (started) void tauri.call('scan_cache').then(items => {
+    if (started && isTauri) void tauri.call('scan_cache').then(items => {
       if (items) window.FlowstrapAPI.setCacheItems(items);
     }).catch(() => {});
   }
 
+  function runDemoLaunchPreview() {
+    if (launching) return;
+    switchPage('home');
+    document.querySelector('.scroll-area').scrollTop = 0;
+    setLaunching(true);
+    document.getElementById('launchBlock').classList.remove('success');
+    setLaunchLogCollapsed(false);
+    document.getElementById('launchLogBox').replaceChildren();
+    const steps = [
+      { pct: 10, title: '正在检查 Roblox 版本', sub: `WindowsPlayer · ${state.deployment.channel}`, logLine: `[预览] 检查 ${state.deployment.channel} 渠道最新版本` },
+      { pct: 42, title: '正在校验客户端组件', sub: '核对清单与数字签名', logLine: '[预览] Authenticode 数字签名校验通过' },
+      { pct: 74, title: '正在应用 FastFlags 与字体', sub: `${state.fastFlags.length} 项 FastFlags · ${state.font}`, logLine: `[预览] 写入 ClientAppSettings.json (${state.fastFlags.length} 项)` },
+      { pct: 100, title: '启动预览完成', sub: '正式启动请在 Windows 桌面版中运行', logLine: '[预览] 动画演示结束，未启动真实进程' }
+    ];
+    let idx = 0;
+    setLaunchProgress({ visible: true, ...steps[0] });
+    demoTimer = setInterval(() => {
+      idx++;
+      if (idx >= steps.length) {
+        clearInterval(demoTimer);
+        demoTimer = null;
+        setLaunching(false);
+        document.getElementById('launchBlock').classList.add('success');
+        return;
+      }
+      setLaunchProgress({ visible: true, ...steps[idx] });
+    }, 650);
+  }
+
   async function triggerLaunch(mode = 'player', extra = {}) {
     if (launching || state.desktopReady === false) return;
-    if (!isTauri && !handlers.onLaunch) { showSnackbar('网页仅供预览，请使用桌面版启动 Roblox', 'alert'); return; }
+    if (!isTauri && !handlers.onLaunch) {
+      showSnackbar('网页仅供预览，可在启动菜单点击「预览启动动画」体验效果', 'alert');
+      return;
+    }
     if ((mode === 'multi' || (mode === 'player' && state.integrations.multiInstance)) &&
         !await confirmAction('客户端可能拒绝新实例或关闭已有窗口。仍尝试启动吗？')) return;
     if (launching) return;
@@ -837,10 +1174,49 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     };
   }
 
+  function downloadJsonFile(filename, data) {
+    const blob = new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
   function openJsonModal() {
     document.getElementById('jsonModalTextarea').value = JSON.stringify(buildFlagsJson(), null, 2);
     document.getElementById('jsonHint').textContent = '复制可导出配置。应用导入会替换编辑器中的全部项目，保存配置后生效。';
     document.getElementById('jsonModal').showModal();
+  }
+
+  async function importFlagsObject(parsed) {
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('请输入由 Flag 名称和值组成的 JSON 对象');
+    }
+    const entries = Object.entries(parsed);
+    if (entries.length > 4096) throw new Error('最多导入 4096 项');
+    const invalid = entries.find(([name, value]) =>
+      !/^[A-Za-z][A-Za-z0-9_]{0,159}$/.test(name) ||
+      !['boolean', 'number', 'string'].includes(typeof value) ||
+      (typeof value === 'number' && (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value)))) ||
+      (typeof value === 'string' && new TextEncoder().encode(value).length > 1024)
+    );
+    if (invalid) throw new Error(`「${invalid[0].slice(0, 80)}」名称或值无效，请检查格式和长度`);
+    const validation = isTauri ? await tauri.call('validate_fast_flags', { mode: 'player', flags: parsed }) : null;
+    const currentFlags = buildFlagsJson();
+    const unchanged = Object.keys(parsed).length === Object.keys(currentFlags).length &&
+      Object.entries(parsed).every(([name, value]) =>
+        Object.prototype.hasOwnProperty.call(currentFlags, name) && currentFlags[name] === value
+      );
+    if (!unchanged) {
+      state.fastFlags = flagsToRows(parsed);
+      flagsEdited();
+    }
+    const rejected = validation?.rejected?.length;
+    showSnackbar(`已导入 ${entries.length} 项${rejected ? `，其中 ${rejected} 项格式无效` : ''}`);
   }
 
   function bindEvents() {
@@ -861,28 +1237,57 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
 
     document.getElementById('quickThemeBtn').addEventListener('click', () => {
       state.theme.scheme = state.theme.scheme === 'light' ? 'dark' : 'light';
-      applyTheme(); markDirty(true);
+      applyTheme();
+      markDirty(true);
     });
 
-    const splitWrap = document.getElementById('heroSplitWrap');
-    const splitToggle = document.getElementById('heroSplitToggle');
-    function closeSplit() {
-      splitWrap.classList.remove('open');
-      splitToggle.setAttribute('aria-expanded', 'false');
+    // Keyboard shortcut: Ctrl+S / Cmd+S to save
+    document.addEventListener('keydown', e => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void runOperation('saveConfig', getConfig());
+      }
+    });
+
+    // Hero Launch + Split Button Menu
+    document.getElementById('heroLaunchBtn').addEventListener('click', () => triggerLaunch('player'));
+    document.getElementById('menuLaunchStudio').addEventListener('click', () => triggerLaunch('studio'));
+    document.getElementById('menuLaunchMulti').addEventListener('click', () => triggerLaunch('multi'));
+    document.getElementById('menuCheckUpdate').addEventListener('click', () => void runOperation('checkUpdate', state.deployment.channel));
+    document.getElementById('menuDemoLaunch').addEventListener('click', runDemoLaunchPreview);
+    document.getElementById('previewSplashBtn').addEventListener('click', runDemoLaunchPreview);
+    document.getElementById('checkUpdatePageBtn').addEventListener('click', () => void runOperation('checkUpdate', state.deployment.channel));
+
+    // Quick Place ID Join & Pin
+    const placeInput = document.getElementById('quickPlaceInput');
+    function handleQuickJoin() {
+      const parsed = parsePlaceInput(placeInput.value);
+      if (!parsed) { showSnackbar('请输入有效的 Place ID 或 Roblox 体验链接', 'alert'); return; }
+      void triggerLaunch('player', { gameId: parsed.id });
     }
-    document.getElementById('heroLaunchBtn').addEventListener('click', () => { closeSplit(); triggerLaunch('player'); });
-    splitToggle.addEventListener('click', () => {
-      const open = splitWrap.classList.toggle('open');
-      splitToggle.setAttribute('aria-expanded', String(open));
-    });
-    document.getElementById('menuLaunchStudio').addEventListener('click', () => { closeSplit(); triggerLaunch('studio'); });
-    document.getElementById('menuLaunchMulti').addEventListener('click', () => { closeSplit(); triggerLaunch('multi'); });
-    document.getElementById('menuCheckUpdate').addEventListener('click', () => {
-      closeSplit();
-      void runOperation('checkUpdate', state.deployment.channel);
+    document.getElementById('quickJoinBtn').addEventListener('click', handleQuickJoin);
+    placeInput.addEventListener('keydown', e => { if (e.key === 'Enter') handleQuickJoin(); });
+    document.getElementById('pinPlaceBtn').addEventListener('click', () => {
+      const parsed = parsePlaceInput(placeInput.value);
+      if (!parsed) { showSnackbar('请先输入有效的 Place ID 或体验链接再收藏', 'alert'); return; }
+      if (state.pinnedPlaces.some(p => p.id === parsed.id)) {
+        showSnackbar('该体验已在收藏列表中');
+        return;
+      }
+      state.pinnedPlaces.unshift(parsed);
+      state.pinnedPlaces = state.pinnedPlaces.slice(0, 12);
+      savePinnedPlaces();
+      renderPinnedPlaces();
+      placeInput.value = '';
+      showSnackbar(`已收藏 ${parsed.label}`);
     });
 
+    // Launch Progress Block controls
     document.getElementById('stopLaunchBtn').addEventListener('click', () => {
+      if (demoTimer) {
+        finishLaunch({ started: false, error: '启动流程已取消', mode: 'player' });
+        return;
+      }
       if (launching) void runOperation('stopLaunch');
       else {
         document.getElementById('launchBlock').classList.remove('visible');
@@ -908,6 +1313,7 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
       if (state.recentGames.length && await confirmAction('清空所有本地游玩记录？')) await runOperation('clearHistory');
     });
 
+    // Integrations switches
     [['swActivityTracking', 'activityTracking'], ['swServerLocation', 'serverLocation'],
      ['swDiscordRpc', 'discordRpc'], ['swDiscordJoin', 'discordJoin'], ['swMultiInstance', 'multiInstance']]
       .forEach(([id, key]) => {
@@ -923,13 +1329,15 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
           }
           if (key === 'discordRpc' && !state.integrations.discordRpc) state.integrations.discordJoin = false;
           syncControls();
-          updateKPIs(); markDirty(true);
+          updateKPIs();
+          markDirty(true);
           void configureActivityRuntime();
         });
       });
 
     document.getElementById('discordAppId').addEventListener('input', e => {
       state.integrations.discordAppId = e.target.value.trim();
+      validateDiscordAppIdUI();
       markDirty(true);
     });
     document.getElementById('discordAppId').addEventListener('change', () => void configureActivityRuntime());
@@ -953,38 +1361,103 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
       if (!await confirmAction(`每次启动客户端时也将运行以下程序，请仅添加可信文件：\n${path}`)) return;
       state.customApps.unshift({ id: 'app-' + Date.now(), name: n.value.trim(), path, enabled: true });
       n.value = ''; p.value = '';
-      renderCustomApps(); markDirty(true);
+      renderCustomApps();
+      markDirty(true);
       showSnackbar('已添加集成');
     });
 
-    document.getElementById('fpsSlider').addEventListener('input', e => {
-      state.engine.fps = Number(e.target.value);
-      syncControls(); updateKPIs(); markDirty(true);
+    // Engine One-Click Presets
+    document.querySelectorAll('#enginePresetGrid .preset-tile').forEach(tile => {
+      tile.addEventListener('click', () => applyEnginePreset(tile.dataset.enginePreset));
     });
+
+    // Official M3E Slider for FPS
+    const fpsSlider = document.getElementById('fpsSlider');
+    const fpsThumb = document.getElementById('fpsSliderThumb');
+    function onFpsSliderEvent() {
+      const val = Number(fpsThumb?.value ?? 0);
+      if (Number.isNaN(val) || val === state.engine.fps) return;
+      state.engine.fps = Math.max(0, Math.min(360, Math.round(val)));
+      syncFpsSlider(state.engine.fps);
+      updateKPIs();
+      markDirty(true);
+    }
+    fpsSlider.addEventListener('input', onFpsSliderEvent);
+    fpsSlider.addEventListener('change', onFpsSliderEvent);
+    fpsThumb.addEventListener('input', onFpsSliderEvent);
+    fpsThumb.addEventListener('change', onFpsSliderEvent);
+
     document.querySelectorAll('#fpsPresetChips m3e-button-segment').forEach(btn => {
       btn.addEventListener('change', () => {
         if (!btn.checked) return;
         state.engine.fps = Number(btn.dataset.fps);
-        syncControls(); updateKPIs(); markDirty(true);
+        syncControls();
+        updateKPIs();
+        markDirty(true);
       });
     });
+
     ['selRenderer', 'selLighting', 'selTexture', 'selMsaa'].forEach(id => {
       document.getElementById(id).addEventListener('change', e => {
         const k = id === 'selRenderer' ? 'renderer' : id === 'selLighting' ? 'lighting' : id === 'selTexture' ? 'texture' : 'msaa';
         state.engine[k] = e.target.value;
-        syncEngineToFlags(k); renderFastFlags(); updateKPIs(); markDirty(true);
+        syncEngineToFlags(k);
+        renderFastFlags();
+        updateKPIs();
+        markDirty(true);
       });
     });
     document.getElementById('swDisableShadows').addEventListener('change', e => {
       state.engine.disableShadows = getSwitchState(e.target);
-      syncEngineToFlags('disableShadows'); renderFastFlags(); updateKPIs(); markDirty(true);
+      syncEngineToFlags('disableShadows');
+      renderFastFlags();
+      updateKPIs();
+      markDirty(true);
     });
     document.getElementById('swDisableAltEnter').addEventListener('change', e => {
       state.engine.disableAltEnter = getSwitchState(e.target);
-      syncEngineToFlags('disableAltEnter'); renderFastFlags(); updateKPIs(); markDirty(true);
+      syncEngineToFlags('disableAltEnter');
+      renderFastFlags();
+      updateKPIs();
+      markDirty(true);
+    });
+    document.getElementById('swDisableDpi').addEventListener('change', e => {
+      if (getSwitchState(e.target)) upsertFastFlag(dpiScaleKey, 'True', 'ui');
+      else removeFastFlags([dpiScaleKey]);
+      flagsEdited();
+    });
+    document.getElementById('swReduceGrass').addEventListener('change', e => {
+      if (getSwitchState(e.target)) {
+        upsertFastFlag('FIntFRMMaxGrassDistance', '0', 'render');
+        upsertFastFlag('FIntFRMMinGrassDistance', '0', 'render');
+        upsertFastFlag('FIntGrassMovementReducedMotionFactor', '0', 'render');
+      } else {
+        removeFastFlags(grassKeys);
+      }
+      flagsEdited();
+    });
+    document.getElementById('swGraySky').addEventListener('change', e => {
+      if (getSwitchState(e.target)) upsertFastFlag(graySkyKey, 'True', 'render');
+      else removeFastFlags([graySkyKey]);
+      flagsEdited();
     });
 
-    document.getElementById('ffSearchInput').addEventListener('input', e => { state.ffSearch = e.target.value; renderFastFlags(); });
+    // FastFlags Quick Allowlist Chips
+    document.querySelectorAll('#quickFlagChips m3e-filter-chip').forEach(chip => {
+      chip.addEventListener('change', () => {
+        const name = chip.dataset.quickFlag;
+        const val = chip.dataset.quickVal;
+        if (chip.selected) upsertFastFlag(name, val, inferFlagCategory(name));
+        else removeFastFlags([name]);
+        flagsEdited();
+      });
+    });
+
+    // FastFlags Search, Filter, Add, Clear, File Import/Export
+    const ffSearchInput = document.getElementById('ffSearchInput');
+    ffSearchInput.addEventListener('input', e => { state.ffSearch = e.target.value; renderFastFlags(); });
+    document.getElementById('ffSearchBar').addEventListener('clear', () => { state.ffSearch = ''; renderFastFlags(); });
+
     document.querySelectorAll('#ffFilterChips m3e-button-segment').forEach(btn => {
       btn.addEventListener('change', () => {
         if (!btn.checked) return;
@@ -1007,42 +1480,134 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
       showSnackbar('已添加 FastFlag');
     });
 
-    document.getElementById('selFont').addEventListener('change', e => {
-      state.font = e.target.value;
-      renderMods(); updateKPIs(); markDirty(true);
+    document.getElementById('clearAllFlagsBtn').addEventListener('click', async () => {
+      if (!state.fastFlags.length) return;
+      if (!await confirmAction(`确定清空全部 ${state.fastFlags.length} 项 FastFlags？`)) return;
+      state.fastFlags = [];
+      flagsEdited();
+      showSnackbar('已清空全部 FastFlags', 'trash');
     });
 
+    const flagsFileInput = document.getElementById('flagsFileInput');
+    document.getElementById('importFlagsFileBtn').addEventListener('click', () => flagsFileInput.click());
+    flagsFileInput.addEventListener('change', async () => {
+      const file = flagsFileInput.files?.[0];
+      flagsFileInput.value = '';
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text());
+        await importFlagsObject(parsed);
+      } catch (error) {
+        showSnackbar(error instanceof SyntaxError ? 'JSON 文件语法无效' : String(error.message || error), 'alert');
+      }
+    });
+    document.getElementById('exportFlagsFileBtn').addEventListener('click', () => {
+      downloadJsonFile('ClientAppSettings.json', buildFlagsJson());
+      showSnackbar('已导出 ClientAppSettings.json');
+    });
+
+    // Mods
+    document.getElementById('selFont').addEventListener('change', e => {
+      state.font = e.target.value;
+      renderMods();
+      updateKPIs();
+      markDirty(true);
+    });
+    document.getElementById('modsSearchInput').addEventListener('input', e => {
+      state.modsSearch = e.target.value;
+      renderMods();
+    });
+    document.getElementById('modsSearchBar').addEventListener('clear', () => {
+      state.modsSearch = '';
+      renderMods();
+    });
+
+    // Appearance
     document.querySelectorAll('#seedSwatches .swatch-tile').forEach(btn => {
       btn.addEventListener('click', () => { state.theme.color = btn.dataset.color; applyTheme(); markDirty(true); });
     });
     document.getElementById('customSeedPicker').addEventListener('input', e => {
-      state.theme.color = e.target.value; applyTheme(); markDirty(true);
+      state.theme.color = e.target.value;
+      applyTheme();
+      markDirty(true);
     });
     document.querySelectorAll('#schemeChips m3e-button-segment').forEach(btn => {
       btn.addEventListener('change', () => { if (!btn.checked) return; state.theme.scheme = btn.dataset.scheme; applyTheme(); markDirty(true); });
     });
+    document.querySelectorAll('#contrastChips m3e-button-segment').forEach(btn => {
+      btn.addEventListener('change', () => {
+        if (!btn.checked) return;
+        state.contrast = btn.dataset.contrast;
+        try { localStorage.setItem('flowstrap_contrast_v1', state.contrast); } catch (_) {}
+        applyTheme();
+      });
+    });
     document.getElementById('selThemeVariant').addEventListener('change', e => {
-      state.theme.variant = e.target.value; applyTheme(); markDirty(true);
+      state.theme.variant = e.target.value;
+      applyTheme();
+      markDirty(true);
     });
     document.getElementById('swExpressiveMotion').addEventListener('change', e => {
-      state.theme.expressiveMotion = getSwitchState(e.target); applyTheme(); markDirty(true);
+      state.theme.expressiveMotion = getSwitchState(e.target);
+      applyTheme();
+      markDirty(true);
     });
     document.querySelectorAll('#splashStyleChips m3e-button-segment').forEach(btn => {
       btn.addEventListener('change', () => { if (!btn.checked) return; state.theme.splashStyle = btn.dataset.style; applyTheme(); markDirty(true); });
     });
 
+    // Deployment & Cache
     document.getElementById('selChannel').addEventListener('change', e => {
-      state.deployment.channel = e.target.value; updateKPIs(); markDirty(true);
+      state.deployment.channel = e.target.value;
+      updateKPIs();
+      markDirty(true);
       showSnackbar(`已切换渠道至 ${state.deployment.channel}`);
     });
     document.getElementById('swAutoUpdate').addEventListener('change', e => {
-      state.deployment.autoUpdate = getSwitchState(e.target); markDirty(true);
+      state.deployment.autoUpdate = getSwitchState(e.target);
+      markDirty(true);
     });
     document.getElementById('cleanCacheBtn').addEventListener('click', () => {
       void runOperation('cleanCache', state.cacheItems.filter(c => c.selected));
     });
     document.getElementById('rescanCacheBtn').addEventListener('click', () => {
       void runOperation('scanCache');
+    });
+
+    // Full Config Backup & Restore
+    const fullConfigFileInput = document.getElementById('fullConfigFileInput');
+    document.getElementById('exportFullConfigBtn').addEventListener('click', () => {
+      const backup = getConfig();
+      backup.customApps = []; // Never export machine-specific local exe paths
+      downloadJsonFile('flowstrap-backup.json', backup);
+      showSnackbar('已导出完整配置备份');
+    });
+    document.getElementById('importFullConfigBtn').addEventListener('click', () => fullConfigFileInput.click());
+    fullConfigFileInput.addEventListener('change', async () => {
+      const file = fullConfigFileInput.files?.[0];
+      fullConfigFileInput.value = '';
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text());
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('备份文件格式无效');
+        const next = hydrateState({
+          theme: parsed.theme,
+          engine: parsed.engine,
+          fastFlags: parsed.fastFlags,
+          font: parsed.font,
+          deployment: parsed.deployment
+        });
+        state.theme = next.theme;
+        state.engine = next.engine;
+        state.fastFlags = next.fastFlags;
+        state.font = next.font;
+        state.deployment = next.deployment;
+        initRender();
+        markDirty(true);
+        showSnackbar('已导入配置备份，点击「保存配置」生效');
+      } catch (error) {
+        showSnackbar(error instanceof SyntaxError ? '备份文件 JSON 语法无效' : String(error.message || error), 'alert');
+      }
     });
 
     document.getElementById('rescanModsBtn').addEventListener('click', () => { void runOperation('scanMods'); });
@@ -1055,21 +1620,28 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
       if (!await confirmAction('重置并保存所有设置？保留本地游玩记录和已导入文件，下次启动时恢复默认资源。')) return;
       const previous = state;
       state = {
-        ...clone(DEFAULT_STATE), activePage: previous.activePage, sidebarCollapsed: previous.sidebarCollapsed,
-        desktopReady: previous.desktopReady, capabilities: previous.capabilities,
-        playerAllowedFlags: previous.playerAllowedFlags, playerAllowlistUpdatedAt: previous.playerAllowlistUpdatedAt,
-        cacheItems: previous.cacheItems, recentGames: previous.recentGames,
+        ...clone(DEFAULT_STATE),
+        activePage: previous.activePage,
+        sidebarCollapsed: previous.sidebarCollapsed,
+        desktopReady: previous.desktopReady,
+        capabilities: previous.capabilities,
+        playerAllowedFlags: previous.playerAllowedFlags,
+        playerAllowlistUpdatedAt: previous.playerAllowlistUpdatedAt,
+        cacheItems: previous.cacheItems,
+        recentGames: previous.recentGames,
+        pinnedPlaces: previous.pinnedPlaces,
         mods: previous.mods.map(m => ({ ...m, enabled: false }))
       };
-      if (!await runOperation('saveConfig', getConfig())) { state = previous; return; }
+      if (isTauri && !await runOperation('saveConfig', getConfig())) { state = previous; return; }
       document.getElementById('ffSearchInput').value = '';
       selectSegment('ffFilterChips', segment => segment.dataset.cat === 'all');
       initRender();
+      if (!isTauri) showSnackbar('已重置界面配置');
     });
 
+    // JSON Modal
     document.getElementById('openJsonBtn').addEventListener('click', openJsonModal);
     document.getElementById('importFlagsBtn').addEventListener('click', openJsonModal);
-    document.getElementById('exportFlagsBtn').addEventListener('click', openJsonModal);
     const dialog = document.getElementById('jsonModal');
     const editor = document.getElementById('jsonModalTextarea');
     const hint = document.getElementById('jsonHint');
@@ -1082,12 +1654,21 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
       dialog.addEventListener('pointerdown', e => { pressedOutside = outside(e); });
       dialog.addEventListener('pointerup', e => { if (pressedOutside && outside(e)) dialog.close(); });
     }
+    document.getElementById('formatJsonBtn').addEventListener('click', () => {
+      try {
+        editor.value = JSON.stringify(JSON.parse(editor.value), null, 2);
+        hint.textContent = '已格式化 JSON';
+      } catch (error) {
+        hint.textContent = `JSON 语法无效：${error.message}`;
+      }
+    });
     document.getElementById('copyJsonBtn').addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(editor.value);
         hint.textContent = '已复制到剪贴板';
       } catch (_) {
-        editor.focus(); editor.select();
+        editor.focus();
+        editor.select();
         hint.textContent = '无法自动复制，已选中内容，请按 Ctrl+C 复制。';
       }
     });
@@ -1095,30 +1676,8 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
       try {
         const source = editor.value;
         const parsed = JSON.parse(source);
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('请输入由 Flag 名称和值组成的 JSON 对象');
-        const entries = Object.entries(parsed);
-        if (entries.length > 4096) throw new Error('最多导入 4096 项');
-        const invalid = entries.find(([name, value]) =>
-          !/^[A-Za-z][A-Za-z0-9_]{0,159}$/.test(name) ||
-          !['boolean', 'number', 'string'].includes(typeof value) ||
-          (typeof value === 'number' && (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value)))) ||
-          (typeof value === 'string' && new TextEncoder().encode(value).length > 1024)
-        );
-        if (invalid) throw new Error(`「${invalid[0].slice(0, 80)}」名称或值无效，请检查格式和长度`);
-        const validation = await tauri.call('validate_fast_flags', { mode: 'player', flags: parsed });
-        if (!dialog.open || source !== editor.value) return;
-        const currentFlags = buildFlagsJson();
-        const unchanged = Object.keys(parsed).length === Object.keys(currentFlags).length &&
-          Object.entries(parsed).every(([name, value]) =>
-            Object.prototype.hasOwnProperty.call(currentFlags, name) && currentFlags[name] === value
-          );
-        if (!unchanged) {
-          state.fastFlags = flagsToRows(parsed);
-          flagsEdited();
-        }
-        dialog.close();
-        const rejected = validation?.rejected?.length;
-        showSnackbar(`已导入 ${entries.length} 项${rejected ? `，其中 ${rejected} 项格式无效` : ''}`);
+        await importFlagsObject(parsed);
+        if (dialog.open) dialog.close();
       } catch (error) {
         hint.textContent = error instanceof SyntaxError ? `JSON 语法无效，请检查括号、引号和逗号。${error.message}` : String(error.message || error);
       }
@@ -1127,8 +1686,10 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
 
   function initRender() {
     hydrateIcons();
+    populateAllowlistDatalist();
     applyTheme();
     syncFlagsToEngine();
+    renderPinnedPlaces();
     renderRecentGames();
     renderCustomApps();
     renderFastFlags();
@@ -1159,7 +1720,8 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     setFastFlags(obj) {
       state.fastFlags = flagsToRows(obj);
       syncFlagsToEngine();
-      renderFastFlags(); updateKPIs();
+      renderFastFlags();
+      updateKPIs();
     },
     setLaunchProgress,
     toast: showSnackbar
@@ -1175,6 +1737,6 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     document.querySelector('.app-shell').inert = true;
     void tauri.bindEvents().then(() => tauri.hydrate()).catch(showStartupError);
   } else {
-    document.getElementById('engineAllowlistStatus').textContent = '网页预览模式。请在桌面版中获取 Player 允许列表、保存或启动。';
+    document.getElementById('engineAllowlistStatus').textContent = '网页预览模式。所有界面与配置逻辑均可交互体验，完整安装与启动请在 Windows 桌面版使用。';
   }
 })();

@@ -9,12 +9,13 @@
   <link rel="stylesheet" href="./styles/m3e.css" />
 </head>
 <body>
-  <m3e-theme id="appTheme" color="#00AEC9" scheme="dark" variant="expressive" motion="expressive" strong-focus>
+  <m3e-theme id="appTheme" color="#00AEC9" scheme="dark" variant="expressive" contrast="standard" motion="expressive" strong-focus>
     <div class="app-shell">
       <aside class="nav-rail" id="navRail" aria-label="主导航">
         <div class="rail-top">
-          <button type="button" class="brand-shape" id="brandToggleBtn" aria-label="折叠或展开导航栏" title="折叠或展开导航栏">
-            <span class="ico lg" data-ico="rocket"></span>
+          <button type="button" class="brand-shape" id="brandToggleBtn" aria-label="折叠或展开导航栏">
+            <m3e-shape name="7-sided-cookie" class="brand-cookie" aria-hidden="true"></m3e-shape>
+            <span class="ico lg shape-ico" data-ico="rocket"></span>
           </button>
           <span class="brand-title">Flowstrap</span>
         </div>
@@ -54,9 +55,10 @@
         </nav>
 
         <div class="rail-footer">
-          <m3e-icon-button id="collapseRailBtn" aria-label="折叠导航栏" title="折叠导航栏">
+          <m3e-icon-button id="collapseRailBtn" aria-label="折叠导航栏">
             <span class="ico" id="collapseIcon" data-ico="panelLeftClose"></span>
           </m3e-icon-button>
+          <m3e-tooltip for="collapseRailBtn" position="after">折叠或展开导航栏</m3e-tooltip>
         </div>
       </aside>
 
@@ -68,15 +70,20 @@
               <span class="channel-dot" slot="icon"></span>
               <span id="topChannelText">LIVE · 就绪</span>
             </m3e-chip>
-            <m3e-icon-button variant="tonal" id="quickThemeBtn" aria-label="切换浅色或深色" title="切换浅色或深色">
+            <m3e-icon-button variant="tonal" id="quickThemeBtn" aria-label="切换浅色或深色">
               <span class="ico" id="quickThemeIcon" data-ico="sun"></span>
             </m3e-icon-button>
-            <m3e-icon-button class="launch-reopen" variant="tonal" id="showLaunchLogBtn" aria-label="打开启动日志" title="打开启动日志" aria-expanded="false" aria-controls="launchBlock">
+            <m3e-tooltip for="quickThemeBtn" position="below">切换明暗模式</m3e-tooltip>
+
+            <m3e-icon-button class="launch-reopen" variant="tonal" id="showLaunchLogBtn" aria-label="打开启动日志" aria-expanded="false" aria-controls="launchBlock">
               <span class="ico" data-ico="list"></span>
             </m3e-icon-button>
-            <m3e-icon-button variant="tonal" id="openJsonBtn" aria-label="编辑 FastFlags JSON" title="编辑 FastFlags JSON">
+            <m3e-tooltip for="showLaunchLogBtn" position="below">打开启动日志</m3e-tooltip>
+
+            <m3e-icon-button variant="tonal" id="openJsonBtn" aria-label="编辑 FastFlags JSON">
               <span class="ico" data-ico="code"></span>
             </m3e-icon-button>
+            <m3e-tooltip for="openJsonBtn" position="below">编辑 FastFlags JSON</m3e-tooltip>
           </div>
         </header>
 
@@ -87,41 +94,51 @@
             <section class="page-view active" id="page-home">
               <div class="hero-block">
                 <div class="hero-copy">
+                  <div class="hero-status-row">
+                    <span class="status-pill" id="heroInstallBadge">客户端未检测</span>
+                    <span class="status-pill subtle" id="heroChannelBadge">LIVE 正式分支</span>
+                  </div>
                   <h2 class="hero-display" id="heroTitle">Flowstrap</h2>
                   <p class="hero-body" id="heroSubLine">LIVE 渠道 · 默认帧率 · 自动渲染</p>
                 </div>
 
-                <div class="split-btn-wrap" id="heroSplitWrap">
-                  <button class="split-main" id="heroLaunchBtn" type="button">
-                    <span class="ico sm" data-ico="play"></span>
-                    启动 Roblox
-                  </button>
-                  <button class="split-toggle" id="heroSplitToggle" type="button" aria-label="更多启动选项" aria-expanded="false">
-                    <span class="ico sm" data-ico="chevronDown"></span>
-                  </button>
-                  <div class="split-menu" id="heroSplitMenu" role="menu">
-                    <button class="split-menu-item" id="menuLaunchStudio" type="button" role="menuitem">
-                      <span class="ico sm" data-ico="wrench"></span>
+                <div class="hero-actions">
+                  <m3e-split-button variant="filled" size="large" id="heroSplitBtn">
+                    <m3e-button slot="leading-button" id="heroLaunchBtn">
+                      <span class="ico sm" slot="icon" data-ico="play"></span>
+                      启动 Roblox
+                    </m3e-button>
+                    <m3e-icon-button slot="trailing-button" id="heroSplitToggle" aria-label="更多启动选项">
+                      <m3e-menu-trigger for="heroSplitMenu">
+                        <span class="ico sm" data-ico="chevronDown"></span>
+                      </m3e-menu-trigger>
+                    </m3e-icon-button>
+                  </m3e-split-button>
+                  <m3e-menu id="heroSplitMenu" position-x="before" position-y="below">
+                    <m3e-menu-item id="menuLaunchStudio">
+                      <span class="ico sm" slot="icon" data-ico="wrench"></span>
                       启动 Roblox Studio
-                    </button>
-                    <button class="split-menu-item" id="menuLaunchMulti" type="button" role="menuitem">
-                      <span class="ico sm" data-ico="hub"></span>
+                    </m3e-menu-item>
+                    <m3e-menu-item id="menuLaunchMulti">
+                      <span class="ico sm" slot="icon" data-ico="hub"></span>
                       尝试多开（实验性）
-                    </button>
-                    <button class="split-menu-item" id="menuCheckUpdate" type="button" role="menuitem">
-                      <span class="ico sm" data-ico="cloud"></span>
+                    </m3e-menu-item>
+                    <m3e-menu-item id="menuCheckUpdate">
+                      <span class="ico sm" slot="icon" data-ico="cloud"></span>
                       检查客户端更新
-                    </button>
-                  </div>
+                    </m3e-menu-item>
+                    <m3e-menu-item id="menuDemoLaunch">
+                      <span class="ico sm" slot="icon" data-ico="sparkles"></span>
+                      预览启动动画
+                    </m3e-menu-item>
+                  </m3e-menu>
                 </div>
               </div>
 
               <div class="launch-block" id="launchBlock">
                 <div class="launch-header">
                   <div class="launch-left">
-                    <div class="m3e-morph-loader" aria-hidden="true">
-                      <div class="morph-core"></div>
-                    </div>
+                    <m3e-loading-indicator class="launch-loader" variant="contained"></m3e-loading-indicator>
                     <div>
                       <div class="launch-title" id="launchStepLabel" role="status">正在准备启动...</div>
                       <div class="item-desc" id="launchSubStatus"></div>
@@ -129,7 +146,7 @@
                   </div>
                   <div class="launch-controls">
                     <span class="launch-pct" id="launchPctLabel">0%</span>
-                    <m3e-icon-button variant="tonal" id="toggleLaunchLogBtn" aria-label="收起启动日志" title="收起启动日志" aria-expanded="true" aria-controls="launchLogBox">
+                    <m3e-icon-button variant="tonal" id="toggleLaunchLogBtn" aria-label="收起启动日志" aria-expanded="true" aria-controls="launchLogBox">
                       <span class="ico" id="launchLogToggleIcon" data-ico="chevronUp"></span>
                     </m3e-icon-button>
                     <m3e-button variant="text" id="stopLaunchBtn">停止</m3e-button>
@@ -143,9 +160,9 @@
                 <button class="shape-tile tile-squircle" data-jump="engine" type="button">
                   <div class="tile-top">
                     <span>帧率上限</span>
-                    <div class="m3e-shape-badge">
-                      <svg class="shape-bg" viewBox="0 0 100 100"><path d="M50 4 C62 4 68 14 78 18 C88 22 96 30 96 42 C96 54 88 60 88 70 C88 82 78 92 66 94 C54 96 46 96 34 94 C22 92 12 82 12 70 C12 60 4 54 4 42 C4 30 12 22 22 18 C32 14 38 4 50 4 Z"/></svg>
-                      <span class="ico sm" data-ico="gauge"></span>
+                    <div class="tile-shape-wrap">
+                      <m3e-shape name="7-sided-cookie" class="tile-shape-badge" aria-hidden="true"></m3e-shape>
+                      <span class="ico sm shape-ico" data-ico="gauge"></span>
                     </div>
                   </div>
                   <div>
@@ -157,23 +174,23 @@
                 <button class="shape-tile tile-asymmetric" data-jump="fastflags" type="button">
                   <div class="tile-top">
                     <span>FastFlags</span>
-                    <div class="m3e-shape-badge">
-                      <svg class="shape-bg" viewBox="0 0 100 100"><rect x="8" y="8" width="84" height="84" rx="28"/></svg>
-                      <span class="ico sm" data-ico="flag"></span>
+                    <div class="tile-shape-wrap">
+                      <m3e-shape name="4-leaf-clover" class="tile-shape-badge" aria-hidden="true"></m3e-shape>
+                      <span class="ico sm shape-ico" data-ico="flag"></span>
                     </div>
                   </div>
                   <div>
                     <div class="tile-num" id="kpiFlags">0</div>
-                    <div class="tile-sub">已配置项</div>
+                    <div class="tile-sub" id="kpiFlagsSub">已配置项</div>
                   </div>
                 </button>
 
                 <button class="shape-tile tile-tertiary" data-jump="mods" type="button">
                   <div class="tile-top">
                     <span>Mods</span>
-                    <div class="m3e-shape-badge">
-                      <svg class="shape-bg" viewBox="0 0 100 100"><path d="M50 6 C66 6 72 22 86 28 C94 38 94 62 86 72 C72 78 66 94 50 94 C34 94 28 78 14 72 C6 62 6 38 14 28 C28 22 34 6 50 6 Z"/></svg>
-                      <span class="ico sm" data-ico="puzzle"></span>
+                    <div class="tile-shape-wrap">
+                      <m3e-shape name="sunny" class="tile-shape-badge" aria-hidden="true"></m3e-shape>
+                      <span class="ico sm shape-ico" data-ico="puzzle"></span>
                     </div>
                   </div>
                   <div>
@@ -185,9 +202,9 @@
                 <button class="shape-tile tile-arch" data-jump="deployment" type="button">
                   <div class="tile-top">
                     <span>磁盘缓存</span>
-                    <div class="m3e-shape-badge">
-                      <svg class="shape-bg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="46"/></svg>
-                      <span class="ico sm" data-ico="sparkles"></span>
+                    <div class="tile-shape-wrap">
+                      <m3e-shape name="arch" class="tile-shape-badge" aria-hidden="true"></m3e-shape>
+                      <span class="ico sm shape-ico" data-ico="sparkles"></span>
                     </div>
                   </div>
                   <div>
@@ -195,6 +212,28 @@
                     <div class="tile-sub">MB 可清理</div>
                   </div>
                 </button>
+              </div>
+
+              <!-- Quick Join by Place ID / Roblox Link -->
+              <div class="group-wrap">
+                <div class="group-heading">
+                  <span>快速加入体验</span>
+                  <span class="heading-hint">支持 Place ID 或 Roblox 体验链接</span>
+                </div>
+                <div class="solid-card">
+                  <div class="quick-join-row">
+                    <input class="m3-input mono" id="quickPlaceInput" type="text" placeholder="例如 6516141723 或粘贴 roblox.com/games/... 链接" aria-label="输入 Place ID 或 Roblox 游戏链接" />
+                    <m3e-icon-button variant="tonal" id="pinPlaceBtn" aria-label="收藏到常用体验">
+                      <span class="ico sm" data-ico="star"></span>
+                    </m3e-icon-button>
+                    <m3e-tooltip for="pinPlaceBtn" position="above">收藏到常用体验</m3e-tooltip>
+                    <m3e-button variant="filled" id="quickJoinBtn">
+                      <span class="ico sm" slot="icon" data-ico="gamepad"></span>
+                      立即加入
+                    </m3e-button>
+                  </div>
+                  <div class="pinned-places" id="pinnedPlacesRow"></div>
+                </div>
               </div>
 
               <div class="group-wrap">
@@ -214,44 +253,44 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">活动追踪</div>
-                    <div class="item-desc">开关立即生效；保存配置后会在下次启动保留。开启时读取 Player 日志并查询体验名称，最近 24 条记录仅保存在本机。</div>
+                      <div class="item-desc">开关立即生效，保存配置后下次启动自动保留。开启后会读取 Player 日志识别当前体验，最近 24 条记录仅保存在本机。</div>
                     </div>
-                    <m3e-switch id="swActivityTracking"></m3e-switch>
+                    <m3e-switch id="swActivityTracking" icons="selected"></m3e-switch>
                   </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">服务器位置提示</div>
-                      <div class="item-desc">开启追踪后，进服时将游戏服务器 IP 发送给 ipwho.is 查询大致位置，不测量延迟；关闭后立即停止查询。</div>
+                      <div class="item-desc">依赖活动追踪。进服时将服务器 IP 发送给 ipwho.is 查询大致地区，不测量延迟；关闭后立即停止查询。</div>
                     </div>
-                    <m3e-switch id="swServerLocation"></m3e-switch>
+                    <m3e-switch id="swServerLocation" icons="selected"></m3e-switch>
                   </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">Discord Rich Presence</div>
-                      <div class="item-desc">需开启活动追踪并运行 Discord 桌面版。开启或关闭会立即更新；仅分享当前体验名称与开始时间。</div>
+                      <div class="item-desc">依赖活动追踪，并需运行 Discord 桌面版。仅向好友显示当前体验名称与游玩时长。</div>
                     </div>
-                    <m3e-switch id="swDiscordRpc"></m3e-switch>
+                    <m3e-switch id="swDiscordRpc" icons="selected"></m3e-switch>
                   </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <label class="item-title" for="discordAppId">Discord Application ID</label>
-                      <div class="item-desc">填写自己应用的数字 ID，不需要令牌或密钥。</div>
+                      <div class="item-desc" id="discordAppIdHint">填写自己应用的 16–20 位纯数字 ID，不需要令牌或密钥。</div>
                     </div>
                     <input class="m3-input mono" id="discordAppId" type="text" inputmode="numeric" pattern="[1-9][0-9]{15,19}" maxlength="20" placeholder="16–20 位数字" />
                   </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">在 Discord 显示加入按钮</div>
-                      <div class="item-desc">向能查看状态的人分享含 Place ID 和服务器实例 ID 的链接，能否加入仍取决于 Roblox 权限。</div>
+                      <div class="item-desc">分享含 Place ID 与服务器实例 ID 的加入链接，能否进入取决于体验与个人隐私设置。</div>
                     </div>
-                    <m3e-switch id="swDiscordJoin"></m3e-switch>
+                    <m3e-switch id="swDiscordJoin" icons="selected"></m3e-switch>
                   </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">尝试多开（实验性）</div>
-                      <div class="item-desc">仅向客户端请求新窗口，不干预已有进程。部分版本会拒绝或替换原窗口。</div>
+                      <div class="item-desc">仅请求客户端打开新窗口，不修改已有进程。部分客户端版本可能会拒绝或关闭原窗口。</div>
                     </div>
-                    <m3e-switch id="swMultiInstance"></m3e-switch>
+                    <m3e-switch id="swMultiInstance" icons="selected"></m3e-switch>
                   </div>
                 </div>
               </div>
@@ -260,7 +299,7 @@
                 <h2 class="group-heading">自定义启动集成</h2>
                 <div class="solid-card">
                   <div class="add-grid app-picker">
-                    <input class="m3-input" id="customAppName" type="text" aria-label="程序名称" placeholder="名称" />
+                    <input class="m3-input" id="customAppName" type="text" aria-label="程序名称" placeholder="程序名称" />
                     <input class="m3-input mono" id="customAppPath" type="text" aria-label="程序路径" placeholder="本机 .exe 绝对路径" />
                     <m3e-button variant="outlined" id="chooseAppBtn">浏览</m3e-button>
                     <m3e-button variant="filled" id="addCustomAppBtn">
@@ -276,16 +315,59 @@
             <!-- PAGE 3: ENGINE -->
             <section class="page-view" id="page-engine">
               <div class="group-wrap">
+                <div class="group-heading">
+                  <span>一键性能方案</span>
+                  <span class="heading-hint">不知道怎么调？点一个方案即可自动配好</span>
+                </div>
+                <div class="preset-grid" id="enginePresetGrid">
+                  <button class="preset-tile" data-engine-preset="balanced" type="button">
+                    <div class="preset-top">
+                      <span class="ico sm" data-ico="shield"></span>
+                      <span class="preset-tag">推荐</span>
+                    </div>
+                    <div class="preset-title">默认均衡</div>
+                    <div class="preset-desc">恢复官方默认设置，兼容最稳</div>
+                  </button>
+                  <button class="preset-tile" data-engine-preset="lowend" type="button">
+                    <div class="preset-top">
+                      <span class="ico sm" data-ico="zap"></span>
+                      <span class="preset-tag">省电提帧</span>
+                    </div>
+                    <div class="preset-title">低配流畅</div>
+                    <div class="preset-desc">120 FPS · 低纹理 · 关闭抗锯齿与草地</div>
+                  </button>
+                  <button class="preset-tile" data-engine-preset="competitive" type="button">
+                    <div class="preset-top">
+                      <span class="ico sm" data-ico="gauge"></span>
+                      <span class="preset-tag">竞技向</span>
+                    </div>
+                    <div class="preset-title">高帧竞技</div>
+                    <div class="preset-desc">240 FPS · 关高分屏缩放 · 防误触全屏</div>
+                  </button>
+                  <button class="preset-tile" data-engine-preset="quality" type="button">
+                    <div class="preset-top">
+                      <span class="ico sm" data-ico="sparkles"></span>
+                      <span class="preset-tag">观感向</span>
+                    </div>
+                    <div class="preset-title">高清画质</div>
+                    <div class="preset-desc">144 FPS · 高纹理 · 4x MSAA · Future</div>
+                  </button>
+                </div>
+              </div>
+
+              <div class="group-wrap">
                 <h2 class="group-heading">帧率上限</h2>
                 <div class="solid-card">
-                  <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px;">
+                  <div class="fps-header">
                     <div class="item-copy">
                       <div class="item-title">目标帧率</div>
-                      <div class="item-desc">启动 Player 时写入 Roblox 共享用户设置，其他启动器也可能受影响。设为 0 后下次启动恢复原值。</div>
+                      <div class="item-desc">启动 Player 时写入 Roblox 共享用户设置，设为 0 则恢复原始帧率上限。</div>
                     </div>
                     <div class="fps-badge" id="fpsValueReadout">默认</div>
                   </div>
-                  <input class="m3e-range" id="fpsSlider" type="range" aria-label="帧率上限" min="0" max="360" step="1" value="0" />
+                  <m3e-slider id="fpsSlider" size="medium" labelled min="0" max="360" step="1" aria-label="帧率上限">
+                    <m3e-slider-thumb id="fpsSliderThumb" value="0"></m3e-slider-thumb>
+                  </m3e-slider>
                   <m3e-segmented-button class="connected-group" id="fpsPresetChips" aria-label="常用帧率">
                     <m3e-button-segment value="0" data-fps="0" checked>默认</m3e-button-segment>
                     <m3e-button-segment value="60" data-fps="60">60</m3e-button-segment>
@@ -299,12 +381,12 @@
 
               <div class="group-wrap">
                 <h2 class="group-heading">图形与渲染</h2>
-                <div class="item-desc" id="engineAllowlistStatus" role="status" style="margin-bottom: 16px;">读取 Roblox Player FastFlags 允许列表仅用于提示；Flowstrap 会尝试写入格式有效的设置，客户端可能忽略名单外的项。</div>
+                <div class="item-desc status-banner" id="engineAllowlistStatus" role="status">读取 Roblox Player FastFlags 允许列表仅用于提示；Flowstrap 会尝试写入格式有效的设置，客户端可能忽略名单外的项。</div>
                 <div class="m3e-list">
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">渲染引擎</div>
-                      <div class="item-desc">指定底层图形 API</div>
+                      <div class="item-desc">指定底层图形 API，Windows 日常推荐使用自动或 Direct3D 11</div>
                     </div>
                     <m3e-form-field class="m3-select-field" variant="filled"><m3e-select class="m3-select" id="selRenderer" aria-label="渲染引擎">
                       <m3e-option value="Automatic" selected>自动</m3e-option>
@@ -317,7 +399,7 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">光照技术</div>
-                      <div class="item-desc">尝试覆盖客户端光照技术；Roblox 可能忽略该设置</div>
+                      <div class="item-desc">尝试覆盖客户端光照技术；部分版本 Roblox 可能忽略该项</div>
                     </div>
                     <m3e-form-field class="m3-select-field" variant="filled"><m3e-select class="m3-select" id="selLighting" aria-label="光照技术">
                       <m3e-option value="Game" selected>由游戏决定</m3e-option>
@@ -329,7 +411,7 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">纹理质量</div>
-                      <div class="item-desc">调整贴图清晰度与显存占用</div>
+                      <div class="item-desc">调整贴图清晰度与显存占用，官方允许列表支持</div>
                     </div>
                     <m3e-form-field class="m3-select-field" variant="filled"><m3e-select class="m3-select" id="selTexture" aria-label="纹理质量">
                       <m3e-option value="Auto" selected>自动</m3e-option>
@@ -342,7 +424,7 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">抗锯齿 (MSAA)</div>
-                      <div class="item-desc">降低采样倍率可减少渲染延迟</div>
+                      <div class="item-desc">降低采样倍率可减少渲染延迟，官方允许列表支持</div>
                     </div>
                     <m3e-form-field class="m3-select-field" variant="filled"><m3e-select class="m3-select" id="selMsaa" aria-label="抗锯齿 MSAA">
                       <m3e-option value="Auto" selected>自动</m3e-option>
@@ -353,17 +435,38 @@
                   </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
+                      <div class="item-title">关闭高分屏缩放 (Disable DPI Scale)</div>
+                      <div class="item-desc">在 2K/4K 屏下保持原生清晰度，防止画面与 UI 发糊（官方允许）</div>
+                    </div>
+                    <m3e-switch id="swDisableDpi" icons="selected"></m3e-switch>
+                  </div>
+                  <div class="m3e-list-item">
+                    <div class="item-copy">
+                      <div class="item-title">简化草地渲染</div>
+                      <div class="item-desc">隐藏多余草地细节并降低摆动，户外场景明显提帧（官方允许）</div>
+                    </div>
+                    <m3e-switch id="swReduceGrass" icons="selected"></m3e-switch>
+                  </div>
+                  <div class="m3e-list-item">
+                    <div class="item-copy">
+                      <div class="item-title">灰色纯净天空</div>
+                      <div class="item-desc">以纯灰背景替代复杂天空盒，减少视觉干扰（官方允许）</div>
+                    </div>
+                    <m3e-switch id="swGraySky" icons="selected"></m3e-switch>
+                  </div>
+                  <div class="m3e-list-item">
+                    <div class="item-copy">
                       <div class="item-title">禁用玩家阴影</div>
                       <div class="item-desc">尝试将客户端阴影强度设为 0；Roblox 可能忽略该设置</div>
                     </div>
-                    <m3e-switch id="swDisableShadows"></m3e-switch>
+                    <m3e-switch id="swDisableShadows" icons="selected"></m3e-switch>
                   </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">禁用 Alt+Enter 全屏切换</div>
-                      <div class="item-desc">防止快捷键误触独占全屏</div>
+                      <div class="item-desc">防止快捷键误触独占全屏（官方允许）</div>
                     </div>
-                    <m3e-switch id="swDisableAltEnter"></m3e-switch>
+                    <m3e-switch id="swDisableAltEnter" icons="selected"></m3e-switch>
                   </div>
                 </div>
               </div>
@@ -374,15 +477,43 @@
               <div class="group-wrap">
                 <div class="group-heading">
                   <span>FastFlag 编辑器</span>
-                  <div style="display: flex; gap: 8px;">
-                    <m3e-button variant="tonal" id="importFlagsBtn">导入 JSON</m3e-button>
-                    <m3e-button variant="outlined" id="exportFlagsBtn">导出 JSON</m3e-button>
+                  <div class="heading-actions">
+                    <m3e-button variant="text" id="clearAllFlagsBtn">清空全部</m3e-button>
+                    <m3e-button variant="tonal" id="importFlagsFileBtn">
+                      <span class="ico sm" slot="icon" data-ico="upload"></span>
+                      导入文件
+                    </m3e-button>
+                    <m3e-button variant="outlined" id="exportFlagsFileBtn">
+                      <span class="ico sm" slot="icon" data-ico="download"></span>
+                      导出文件
+                    </m3e-button>
+                    <m3e-button variant="outlined" id="importFlagsBtn">JSON 文本</m3e-button>
                   </div>
+                </div>
+                <input type="file" id="flagsFileInput" accept=".json,application/json" hidden />
+
+                <!-- Beginner-friendly Allowlist Quick Toggles -->
+                <div class="solid-card">
+                  <div class="card-subhead">
+                    <span class="item-title">常用官方允许项（点击开关）</span>
+                    <span class="heading-hint">无需记忆英文名，直接点选</span>
+                  </div>
+                  <m3e-chip-set id="quickFlagChips">
+                    <m3e-filter-chip data-quick-flag="DFFlagDisableDPIScale" data-quick-val="True">关闭高分屏缩放</m3e-filter-chip>
+                    <m3e-filter-chip data-quick-flag="FFlagDebugSkyGray" data-quick-val="True">灰色纯净天空</m3e-filter-chip>
+                    <m3e-filter-chip data-quick-flag="FIntFRMMaxGrassDistance" data-quick-val="0">隐藏远景草地</m3e-filter-chip>
+                    <m3e-filter-chip data-quick-flag="DFFlagDebugPauseVoxelizer" data-quick-val="True">暂停体素光照</m3e-filter-chip>
+                    <m3e-filter-chip data-quick-flag="FFlagHandleAltEnterFullscreenManually" data-quick-val="False">禁用 Alt+Enter</m3e-filter-chip>
+                    <m3e-filter-chip data-quick-flag="DFIntDebugFRMQualityLevelOverride" data-quick-val="1">锁定 1 档低画质</m3e-filter-chip>
+                  </m3e-chip-set>
                 </div>
 
                 <div class="solid-card">
-                  <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center;">
-                    <input class="m3-input" id="ffSearchInput" type="text" placeholder="搜索 Flag 名称或值..." style="flex: 1; min-width: 200px;" />
+                  <div class="ff-toolbar-row">
+                    <m3e-search-bar class="ff-search-bar" id="ffSearchBar" clearable clear-label="清空搜索">
+                      <span class="ico sm" slot="leading" data-ico="search"></span>
+                      <input slot="input" id="ffSearchInput" type="text" placeholder="搜索 Flag 名称或值..." aria-label="搜索 FastFlags" />
+                    </m3e-search-bar>
                     <m3e-segmented-button class="connected-group" id="ffFilterChips" aria-label="FastFlag 分类">
                       <m3e-button-segment value="all" data-cat="all" checked>全部</m3e-button-segment>
                       <m3e-button-segment value="render" data-cat="render">渲染</m3e-button-segment>
@@ -392,8 +523,9 @@
                     </m3e-segmented-button>
                   </div>
                   <div class="add-grid">
-                    <input class="m3-input mono" id="newFlagName" type="text" placeholder="Flag 名称" />
-                    <input class="m3-input mono" id="newFlagValue" type="text" placeholder="值" />
+                    <input class="m3-input mono" id="newFlagName" list="allowlistDatalist" type="text" placeholder="输入或选择 Flag 名称" />
+                    <datalist id="allowlistDatalist"></datalist>
+                    <input class="m3-input mono" id="newFlagValue" type="text" placeholder="值（如 True / 0 / 1）" />
                     <m3e-button variant="filled" id="addFlagBtn">
                       <span class="ico sm" slot="icon" data-ico="plus"></span>
                       添加
@@ -414,18 +546,19 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">自定义显示字体</div>
-                      <div class="item-desc">仅替换 Player 的 Builder Sans 字体，选择默认字体后下次启动恢复。</div>
+                      <div class="item-desc">仅替换 Player 的 Builder Sans 字体，选择默认字体后下次启动自动恢复。</div>
                     </div>
                     <m3e-form-field class="m3-select-field" variant="filled"><m3e-select class="m3-select" id="selFont" aria-label="客户端字体">
-                      <m3e-option value="Builder Sans" selected>Builder Sans</m3e-option>
+                      <m3e-option value="Builder Sans" selected>Builder Sans（默认）</m3e-option>
                       <m3e-option value="Inter">Inter</m3e-option>
-                      <m3e-option value="Noto Sans SC">思源黑体</m3e-option>
+                      <m3e-option value="Noto Sans SC">思源黑体 (Noto Sans SC)</m3e-option>
                       <m3e-option value="JetBrains Mono">JetBrains Mono</m3e-option>
                     </m3e-select></m3e-form-field>
                   </div>
-                  <div class="m3e-list-item">
-                    <div id="fontPreviewSample" style="font-size: 16px; line-height: 1.6;">
-                      Flowstrap 字体预览 · ABCDEFG 0123456789
+                  <div class="m3e-list-item font-preview-item">
+                    <div id="fontPreviewSample" class="font-preview-box">
+                      <div class="font-preview-title">Flowstrap 界面字体实时预览 · Roblox Player</div>
+                      <div class="font-preview-body">你好，冒险者！FPS 240 · Ping 38ms · ABCDEFG abcdefg 0123456789</div>
                     </div>
                   </div>
                 </div>
@@ -434,12 +567,25 @@
               <div class="group-wrap">
                 <div class="group-heading">
                   <span>资源覆盖包</span>
-                  <div style="display: flex; gap: 8px;">
-                    <m3e-button variant="outlined" id="rescanModsBtn">扫描 Mods</m3e-button>
-                    <m3e-button variant="tonal" id="openModsFolderBtn">打开目录</m3e-button>
-                    <m3e-button variant="filled" id="importModBtn">导入文件夹</m3e-button>
+                  <div class="heading-actions">
+                    <m3e-button variant="outlined" id="rescanModsBtn">
+                      <span class="ico sm" slot="icon" data-ico="refresh"></span>
+                      扫描 Mods
+                    </m3e-button>
+                    <m3e-button variant="tonal" id="openModsFolderBtn">
+                      <span class="ico sm" slot="icon" data-ico="folder"></span>
+                      打开目录
+                    </m3e-button>
+                    <m3e-button variant="filled" id="importModBtn">
+                      <span class="ico sm" slot="icon" data-ico="plus"></span>
+                      导入文件夹
+                    </m3e-button>
                   </div>
                 </div>
+                <m3e-search-bar class="mods-search-bar" id="modsSearchBar" clearable clear-label="清空搜索" hidden>
+                  <span class="ico sm" slot="leading" data-ico="search"></span>
+                  <input slot="input" id="modsSearchInput" type="text" placeholder="搜索已导入的资源包..." aria-label="搜索 Mods" />
+                </m3e-search-bar>
                 <div id="modsGrid"></div>
               </div>
             </section>
@@ -450,10 +596,10 @@
                 <div class="group-wrap">
                   <h2 class="group-heading">莫奈动态取色 (Monet)</h2>
                   <div class="m3e-list">
-                    <div class="m3e-list-item" style="flex-direction: column; align-items: flex-start; gap: 14px;">
+                    <div class="m3e-list-item swatch-item">
                       <div class="item-copy">
                         <div class="item-title">主题种子色</div>
-                        <div class="item-desc">实时重算整套 M3E 纯色莫奈调色板</div>
+                        <div class="item-desc">由 Google HCT 色彩引擎实时生成整套 M3E 纯色调色板</div>
                       </div>
                       <div class="swatch-grid" id="seedSwatches">
                         <button class="swatch-tile active" data-color="#00AEC9" style="background: #00AEC9;" title="青蓝" type="button"></button>
@@ -462,7 +608,12 @@
                         <button class="swatch-tile" data-color="#15803D" style="background: #15803D;" title="森绿" type="button"></button>
                         <button class="swatch-tile" data-color="#BE123C" style="background: #BE123C;" title="绯红" type="button"></button>
                         <button class="swatch-tile" data-color="#D97706" style="background: #D97706;" title="琥珀" type="button"></button>
-                        <input type="color" id="customSeedPicker" value="#00AEC9" title="自定义取色" style="width: 48px; height: 48px; border: none; border-radius: 16px; background: transparent; cursor: pointer;" />
+                        <button class="swatch-tile" data-color="#0F766E" style="background: #0F766E;" title="松石" type="button"></button>
+                        <button class="swatch-tile" data-color="#7C3AED" style="background: #7C3AED;" title="电紫" type="button"></button>
+                        <label class="swatch-picker-wrap" title="自定义取色">
+                          <input type="color" id="customSeedPicker" value="#00AEC9" aria-label="自定义种子色" />
+                          <span class="ico sm" data-ico="palette"></span>
+                        </label>
                       </div>
                     </div>
 
@@ -485,25 +636,50 @@
                     </div>
 
                     <div class="m3e-list-item">
-                      <div class="item-copy"><div class="item-title">Expressive 弹性动效</div></div>
-                      <m3e-switch id="swExpressiveMotion" checked></m3e-switch>
+                      <div class="item-copy">
+                        <div class="item-title">对比度</div>
+                        <div class="item-desc">提升文字与色块辨识度</div>
+                      </div>
+                      <m3e-segmented-button class="connected-group" id="contrastChips" aria-label="对比度">
+                        <m3e-button-segment value="standard" data-contrast="standard" checked>标准</m3e-button-segment>
+                        <m3e-button-segment value="medium" data-contrast="medium">中等</m3e-button-segment>
+                        <m3e-button-segment value="high" data-contrast="high">高</m3e-button-segment>
+                      </m3e-segmented-button>
                     </div>
 
-                    <div class="m3e-list-item" style="flex-direction: column; align-items: stretch; gap: 10px;">
+                    <div class="m3e-list-item">
+                      <div class="item-copy"><div class="item-title">Expressive 弹性动效</div></div>
+                      <m3e-switch id="swExpressiveMotion" icons="selected" checked></m3e-switch>
+                    </div>
+
+                    <div class="m3e-list-item monet-strip-item">
                       <div class="item-title">当前莫奈色阶</div>
-                      <div class="monet-strip">
-                        <div class="monet-cell" style="background: var(--sys-primary); color: var(--sys-on-primary);">Primary</div>
-                        <div class="monet-cell" style="background: var(--sys-primary-container); color: var(--sys-on-primary-container);">Primary C</div>
-                        <div class="monet-cell" style="background: var(--sys-secondary-container); color: var(--sys-on-secondary-container);">Secondary</div>
-                        <div class="monet-cell" style="background: var(--sys-tertiary-container); color: var(--sys-on-tertiary-container);">Tertiary</div>
-                        <div class="monet-cell" style="background: var(--sys-surface-container-highest); color: var(--sys-on-surface);">Surface</div>
+                      <div class="monet-strip" id="monetStrip">
+                        <div class="monet-cell" data-token="--sys-primary" style="background: var(--sys-primary); color: var(--sys-on-primary);">
+                          <span>Primary</span><span class="monet-hex"></span>
+                        </div>
+                        <div class="monet-cell" data-token="--sys-primary-container" style="background: var(--sys-primary-container); color: var(--sys-on-primary-container);">
+                          <span>Primary C</span><span class="monet-hex"></span>
+                        </div>
+                        <div class="monet-cell" data-token="--sys-secondary-container" style="background: var(--sys-secondary-container); color: var(--sys-on-secondary-container);">
+                          <span>Secondary</span><span class="monet-hex"></span>
+                        </div>
+                        <div class="monet-cell" data-token="--sys-tertiary-container" style="background: var(--sys-tertiary-container); color: var(--sys-on-tertiary-container);">
+                          <span>Tertiary</span><span class="monet-hex"></span>
+                        </div>
+                        <div class="monet-cell" data-token="--sys-surface-container-highest" style="background: var(--sys-surface-container-highest); color: var(--sys-on-surface);">
+                          <span>Surface</span><span class="monet-hex"></span>
+                        </div>
                       </div>
                     </div>
                   </div>
                 </div>
 
                 <div class="group-wrap">
-                  <h2 class="group-heading">启动进度风格</h2>
+                  <div class="group-heading">
+                    <span>启动进度风格</span>
+                    <m3e-button variant="text" id="previewSplashBtn">试看效果</m3e-button>
+                  </div>
                   <div class="solid-card">
                     <m3e-segmented-button class="connected-group" id="splashStyleChips" aria-label="启动进度风格">
                       <m3e-button-segment value="m3e" data-style="m3e" checked>M3E</m3e-button-segment>
@@ -514,13 +690,11 @@
 
                     <div class="preview-stage">
                       <div class="splash-card" id="splashPreviewBox">
-                        <div style="display: flex; align-items: center; gap: 14px;">
-                          <div class="m3e-morph-loader" aria-hidden="true">
-                            <div class="morph-core"></div>
-                          </div>
+                        <div class="splash-card-head">
+                          <m3e-loading-indicator class="splash-loader" variant="contained"></m3e-loading-indicator>
                           <div>
-                            <div style="font-size: 16px; font-weight: 700;">Flowstrap</div>
-                            <div style="font-size: 13.5px; opacity: 0.78; margin-top: 2px;" id="splashPreviewSub">当前已配置 0 项 FastFlags</div>
+                            <div class="splash-card-title">Flowstrap</div>
+                            <div class="splash-card-sub" id="splashPreviewSub">当前已配置 0 项 FastFlags</div>
                           </div>
                         </div>
                         <m3e-linear-progress-indicator variant="wavy" indeterminate style="--fallback-pct: 50%;"></m3e-linear-progress-indicator>
@@ -534,26 +708,39 @@
             <!-- PAGE 7: DEPLOYMENT & CACHE -->
             <section class="page-view" id="page-deployment">
               <div class="group-wrap">
-                <h2 class="group-heading">更新渠道</h2>
+                <div class="group-heading">
+                  <span>更新渠道</span>
+                  <m3e-button variant="tonal" id="checkUpdatePageBtn">
+                    <span class="ico sm" slot="icon" data-ico="refresh"></span>
+                    立即检查更新
+                  </m3e-button>
+                </div>
                 <div class="m3e-list">
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">部署分支</div>
-                      <div class="item-desc">日常游玩建议使用 LIVE 正式分支</div>
+                      <div class="item-desc" id="channelDescText">LIVE 为官方正式分支，日常游玩最稳定</div>
                     </div>
                     <m3e-form-field class="m3-select-field" variant="filled"><m3e-select class="m3-select" id="selChannel" aria-label="部署分支">
-                      <m3e-option value="LIVE" selected>LIVE</m3e-option>
-                      <m3e-option value="zlive">zlive</m3e-option>
-                      <m3e-option value="zcanary">zcanary</m3e-option>
-                      <m3e-option value="zintegration">zintegration</m3e-option>
+                      <m3e-option value="LIVE" selected>LIVE（正式版）</m3e-option>
+                      <m3e-option value="zlive">zlive（预发布）</m3e-option>
+                      <m3e-option value="zcanary">zcanary（测试版）</m3e-option>
+                      <m3e-option value="zintegration">zintegration（集成版）</m3e-option>
                     </m3e-select></m3e-form-field>
                   </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">启动前检查更新</div>
-                      <div class="item-desc">关闭后优先使用 Flowstrap 本地版本。首次启动仍需下载。</div>
+                      <div class="item-desc">关闭后优先使用本地客户端版本。首次启动仍需自动下载安装。</div>
                     </div>
-                    <m3e-switch id="swAutoUpdate" checked></m3e-switch>
+                    <m3e-switch id="swAutoUpdate" icons="selected" checked></m3e-switch>
+                  </div>
+                  <div class="m3e-list-item">
+                    <div class="item-copy">
+                      <div class="item-title">客户端状态</div>
+                      <div class="item-desc" id="updateStatusLine">尚未检查更新，点击右上角按钮获取最新版本信息</div>
+                    </div>
+                    <span class="version-pill" id="installStatusPill">未检测</span>
                   </div>
                 </div>
               </div>
@@ -561,7 +748,7 @@
               <div class="group-wrap">
                 <div class="group-heading">
                   <span>缓存清理</span>
-                  <div style="display: flex; gap: 8px;">
+                  <div class="heading-actions">
                     <m3e-button variant="outlined" id="rescanCacheBtn">扫描缓存</m3e-button>
                     <m3e-button variant="filled" id="cleanCacheBtn">
                       <span class="ico sm" slot="icon" data-ico="trash"></span>
@@ -571,25 +758,48 @@
                 </div>
                 <div class="m3e-list" id="cacheItemsList"></div>
               </div>
+
+              <div class="group-wrap">
+                <h2 class="group-heading">配置备份与迁移</h2>
+                <div class="m3e-list">
+                  <div class="m3e-list-item">
+                    <div class="item-copy">
+                      <div class="item-title">导出或恢复全部设置</div>
+                      <div class="item-desc">将外观、引擎、FastFlags 与渠道设置导出为 JSON 备份文件，换电脑时一键恢复。</div>
+                    </div>
+                    <div class="heading-actions">
+                      <m3e-button variant="outlined" id="importFullConfigBtn">
+                        <span class="ico sm" slot="icon" data-ico="upload"></span>
+                        导入备份
+                      </m3e-button>
+                      <m3e-button variant="tonal" id="exportFullConfigBtn">
+                        <span class="ico sm" slot="icon" data-ico="download"></span>
+                        导出备份
+                      </m3e-button>
+                    </div>
+                  </div>
+                </div>
+                <input type="file" id="fullConfigFileInput" accept=".json,application/json" hidden />
+              </div>
             </section>
 
           </div>
         </main>
 
-        <!-- M3E Centered Floating Toolbar + Detached Action FAB -->
+        <!-- Official M3E Centered Floating Toolbar + Detached Action FAB -->
         <div class="floating-toolbar-dock">
-          <div class="m3e-floating-toolbar" role="toolbar" aria-label="配置操作">
-            <div class="dirty-pill" id="dirtyPill">
-              <span class="dirty-dot"></span>
-              <span>未保存</span>
-            </div>
+          <div class="dirty-pill" id="dirtyPill" role="status">
+            <span class="dirty-dot"></span>
+            <span>未保存</span>
+          </div>
+          <m3e-toolbar class="m3e-floating-toolbar" shape="rounded" variant="standard" elevated role="toolbar" aria-label="配置操作">
             <m3e-button variant="text" id="resetConfigBtn">重置</m3e-button>
             <m3e-button variant="tonal" id="saveConfigBtn">保存配置</m3e-button>
-          </div>
-          <button class="toolbar-fab" id="saveAndLaunchBtn" type="button">
+          </m3e-toolbar>
+          <m3e-fab class="toolbar-fab" variant="primary" size="small" extended id="saveAndLaunchBtn">
             <span class="ico sm" data-ico="rocket"></span>
-            保存并启动
-          </button>
+            <span slot="label">保存并启动</span>
+          </m3e-fab>
         </div>
       </div>
     </div>
@@ -598,6 +808,10 @@
       <button class="mobile-btn active" data-page="home" type="button">
         <span class="ico" data-ico="dashboard"></span>
         <span>概览</span>
+      </button>
+      <button class="mobile-btn" data-page="integrations" type="button">
+        <span class="ico" data-ico="hub"></span>
+        <span>集成</span>
       </button>
       <button class="mobile-btn" data-page="engine" type="button">
         <span class="ico" data-ico="tune"></span>
@@ -615,21 +829,26 @@
         <span class="ico" data-ico="palette"></span>
         <span>外观</span>
       </button>
+      <button class="mobile-btn" data-page="deployment" type="button">
+        <span class="ico" data-ico="cloud"></span>
+        <span>缓存</span>
+      </button>
     </nav>
 
     <dialog class="modal-dialog" id="jsonModal" closedby="any" aria-labelledby="jsonModalTitle">
-        <form method="dialog" class="modal-heading">
-          <h1 id="jsonModalTitle">ClientAppSettings.json</h1>
-          <button type="submit" id="closeJsonModalBtn" aria-label="关闭">
-            <span class="ico" data-ico="close"></span>
-          </button>
-        </form>
-        <textarea class="modal-textarea" id="jsonModalTextarea" aria-label="FastFlags JSON" aria-describedby="jsonHint" spellcheck="false" autofocus></textarea>
-        <div class="item-desc" id="jsonHint" role="status"></div>
-        <div class="modal-actions">
-          <m3e-button variant="tonal" id="copyJsonBtn">复制</m3e-button>
-          <m3e-button variant="filled" id="applyJsonImportBtn">应用导入</m3e-button>
-        </div>
+      <form method="dialog" class="modal-heading">
+        <h1 id="jsonModalTitle">ClientAppSettings.json</h1>
+        <button type="submit" id="closeJsonModalBtn" aria-label="关闭">
+          <span class="ico" data-ico="close"></span>
+        </button>
+      </form>
+      <textarea class="modal-textarea" id="jsonModalTextarea" aria-label="FastFlags JSON" aria-describedby="jsonHint" spellcheck="false" autofocus></textarea>
+      <div class="item-desc" id="jsonHint" role="status"></div>
+      <div class="modal-actions">
+        <m3e-button variant="text" id="formatJsonBtn">格式化</m3e-button>
+        <m3e-button variant="tonal" id="copyJsonBtn">复制</m3e-button>
+        <m3e-button variant="filled" id="applyJsonImportBtn">应用导入</m3e-button>
+      </div>
     </dialog>
 
     <div class="snackbar" id="snackbar" role="status" aria-live="polite">
