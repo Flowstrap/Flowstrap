@@ -1,0 +1,51 @@
+@font-face { font-family: Inter; src: url('/fonts/inter.ttf'); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: 'JetBrains Mono'; src: url('/fonts/jetbrainsmono.ttf'); font-weight: 100 800; font-display: swap; }
+@font-face { font-family: 'Noto Sans SC'; src: url('/fonts/notosanssc.ttf'); font-weight: 100 900; font-display: swap; }
+
+:root {
+  --font-sans: 'Inter', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Official Material 3 Expressive Spring Motion */
+  --m3e-spring-spatial: cubic-bezier(0.38, 1.21, 0.22, 1);
+  --m3e-spring-fast: cubic-bezier(0.34, 1.32, 0.26, 1);
+  --m3e-spring-effects: cubic-bezier(0.31, 0.94, 0.34, 1);
+
+  /* Official Material 3 Expressive Corner Radius Tokens */
+  --shape-xs: 4px;
+  --shape-sm: 8px;
+  --shape-md: 12px;
+  --shape-lg: 16px;
+  --shape-lg-inc: 20px;
+  --shape-xl: 28px;
+  --shape-xl-inc: 32px;
+  --shape-xxl: 48px;
+  --shape-full: 9999px;
+
+  /* Monet Dynamic Color Roles (updated live by <m3e-theme> + scripts/monet.js) */
+  --sys-surface: #0e1416;
+  --sys-surface-container-lowest: #090f11;
+  --sys-surface-container-low: #151c1e;
+  --sys-surface-container: #1a2123;
+  --sys-surface-container-high: #242b2e;
+  --sys-surface-container-highest: #2e3639;
+  --sys-on-surface: #e0e3e5;
+  --sys-on-surface-variant: #bec8cb;
+  --sys-outline: #889296;
+  --sys-outline-variant: #3f484b;
+
+  --sys-primary: #5cd5ee;
+  --sys-on-primary: #003640;
+  --sys-primary-container: #004e5d;
+  --sys-on-primary-container: #b5ebff;
+
+  --sys-secondary: #b2cbd2;
+  --sys-on-secondary: #1d343a;
+  --sys-secondary-container: #334a50;
+  --sys-on-secondary-container: #cee7ee;
+
+  --sys-tertiary: #c1c3eb;
+  --sys-on-tertiary: #2a2e4d;
+  --sys-tertiary-container: #414465;
+  --sys-on-tertiary-container: #e0e0ff;
+}

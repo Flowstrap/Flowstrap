@@ -1,0 +1,989 @@
+mod activity;
+mod deployment;
+mod discord;
+mod resources;
+use chrono::Utc;
+use deployment::{normalize_channel, check_update_internal, Target};
+use reqwest::blocking::Client;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use std::collections::HashSet;
+use std::fs;
+use std::hash::{Hash, Hasher};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{atomic::{AtomicBool, Ordering}, Mutex};
+use std::thread;
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+const PLAYER_ALLOWED_FLAGS: &[&str] = &[
+    "DFIntCSGLevelOfDetailSwitchingDistance",
+    "DFIntCSGLevelOfDetailSwitchingDistanceL12",
+    "DFIntCSGLevelOfDetailSwitchingDistanceL23",
+    "DFIntCSGLevelOfDetailSwitchingDistanceL34",
+    "FFlagHandleAltEnterFullscreenManually",
+    "DFFlagTextureQualityOverrideEnabled",
+    "DFIntTextureQualityOverride",
+    "FIntDebugForceMSAASamples",
+    "DFFlagDisableDPIScale",
+    "FFlagDebugGraphicsPreferD3D11",
+    "FFlagDebugSkyGray",
+    "DFFlagDebugPauseVoxelizer",
+    "DFIntDebugFRMQualityLevelOverride",
+    "FIntFRMMaxGrassDistance",
+    "FIntFRMMinGrassDistance",
+    "FFlagDebugGraphicsPreferVulkan",
+    "FFlagDebugGraphicsPreferOpenGL",
+    "FIntGrassMovementReducedMotionFactor",
+];
+
+#[derive(Default)]
+pub struct RuntimeState {
+    launch: Mutex<Phase>,
+    config: Mutex<()>,
+    watcher: AtomicBool,
+    tracking: Mutex<activity::Preferences>,
+    files: Mutex<()>,
+}
+
+#[derive(Default, PartialEq, Debug, Clone, Copy)]
+enum Phase { #[default] Idle, Preparing, Cancelled, Submitted }
+
+impl Phase {
+    fn begin(&mut self) -> Result<(),String> {
+        if *self!=Self::Idle {return Err("已有启动任务正在执行".into());}
+        *self=Self::Preparing; Ok(())
+    }
+    fn cancel(&mut self)->Result<(),String> {
+        if *self!=Self::Preparing {return Err("已提交或没有等待中的启动任务，不能取消".into());}
+        *self=Self::Cancelled; Ok(())
+    }
+    fn submit(&mut self)->Result<(),String> {
+        if *self!=Self::Preparing {return Err("启动流程已取消".into());}
+        *self=Self::Submitted; Ok(())
+    }
+}
+
+fn lock<T>(m:&Mutex<T>)->std::sync::MutexGuard<'_,T>{m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)}
+fn io_error(e:std::io::Error)->String{e.to_string()}
+fn data_dir(app:&AppHandle)->Result<PathBuf,String>{app.path().app_local_data_dir().map_err(|e|e.to_string())}
+fn system_program(name:&str)->Result<PathBuf,String>{
+    let dir=PathBuf::from(std::env::var_os("SystemRoot").ok_or("无法定位 Windows 目录")?);
+    Ok(dir.join("System32").join(name))
+}
+
+fn is_link(meta:&fs::Metadata)->bool{
+    #[cfg(windows)] {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))] {meta.file_type().is_symlink()}
+}
+
+fn guard_path(path:&Path)->Result<(),String>{
+    for part in path.ancestors().filter(|p| !p.as_os_str().is_empty()) {
+        match fs::symlink_metadata(part) {
+            Ok(meta) if is_link(&meta)=>return Err(format!("拒绝链接或重解析点：{}",part.display())),
+            Err(e) if e.kind()!=std::io::ErrorKind::NotFound=>return Err(format!("无法检查 {}：{e}",part.display())),
+            _=>{}
+        }
+    }
+    Ok(())
+}
+
+fn normal_path(path:&Path)->bool {
+    !path.as_os_str().is_empty() && path.components().all(|p| match p {
+        std::path::Component::Normal(s)=>s.to_str().is_some_and(|s| {
+            let stem=s.split('.').next().unwrap_or("").trim().to_ascii_uppercase();
+            !s.contains([':', '\0']) && !s.ends_with([' ','.']) && !matches!(stem.as_str(),"NUL"|"AUX"|"PRN"|"CON")
+                && !(stem.len()==4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.as_bytes()[3].is_ascii_digit())
+        }),
+        _=>false,
+    })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheItem {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub size_mb: f64,
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModItem {
+    pub id: String,
+    pub name: String,
+    pub desc: String,
+    pub files: u64,
+    pub size: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentGame {
+    pub id: String,
+    pub title: String,
+    pub region: String,
+    pub time: String,
+    pub letter: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ActivityEvent {
+    active: bool,
+    title: String,
+    region: String,
+    changed: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackendState {
+    pub config: Value,
+    pub recent_games: Vec<RecentGame>,
+    pub mods: Vec<ModItem>,
+    pub cache_items: Vec<CacheItem>,
+    pub fast_flags: Value,
+    pub capabilities: Value,
+    pub player_allowed_flags: Vec<String>,
+    pub player_allowlist_updated_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchRequest {
+    pub mode: String,
+    pub config: Value,
+    pub game_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LaunchProgress {
+    visible: bool,
+    pct: u8,
+    title: String,
+    sub: String,
+    log_line: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ToastEvent {
+    text: String,
+    icon: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LaunchResult {
+    started: bool,
+    mode: String,
+    settings_path: Option<String>,
+    warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateResult {
+    channel: String,
+    latest_version: Option<String>,
+    local_version: Option<String>,
+    update_available: bool,
+    checked_at: String,
+    message: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlagValidation {
+    pub accepted: Value,
+    pub rejected: Vec<String>,
+    pub warnings: Vec<String>,
+    pub allowed: Vec<String>,
+}
+
+#[tauri::command]
+async fn load_backend_state(app: AppHandle, legacy_config: Option<Value>) -> Result<BackendState, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state=app.state::<RuntimeState>();
+        let config={
+            let _guard=lock(&state.config);
+            let mut config=read_config(&app)?;
+            if !config_path(&app)?.exists() {
+                if let Some(mut legacy)=legacy_config.filter(Value::is_object) {
+                    // A web preview must not silently opt the user into running local programs.
+                    legacy["customApps"]=json!([]);
+                    legacy["integrations"]=default_config()["integrations"].clone();
+                    config=normalize_config(legacy)?;
+                    write_config(&app,&config)?;
+                }
+            }
+            config
+        };
+        let mods=scan_mods_internal(&app,&config)?;
+        let cache_items=scan_cache_internal(&app)?;
+        let recent_games=recent_games_from_config(&config);
+        let fast_flags=config["fastFlags"].clone();
+        let (player_allowed_flags, player_allowlist_updated_at)=load_cached_allowlist(&app);
+        activity::configure(&app,&config);
+        refresh_player_allowlist_background(app.clone());
+        let channel=config["deployment"]["channel"].as_str().unwrap_or("LIVE");
+        let capabilities=json!({"platform":std::env::consts::OS,"playerFastFlags":"pass-through", "installed":deployment::installed(&app,Target::Player,channel),"studioInstalled":deployment::installed(&app,Target::Studio,channel),
+            "activityTracking":cfg!(windows),"serverLocation":cfg!(windows),"discord":cfg!(windows),"discordJoin":cfg!(windows),"multiInstance":cfg!(windows)});
+        Ok(BackendState{config,recent_games,mods,cache_items,fast_flags,capabilities,player_allowed_flags,player_allowlist_updated_at})
+    }).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
+fn save_config(app: AppHandle, config: Value) -> Result<(),String> {
+    let state=app.state::<RuntimeState>();
+    let _guard=lock(&state.config);
+    let mut config=normalize_config(config)?;
+    config["recentGames"]=read_config(&app)?["recentGames"].clone();
+    config["schemaVersion"]=json!(3);
+    config["updatedAt"]=json!(Utc::now().to_rfc3339());
+    write_config(&app,&config)?;
+    activity::configure(&app,&config);
+    Ok(())
+}
+
+#[tauri::command]
+fn configure_activity(app:AppHandle, integrations:Value)->Result<(),String>{
+    let Some(values)=integrations.as_object() else{return Err("集成设置格式无效".into());};
+    let mut config=default_config();
+    for key in ["activityTracking","serverLocation","discordRpc","discordJoin","multiInstance"] {
+        config["integrations"][key]=json!(values.get(key).and_then(Value::as_bool).unwrap_or(false));
+    }
+    let app_id=values.get("discordAppId").and_then(Value::as_str).unwrap_or_default();
+    config["integrations"]["discordAppId"]=json!(app_id);
+    if !enabled(&config,"activityTracking") {
+        config["integrations"]["serverLocation"]=json!(false);
+        config["integrations"]["discordRpc"]=json!(false);
+    }
+    if !enabled(&config,"discordRpc") {config["integrations"]["discordJoin"]=json!(false);}
+    activity::configure(&app,&config);
+    Ok(())
+}
+
+#[tauri::command]
+fn clear_history(app:AppHandle)->Result<(),String> {
+    let state=app.state::<RuntimeState>();
+    let _guard=lock(&state.config);
+    let mut config=read_config(&app)?;
+    config["recentGames"]=json!([]);
+    write_config(&app,&config)
+}
+
+#[tauri::command]
+fn launch(app:AppHandle,mut request:LaunchRequest)->Result<(),String>{
+    launch_argument(&request.mode,request.game_id.as_deref())?;
+    request.config=normalize_config(request.config)?;
+    let mode=request.mode.clone();
+    let phase=*lock(&app.state::<RuntimeState>().launch);
+    if phase!=Phase::Preparing {
+        return Err(if phase==Phase::Cancelled {"启动流程已取消"} else {"没有等待中的启动任务"}.into());
+    }
+    thread::spawn(move || {
+        let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||launch_worker(&app,request)))
+            .unwrap_or_else(|_|Err("启动任务意外中断，请重试".into()));
+        *lock(&app.state::<RuntimeState>().launch)=Phase::Idle;
+        match result {
+            Ok(result)=>{let _=app.emit("flowstrap:launch-result",result);}
+            Err(error)=>{let _=app.emit("flowstrap:launch-result",json!({"started":false,"mode":mode,"error":error}));}
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn begin_launch(state:State<'_,RuntimeState>)->Result<(),String>{lock(&state.launch).begin()}
+
+#[tauri::command]
+fn abort_launch(state:State<'_,RuntimeState>)->Result<(),String>{
+    let mut phase=lock(&state.launch);
+    if *phase==Phase::Submitted {return Err("客户端已提交，不能撤销".into());}
+    *phase=Phase::Idle;
+    Ok(())
+}
+
+#[tauri::command]
+fn stop_launch(state:State<'_,RuntimeState>)->Result<(),String>{lock(&state.launch).cancel()}
+
+#[tauri::command]
+fn check_update(app: AppHandle, channel: String) -> Result<(), String> {
+    let channel = normalize_channel(&channel)?;
+    thread::spawn(move || {
+        let result = check_update_internal(&app, &channel);
+        match result {
+            Ok(update) => {
+                let _ = app.emit("flowstrap:update-result", update);
+            }
+            Err(error) => {
+                let _ = app.emit("flowstrap:update-error", json!({ "message": error }));
+            }
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+async fn scan_cache(app: AppHandle) -> Result<Vec<CacheItem>, String> {
+    tauri::async_runtime::spawn_blocking(move ||scan_cache_internal(&app)).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
+async fn clean_cache(app: AppHandle, ids: Vec<String>) -> Result<Vec<CacheItem>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state=app.state::<RuntimeState>();
+        let _files=state.files.try_lock().map_err(|_|"正在操作客户端文件，请稍后重试")?;
+        if ids.is_empty(){return Err("请先选择要清理的目录".into());}
+        for (_,path) in cache_candidates(&app) {
+            if !ids.contains(&stable_id(&path)) || !path.exists() { continue; }
+            guard_path(&path)?;
+            if path.is_dir() {
+                fs::remove_dir_all(&path).map_err(|e|format!("清理 {} 失败：{e}",path.display()))?;
+            }
+        }
+        scan_cache_internal(&app)
+    }).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
+async fn scan_mods(app:AppHandle)->Result<Vec<ModItem>,String> {
+    tauri::async_runtime::spawn_blocking(move ||scan_mods_internal(&app,&read_config(&app)?)).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
+async fn import_mod(app: AppHandle, source_path: String) -> Result<Vec<ModItem>, String> {
+    tauri::async_runtime::spawn_blocking(move ||{
+        let state=app.state::<RuntimeState>();
+        let _files=state.files.try_lock().map_err(|_|"正在操作客户端文件，请稍后重试")?;
+        resources::import(&PathBuf::from(source_path),&mods_root(&app)?)?;
+        scan_mods_internal(&app,&read_config(&app)?)
+    }).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
+fn open_mods_folder(app: AppHandle) -> Result<(), String> {
+    let root = mods_root(&app)?;
+    fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    Command::new(PathBuf::from(std::env::var_os("SystemRoot").ok_or("找不到资源管理器")?).join("explorer.exe"))
+        .arg(root)
+        .spawn()
+        .map_err(|e| format!("无法打开 Mods 文件夹: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+fn validate_fast_flags(app: AppHandle, mode: String, flags: Value) -> Result<FlagValidation, String> {
+    if !matches!(mode.as_str(), "player" | "studio") {
+        return Err("校验模式必须是 player 或 studio".to_string());
+    }
+    let (allowed, _) = load_cached_allowlist(&app);
+    Ok(validate_flags_for_mode(&mode, &flags, &allowed))
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(RuntimeState::default())
+        .setup(|app| {
+            let handle=app.handle().clone();
+            thread::spawn(move ||watch_clients(handle));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            load_backend_state,
+            save_config,
+            configure_activity,
+            clear_history,
+            begin_launch,
+            abort_launch,
+            launch,
+            stop_launch,
+            check_update,
+            scan_cache,
+            clean_cache,
+            scan_mods,
+            import_mod,
+            open_mods_folder,
+            validate_fast_flags
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Flowstrap");
+}
+
+fn watch_clients(app:AppHandle){
+    loop {
+        if let (Ok(player),Ok(studio))=(activity::running(Target::Player.exe()),activity::running(Target::Studio.exe())) {
+            let current=( !player.is_empty(), !studio.is_empty() );
+            let _=app.emit("flowstrap:client-state",json!({"playerRunning":current.0,"studioRunning":current.1}));
+        }
+        thread::sleep(Duration::from_millis(1000));
+    }
+}
+
+pub(crate) fn enabled(config:&Value,key:&str)->bool {config["integrations"][key].as_bool()==Some(true)}
+
+fn launch_argument(mode:&str, place:Option<&str>)->Result<Option<String>,String>{
+    match (mode,place){
+        ("studio"|"player"|"multi",None)=>Ok(None),
+        ("player"|"multi",Some(id)) if id.bytes().all(|b| b.is_ascii_digit()) && id.parse::<u64>().is_ok_and(|n|n>0 && n.to_string()==id)=>Ok(Some(format!("roblox://experiences/start?placeId={id}"))),
+        _=>Err("启动模式或 Place ID 无效".into())
+    }
+}
+
+fn launch_worker(app:&AppHandle,request:LaunchRequest)->Result<LaunchResult,String>{
+    let state=app.state::<RuntimeState>();
+    let _files=lock(&state.files);
+    let config=&request.config;
+    let studio=request.mode=="studio";
+    let target=if studio {Target::Studio}else{Target::Player};
+    let channel=normalize_channel(config["deployment"]["channel"].as_str().unwrap_or("LIVE"))?;
+    let auto=config["deployment"]["autoUpdate"].as_bool()!=Some(false);
+    let arg=launch_argument(&request.mode,request.game_id.as_deref())?;
+    let mut warnings=Vec::new();
+    let running=activity::running(target.exe())?;
+    let multi=!studio && (request.mode=="multi" || enabled(config,"multiInstance"));
+    if !running.is_empty() && !multi {return Err(format!("{} 已在运行，请先关闭已有客户端再应用设置",target.exe()));}
+    progress(app,4,if auto {"正在检查 Roblox 版本"}else{"正在查找本地客户端"},&format!("{} · {channel}",target.api()))?;
+    let dir=tauri::async_runtime::block_on(deployment::prepare(app,target,&channel,auto,&mut warnings))?;
+    ensure_not_cancelled(app)?;
+    let mut settings_path=None;
+    if running.is_empty() {
+    let (allowed,_)=load_cached_allowlist(app);
+    let validation=validate_flags_for_mode(if studio {"studio"}else{"player"},&config["fastFlags"],&allowed);
+    warnings.extend(validation.warnings.iter().cloned());
+    progress(app,81,"正在准备客户端设置",&format!("{} 项 FastFlags",object_len(&validation.accepted)))?;
+    let data=data_dir(app)?;
+    let backup=data.join("backups").join(target.api()).join(&channel).join(dir.file_name().ok_or("版本目录无效")?);
+    settings_path=resources::flags(&dir,&backup,&validation.accepted)?;
+    if !studio {
+        ensure_not_cancelled(app)?;
+        progress(app,87,"正在应用资源包与字体",config["font"].as_str().unwrap_or_default())?;
+        warnings.extend(resources::apply(&mods_root(app)?,&dir,&backup,config,&||ensure_not_cancelled(app))?);
+        ensure_not_cancelled(app)?;
+        let fps=config["engine"]["fps"].as_u64().unwrap_or_default();
+        if let Some(root)=roblox_root(){
+            if let Err(error)=resources::fps(&root.join("GlobalBasicSettings_13.xml"),&data.join("original-fps.json"),fps){warnings.push(error);}
+        }
+    }
+    } else {
+        warnings.push("已有 Player 正在运行，未改写使用中的设置或资源。新窗口由客户端决定是否保留。".into());
+    }
+    progress(app,96,"正在启动客户端",target.exe())?;
+    let mut command=Command::new(dir.join(target.exe()));
+    command.current_dir(&dir);
+    if let Some(arg)=arg {command.arg(arg);}
+    // Cancellation and crossing the process boundary are mutually exclusive.
+    lock(&state.launch).submit()?;
+    let mut child=command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+        .map_err(|e|format!("无法启动 {}：{e}",target.exe()))?;
+    thread::sleep(Duration::from_millis(if running.is_empty(){1200}else{3000}));
+    if let Some(exit)=child.try_wait().map_err(io_error)? {return Err(format!("客户端已提前退出（{exit}）。请检查版本或已有窗口。"));}
+    if !running.is_empty() {
+        let now=activity::running(target.exe())?;
+        if !now.contains(&child.id()) || !running.iter().any(|pid|now.contains(pid)) {
+            return Err("未检测到两个同时运行的 Player，当前版本可能不支持多开".into());
+        }
+    }
+    for item in config["customApps"].as_array().into_iter().flatten().filter(|i|i["enabled"]==true){
+        let path=PathBuf::from(item["path"].as_str().unwrap_or_default());
+        if !local_exe(&path) || !path.is_file() || std::env::current_exe().is_ok_and(|p| p==path) {
+            warnings.push(format!("跳过无效的联动程序：{}",path.display()));continue;
+        }
+        if let Err(e)=Command::new(&path).current_dir(path.parent().unwrap()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn(){
+            warnings.push(format!("联动程序启动失败：{}，{e}",path.display()));
+        }
+    }
+    Ok(LaunchResult{started:true,mode:request.mode,settings_path,warnings})
+}
+
+fn local_exe(path:&Path)->bool {
+    path.is_absolute() && path.extension().is_some_and(|s|s.eq_ignore_ascii_case("exe"))
+        && !path.to_string_lossy().starts_with([ '\\','/' ]) && path.parent().is_some()
+}
+
+pub(crate) fn progress(app:&AppHandle,pct:u8,title:&str,sub:&str)->Result<(),String>{
+    app.emit("flowstrap:launch-progress",LaunchProgress{visible:true,pct,title:title.into(),sub:sub.into(),log_line:format!("{pct}% · {sub}")}).map_err(|e|e.to_string())
+}
+
+fn toast(app:&AppHandle,text:&str){
+    let _=app.emit("flowstrap:toast",ToastEvent{text:text.into(),icon:"alert".into()});
+}
+
+pub(crate) fn default_config() -> Value {
+    json!({
+        "schemaVersion": 3,
+        "theme": {
+            "color": "#00AEC9",
+            "scheme": "dark",
+            "variant": "expressive",
+            "expressiveMotion": true,
+            "splashStyle": "m3e"
+        },
+        "integrations": {
+            "activityTracking": false,
+            "serverLocation": false,
+            "discordRpc": false,
+            "discordAppId": "",
+            "discordJoin": false,
+            "multiInstance": false
+        },
+        "customApps": [],
+        "engine": {
+            "fps": 0,
+            "renderer": "Automatic",
+            "lighting": "Game",
+            "texture": "Auto",
+            "msaa": "Auto",
+            "disableShadows": false,
+            "disableAltEnter": false
+        },
+        "fastFlags": {},
+        "font": "Builder Sans",
+        "mods": [],
+        "deployment": { "channel": "LIVE", "autoUpdate": true },
+        "recentGames": []
+    })
+}
+
+fn config_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("无法定位 Flowstrap 配置目录: {e}"))?;
+    guard_path(&dir.join("config.json"))?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join("config.json"))
+}
+
+fn mods_root(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| format!("无法定位 Flowstrap 数据目录: {e}"))?
+        .join("mods");
+    guard_path(&dir)?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+fn read_config(app: &AppHandle) -> Result<Value, String> {
+    let path = config_path(app)?;
+    if !path.exists() {
+        return Ok(default_config());
+    }
+    let text = fs::read_to_string(&path).map_err(|e| format!("读取配置失败: {e}"))?;
+    let parsed=serde_json::from_str::<Value>(&text).map_err(|e|format!("配置损坏，保留原文件 {}：{e}",path.display()))?;
+    normalize_config(parsed)
+}
+
+fn normalize_config(mut cfg:Value)->Result<Value,String>{
+    if !cfg.is_object(){return Err("配置必须是 JSON 对象".into());}
+    if let Some(rows)=cfg["fastFlags"].as_array(){
+        let mut map=Map::new();
+        for row in rows {
+            let name=row["name"].as_str().ok_or("旧版 FastFlag 缺少名称")?;
+            map.insert(name.into(),row["value"].clone());
+        }
+        cfg["fastFlags"]=Value::Object(map);
+    }
+    let mut cfg=merge_defaults(default_config(),cfg);
+    for field in ["theme","engine","integrations","deployment","fastFlags"]{
+        if !cfg[field].is_object(){return Err(format!("配置项 {field} 必须是对象"));}
+    }
+    for field in ["mods","customApps","recentGames"]{
+        if !cfg[field].as_array().is_some_and(|a|a.iter().all(Value::is_object)) {return Err(format!("配置项 {field} 格式错误"));}
+    }
+    if !cfg["engine"]["fps"].as_u64().is_some_and(|fps|fps<=360){return Err("帧率必须在 0–360 内".into());}
+    let theme=&cfg["theme"];
+    if !theme["color"].as_str().and_then(|s|s.strip_prefix('#')).is_some_and(|s|s.len()==6 && s.bytes().all(|b|b.is_ascii_hexdigit()))
+        || !matches!(theme["scheme"].as_str(),Some("dark"|"light"))
+        || !matches!(theme["variant"].as_str(),Some("tonal-spot"|"vibrant"|"expressive"|"monochrome"))
+        || !matches!(theme["splashStyle"].as_str(),Some("m3e"|"fluent"|"vista"|"minimal")) {return Err("外观配置无效".into());}
+    for key in ["activityTracking","serverLocation","discordRpc","discordJoin","multiInstance"] {
+        if !cfg["integrations"][key].is_boolean(){return Err(format!("集成开关 {key} 格式错误"));}
+    }
+    if !enabled(&cfg,"activityTracking"){cfg["integrations"]["serverLocation"]=json!(false);cfg["integrations"]["discordRpc"]=json!(false);}
+    if !enabled(&cfg,"discordRpc"){cfg["integrations"]["discordJoin"]=json!(false);}
+    if !matches!(cfg["font"].as_str(),Some("Builder Sans"|"Inter"|"Noto Sans SC"|"JetBrains Mono")){return Err("无效的客户端字体".into());}
+    let channel=normalize_channel(cfg["deployment"]["channel"].as_str().unwrap_or_default())?;
+    cfg["deployment"]["channel"]=json!(channel);
+    let id=cfg["integrations"]["discordAppId"].as_str().unwrap_or_default();
+    if enabled(&cfg,"discordRpc") && (!(16..=20).contains(&id.len()) || !id.bytes().all(|b|b.is_ascii_digit()) || id.starts_with('0') || id.parse::<u64>().is_err()) {
+        return Err("请在「集成」中填写 Discord Application ID，或关闭 Discord 状态".into());
+    }
+    let invalid=validate_flags_for_mode("studio",&cfg["fastFlags"],&[]).rejected;
+    if !invalid.is_empty() || object_len(&cfg["fastFlags"])>4096 {return Err("FastFlags 名称、值或数量无效".into());}
+    Ok(cfg)
+}
+
+fn merge_defaults(defaults: Value, current: Value) -> Value {
+    match (defaults, current) {
+        (Value::Object(mut defaults), Value::Object(current)) => {
+            for (key, value) in current {
+                defaults.insert(
+                    key.clone(),
+                    if let Some(default_value) = defaults.get(&key).cloned() {
+                        merge_defaults(default_value, value)
+                    } else {
+                        value
+                    },
+                );
+            }
+            Value::Object(defaults)
+        }
+        (_, current) => current,
+    }
+}
+
+fn write_config(app: &AppHandle, config: &Value) -> Result<(), String> {
+    let path = config_path(app)?;
+    write_json_atomic(&path, config)
+}
+
+fn write_json_atomic(path: &Path, value: &Value) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
+    write_text_atomic(path, &format!("{text}\n"))
+}
+
+fn write_text_atomic(path:&Path,text:&str)->Result<(),String>{write_bytes(path,text.as_bytes())}
+
+fn write_bytes(path:&Path,bytes:&[u8])->Result<(),String>{
+    guard_path(path)?;
+    let parent=path.parent().ok_or("文件路径无效")?;
+    fs::create_dir_all(parent).map_err(io_error)?;
+    let mut tmp=tempfile::NamedTempFile::new_in(parent).map_err(io_error)?;
+    tmp.write_all(bytes).map_err(io_error)?;
+    tmp.as_file().sync_all().map_err(io_error)?;
+    tmp.persist(path).map_err(|e|format!("写入 {} 失败：{e}",path.display()))?;
+    Ok(())
+}
+
+fn recent_games_from_config(config: &Value) -> Vec<RecentGame> {
+    serde_json::from_value(config.get("recentGames").cloned().unwrap_or_else(|| json!([])))
+        .unwrap_or_default()
+}
+
+fn roblox_root() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(PathBuf::from).map(|p| p.join("Roblox"))
+}
+
+fn cache_candidates(app:&AppHandle)->Vec<(String,PathBuf)>{
+    let mut candidates=Vec::new();
+    if let Some(root)=roblox_root(){
+        for (name,dir) in [("Roblox 日志","logs"),("Roblox 下载缓存","Downloads")] {candidates.push((name.into(),root.join(dir)));}
+    }
+    if let Ok(dir)=data_dir(app){candidates.push(("Flowstrap 安装包缓存".into(),dir.join("packages")));}
+    candidates
+}
+
+fn scan_cache_internal(app: &AppHandle) -> Result<Vec<CacheItem>, String> {
+    let mut result = Vec::new();
+    for (name, path) in cache_candidates(app) {
+        if !path.is_dir() || guard_path(&path).is_err()
+        {
+            continue;
+        }
+        let size_mb = bytes_to_mb(directory_size(&path));
+        result.push(CacheItem {
+            id: stable_id(&path),
+            name,
+            path: path.display().to_string(),
+            size_mb,
+            selected: path.ends_with("packages"),
+        });
+    }
+    Ok(result)
+}
+
+fn directory_size(path: &Path) -> u64 {
+    let Ok(metadata) = fs::symlink_metadata(path) else {
+        return 0;
+    };
+    if is_link(&metadata) {
+        return 0;
+    }
+    if metadata.is_file() {
+        return metadata.len();
+    }
+    if !metadata.is_dir() { return 0; }
+    let Ok(entries) = fs::read_dir(path) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|entry| directory_size(&entry.path()))
+        .sum()
+}
+
+fn bytes_to_mb(bytes: u64) -> f64 {
+    let value = bytes as f64 / 1024.0 / 1024.0;
+    (value * 10.0).round() / 10.0
+}
+
+fn scan_mods_internal(app: &AppHandle, config: &Value) -> Result<Vec<ModItem>, String> {
+    let root = mods_root(app)?;
+    let enabled = config
+        .get("mods")
+        .and_then(Value::as_array)
+        .map(|mods| {
+            mods.iter()
+                .filter(|m|m["enabled"].as_bool()==Some(true))
+                .filter_map(|mod_item| {
+                    mod_item
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                        .or_else(|| mod_item.get("name").and_then(Value::as_str).map(str::to_string))
+                })
+                .collect::<HashSet<_>>()
+        })
+        .unwrap_or_default();
+
+    let mut result = Vec::new();
+    for entry in fs::read_dir(root).map_err(|e| e.to_string())?.flatten() {
+        let path = entry.path();
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if is_link(&metadata) || !metadata.is_dir() || entry.file_name().to_string_lossy().starts_with(".import-") {
+            continue;
+        }
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("未命名 Mod")
+            .to_string();
+        let id = format!("mod-{}", stable_id(&path));
+        let desc = read_mod_description(&path).unwrap_or_else(|| "本地资源覆盖包".to_string());
+        let file_count = count_files(&path).saturating_sub(u64::from(path.join("mod.json").is_file()));
+        let size = format_bytes(directory_size(&path));
+        let is_enabled = enabled.contains(&id) || enabled.contains(&name);
+        result.push(ModItem {
+            id,
+            name,
+            desc,
+            files: file_count,
+            size,
+            enabled: is_enabled,
+        });
+    }
+    result.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(result)
+}
+
+pub(crate) fn read_mod_description(path: &Path) -> Option<String> {
+    let manifest = path.join("mod.json");
+    guard_path(&manifest).ok()?;
+    if fs::metadata(&manifest).ok()?.len()>65536 {return None;}
+    let text = fs::read_to_string(manifest).ok()?;
+    let value = serde_json::from_str::<Value>(&text).ok()?;
+    value
+        .get("description")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
+fn count_files(path: &Path) -> u64 {
+    let Ok(metadata) = fs::symlink_metadata(path) else {
+        return 0;
+    };
+    if is_link(&metadata) {
+        return 0;
+    }
+    if metadata.is_file() {
+        return 1;
+    }
+    fs::read_dir(path)
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| count_files(&entry.path()))
+        .sum()
+}
+
+fn format_bytes(bytes: u64) -> String {
+    if bytes < 1024 * 1024 {
+        format!("{} KB", (bytes as f64 / 1024.0).ceil() as u64)
+    } else {
+        format!("{:.1} MB", bytes as f64 / 1024.0 / 1024.0)
+    }
+}
+
+pub(crate) fn stable_id(path: &Path) -> String {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    path.to_string_lossy().to_lowercase().hash(&mut hasher);
+    format!("{:x}", hasher.finish())
+}
+
+fn allowlist_cache_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app
+        .path()
+        .app_config_dir()
+        .map_err(|e| e.to_string())?
+        .join("player-fastflags.json"))
+}
+
+fn load_cached_allowlist(app: &AppHandle) -> (Vec<String>, Option<String>) {
+    let fallback = PLAYER_ALLOWED_FLAGS.iter().map(|value| value.to_string()).collect::<Vec<_>>();
+    let Ok(path) = allowlist_cache_path(app) else {
+        return (fallback, None);
+    };
+    let Ok(text) = fs::read_to_string(path) else {
+        return (fallback, None);
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return (fallback, None);
+    };
+    let flags = value
+        .get("flags")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|flag| is_valid_flag_name(flag))
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+        .filter(|items| items.len() >= 12)
+        .unwrap_or(fallback);
+    let updated_at = value
+        .get("updatedAt")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    (flags, updated_at)
+}
+
+fn refresh_player_allowlist_background(app: AppHandle) {
+    thread::spawn(move || {
+        let result = fetch_player_allowlist();
+        let Ok(flags) = result else {
+            return;
+        };
+        let updated_at = Utc::now().to_rfc3339();
+        let value = json!({ "source": "Roblox DevForum", "updatedAt": updated_at, "flags": flags });
+        let Ok(path) = allowlist_cache_path(&app) else {
+            return;
+        };
+        if write_json_atomic(&path, &value).is_ok() {
+            let _ = app.emit("flowstrap:allowlist-updated", value);
+        }
+    });
+}
+
+fn fetch_player_allowlist() -> Result<Vec<String>, String> {
+    let topic: Value = Client::builder()
+        .timeout(Duration::from_secs(10))
+        .user_agent("Flowstrap/0.1 (FastFlag allowlist reader)")
+        .build()
+        .map_err(|e| e.to_string())?
+        .get("https://devforum.roblox.com/t/allowlist-for-local-client-configuration-via-fast-flags/3966569.json")
+        .send()
+        .map_err(|e| e.to_string())?
+        .error_for_status()
+        .map_err(|e| e.to_string())?
+        .json()
+        .map_err(|e| e.to_string())?;
+    let post = topic
+        .pointer("/post_stream/posts")
+        .and_then(Value::as_array)
+        .and_then(|posts| {
+            posts.iter().find(|post| {
+                post.get("username").and_then(Value::as_str) == Some("Roblox")
+            })
+        })
+        .and_then(|post| post.get("cooked").and_then(Value::as_str))
+        .ok_or_else(|| "Roblox FastFlag 公告格式已更改".to_string())?;
+    let pattern = regex::Regex::new(r"<li>\s*((?:DFFlag|DFInt|FFlag|FInt|FString)[A-Za-z0-9_]*)\s*</li>")
+        .map_err(|e| e.to_string())?;
+    let mut flags = pattern
+        .captures_iter(post)
+        .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_string()))
+        .collect::<Vec<_>>();
+    flags.sort();
+    flags.dedup();
+    if flags.len() < 12 {
+        return Err("Roblox FastFlag 公告返回的允许列表不完整".to_string());
+    }
+    Ok(flags)
+}
+
+fn is_valid_flag_name(flag: &str) -> bool {
+    !flag.is_empty()
+        && flag.len() <= 160
+        && flag
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '_')
+        && flag.chars().next().is_some_and(|character| character.is_ascii_alphabetic())
+}
+
+fn ensure_not_cancelled(app: &AppHandle) -> Result<(), String> {
+    if *lock(&app.state::<RuntimeState>().launch)==Phase::Cancelled {
+        Err("启动流程已取消".to_string())
+    } else {
+        Ok(())
+    }
+}
+
+fn validate_flags_for_mode(mode: &str, flags: &Value, allowed_flags: &[String]) -> FlagValidation {
+    let mut accepted = Map::new();
+    let mut rejected = Vec::new();
+    let mut warnings = Vec::new();
+    let Some(object) = flags.as_object() else {
+        return FlagValidation {
+            accepted: json!({}),
+            rejected: vec!["fastFlags 不是 JSON 对象".to_string()],
+            warnings: vec!["FastFlags 已忽略".to_string()],
+            allowed: allowed_flags.to_vec(),
+        };
+    };
+
+    for (key, value) in object {
+        let valid_name = is_valid_flag_name(key);
+        let valid_value = matches!(value, Value::Bool(_) | Value::Number(_) | Value::String(_))
+            && value.as_str().map(|text| text.len() <= 1024).unwrap_or(true);
+        if valid_name && valid_value {
+            accepted.insert(key.clone(), value.clone());
+        } else {
+            rejected.push(key.clone());
+        }
+    }
+    if mode == "player" && object.iter().any(|(key,value)| {
+        is_valid_flag_name(key)
+            && (matches!(value, Value::Bool(_) | Value::Number(_) | Value::String(_))
+                && value.as_str().map(|text|text.len()<=1024).unwrap_or(true))
+            && !allowed_flags.iter().any(|flag|flag==key)
+    }) {
+        warnings.push("Player 将尝试写入允许列表外的 FastFlags；Roblox 可能忽略这些设置".to_string());
+    }
+    if mode == "player" && !rejected.is_empty() {
+        warnings.push("Player 有格式无效的 FastFlags，已跳过这些项目".to_string());
+    }
+    if mode == "studio" && !object.is_empty() {
+        warnings.push("Studio 设置将写入本地 ClientAppSettings.json，请以 Studio 内置 Flag Editor 的实际结果为准".to_string());
+    }
+    FlagValidation {
+        accepted: Value::Object(accepted),
+        rejected,
+        warnings,
+        allowed: allowed_flags.to_vec(),
+    }
+}
+
+fn object_len(value: &Value) -> usize {
+    value.as_object().map(Map::len).unwrap_or(0)
+}
+
