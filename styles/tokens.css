@@ -1,0 +1,40 @@
+:root {
+  --font-sans: 'Inter', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --m3e-spring-spatial: cubic-bezier(0.38, 1.21, 0.22, 1);
+  --m3e-spring-effects: cubic-bezier(0.31, 0.94, 0.34, 1);
+
+  --shape-xs: 4px;
+  --shape-sm: 8px;
+  --shape-md: 12px;
+  --shape-lg: 16px;
+  --shape-lg-inc: 20px;
+  --shape-xl: 28px;
+  --shape-xl-inc: 32px;
+  --shape-xxl: 48px;
+  --shape-full: 9999px;
+
+  --sys-surface: #0e1416;
+  --sys-surface-container-lowest: #090f11;
+  --sys-surface-container-low: #151c1e;
+  --sys-surface-container: #1a2123;
+  --sys-surface-container-high: #242b2e;
+  --sys-surface-container-highest: #2e3639;
+  --sys-on-surface: #e0e3e5;
+  --sys-on-surface-variant: #bec8cb;
+  --sys-outline: #889296;
+
+  --sys-primary: #5cd5ee;
+  --sys-on-primary: #003640;
+  --sys-primary-container: #004e5d;
+  --sys-on-primary-container: #b5ebff;
+
+  --sys-secondary-container: #334a50;
+  --sys-on-secondary-container: #cee7ee;
+
+  --sys-error: #ffb4ab;
+  --sys-on-error: #690005;
+  --sys-error-container: #6b1d1c;
+  --sys-on-error-container: #ffdad6;
+}
