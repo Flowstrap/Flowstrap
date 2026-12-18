@@ -6,27 +6,33 @@
   </picture>
 
   <h1>Flowstrap Installer</h1>
-  <p>Flowstrap 的配套安装程序前端界面，基于 <code>@m3e/web</code> 与纯色莫奈配色。</p>
+  <p>Flowstrap 的 Windows 安装与卸载向导，基于 <code>@m3e/web</code> 与纯色莫奈配色。</p>
 
   <p>
     <img src="https://img.shields.io/badge/Material_3-Expressive-004E5D?style=flat-square&labelColor=151C1E" alt="Material 3 Expressive">
     <img src="https://img.shields.io/badge/UI-@m3e%2Fweb-00687B?style=flat-square&labelColor=151C1E" alt="@m3e/web">
-    <img src="https://img.shields.io/badge/Branch-install-334A50?style=flat-square&labelColor=151C1E" alt="Branch install">
+    <img src="https://img.shields.io/badge/Windows-NSIS-334A50?style=flat-square&labelColor=151C1E" alt="Windows NSIS">
   </p>
 </div>
 
 ## 简介
 
-本分支存放 **Flowstrap** 的独立安装器 UI 源码。整体参考 Bloxstrap / Fishstrap 的克制路线，只保留安装与卸载真正需要的步骤，并预留了 `window.FlowstrapInstallerAPI`，方便直接套进 Tauri、Electron 或其他本地安装器外壳里使用。
+运行 `Flowstrap_*_x64-setup.exe` 即可打开向导。安装仅针对当前 Windows 用户，默认目录为 `%LocalAppData%\Flowstrap`。重新安装或卸载前，请先退出正在运行的 Flowstrap。
 
 ## 界面流程
 
 | 步骤 | 说明 |
 | :--- | :--- |
-| **1. 开始** | 展示安装器图标与主操作，点击 **安装** 直接按默认配置执行，下拉菜单可切到 **自定义** 或 **卸载**。 |
-| **2. 选项** | 设置安装目录，按需开关 **桌面快捷方式**、**开始菜单快捷方式** 与 **关联 `roblox://` 协议**；卸载模式提供保留配置与恢复默认协议选项。 |
-| **3. 安装 / 卸载** | 使用 M3E 变形加载指示器、波浪进度条与步骤状态列表展示当前进度，支持取消操作。 |
+| **1. 开始** | 点击 **安装** 使用默认选项，或选择 **自定义**。检测到已有安装时，可重新安装或从下拉菜单选择 **卸载 Flowstrap**。 |
+| **2. 选项** | 首次安装请选择本地空目录或新目录，可分别设置桌面快捷方式、开始菜单快捷方式与 `roblox://` 关联。重装沿用原目录，如需迁移请先卸载并保留配置。 |
+| **3. 安装 / 卸载** | 进度来自实际文件写入和系统登记步骤。最终提交前可以取消，向导会回滚本次更改。 |
 | **4. 完成** | 显示最终安装路径，可直接点击 **启动 Flowstrap** 或关闭安装程序。 |
+
+## 协议与卸载
+
+- 已有当前用户的 `roblox://` 处理程序时，首次安装默认不接管。选择关联后，Flowstrap 支持带有效 Place ID 的体验链接和可选的 `gameInstanceId`，不接管 `roblox-player:` 登录票据。
+- 从 Windows「已安装的应用」或安装目录中的 `uninstall.exe` 进入卸载选项。默认保留配置，并在该协议仍由 Flowstrap 接管时恢复原关联。其他程序后来设置的关联不会被覆盖。
+- 关闭「保留配置文件」会移除 `config.json`、`overlay-layout.json` 和 RB-Linker 的 `settings.dat`、`bilibili.dat`。卸载不会递归删除安装目录、游戏文件、Mods、录制视频或其他个人文件。
 
 ## 设计风格
 
@@ -46,59 +52,23 @@
 │   ├── tokens.css                # M3E 圆角、弹簧曲线与莫奈色阶 Token
 │   └── installer.css             # 布局与组件样式
 └── scripts/
+    ├── desktop.js                # Tauri 命令、原生目录选择器与进度通道
     ├── icons.js                  # 内联 UI 小图标（离线可用）
     ├── monet.js                  # 莫奈动态取色计算
     └── installer.js              # 向导状态机与 window.FlowstrapInstallerAPI
 ```
 
-## 本地预览
+## 预览、构建与测试
 
-无需构建步骤，直接用任意静态服务器打开当前目录即可体验完整流程（未接后端时会自动运行模拟进度）：
+在仓库根目录执行以下命令。浏览器预览只展示界面，不会模拟安装成功，也不会修改系统。构建环境见[主项目说明](../README.md#快速构建)。
 
-```bash
-npx serve .
+```powershell
+npm ci
+npm run dev           # 打开 http://127.0.0.1:1420/installer/index.html
+npm run tauri:build   # 生成 src-tauri/target/release/bundle/nsis/ 下的安装包
+cargo test --locked --manifest-path src-tauri/Cargo.toml --lib installer::
 ```
 
-或直接在浏览器中打开 `index.html`。
+[NSIS 模板](../src-tauri/installer/bootstrap.nsi) 负责准备 WebView2、解包和启动向导。安装与卸载使用独立的 Tauri 窗口和权限，不启动主界面、游戏监测或叠加层。[Rust 安装模块](../src-tauri/src/installer/) 负责路径校验、文件替换、快捷方式、注册表和回滚；[协议解析模块](../src-tauri/src/protocol.rs) 负责校验体验链接。安装模块测试使用独立临时目录和临时注册表项。
 
-## 后端桥接 (`window.FlowstrapInstallerAPI`)
-
-接入 Tauri / Electron 后，在 `start` 事件中调用 `evt.preventDefault()` 即可接管内置模拟进度，由本地后端实时回传状态：
-
-```js
-// 接管安装 / 卸载流程
-window.FlowstrapInstallerAPI.on('start', (evt) => {
-  evt.preventDefault();
-  const { mode, options, uninstallOptions } = evt.detail;
-  // 调用后端开始执行
-});
-
-// 弹出系统文件夹选择器
-window.FlowstrapInstallerAPI.on('browseDirectory', (evt) => {
-  evt.preventDefault();
-  // 选中目录后写回界面：
-  // window.FlowstrapInstallerAPI.setInstallPath(selectedDir);
-});
-
-// 监听完成页动作
-window.FlowstrapInstallerAPI.on('launch', () => { /* 启动 Flowstrap */ });
-window.FlowstrapInstallerAPI.on('close', () => { /* 关闭窗口 */ });
-
-// 后端推送实时进度与完成状态
-window.FlowstrapInstallerAPI.setProgress({ percent: 60, stepIndex: 1 });
-window.FlowstrapInstallerAPI.complete();
-```
-
-| 接口 | 用途 |
-| :--- | :--- |
-| `getState()` | 读取当前模式、路径、开关与主题配置 |
-| `setInstallPath(path)` | 更新界面显示的安装路径 |
-| `setTheme({ seed, scheme, variant })` | 同步主程序的莫奈种子色与深浅色 |
-| `setProgress({ percent, stepIndex })` | 更新进度百分比与当前执行步骤 |
-| `complete()` / `fail(msg)` | 切到完成页，或中止任务并弹出提示 |
-| `on(event, fn)` | 订阅 `start`、`cancel`、`browseDirectory`、`launch`、`close` 等事件 |
-
-## 相关链接
-
-- 主仓库：[Yatmt/flowstrap](https://github.com/Yatmt/flowstrap)
-- 主程序分支：[`main`](https://github.com/Yatmt/flowstrap/tree/main)
+命令行支持 `/S` 静默安装、`/NS` 不创建快捷方式、`/R` 静默安装后启动。`/D=` 指定安装目录时放在最后。`uninstall.exe /S` 使用默认卸载选项，保留配置。

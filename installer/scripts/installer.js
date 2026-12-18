@@ -9,7 +9,7 @@
       startBtn: '开始安装',
       progressTitle: '正在安装',
       completeTitle: '安装完成',
-      steps: ['检查目录', '下载文件', '写入快捷方式与协议']
+      steps: ['检查目录', '写入程序文件', '写入快捷方式与协议']
     },
     uninstall: {
       heroTitle: '卸载 Flowstrap',
@@ -42,7 +42,10 @@
   };
 
   const listeners = {};
-  let simTimer = null;
+  let installedPath = '';
+  let uninstallOnly = false;
+  let cancelling = false;
+  const error = document.getElementById('operationError');
 
   function emit(event, payload) {
     let prevented = false;
@@ -57,7 +60,7 @@
     el.textContent = msg;
     el.classList.add('show');
     clearTimeout(el._t);
-    el._t = setTimeout(() => el.classList.remove('show'), 2200);
+    el._t = setTimeout(() => el.classList.remove('show'), 3600);
   }
 
   function applyTheme() {
@@ -73,27 +76,31 @@
     const btn = document.getElementById('schemeToggleBtn');
     if (btn) {
       btn.innerHTML = `<span class="ico">${window.FlowstrapIcons.svg(state.theme.scheme === 'dark' ? 'sun' : 'moon')}</span>`;
-      btn.title = state.theme.scheme === 'dark' ? '浅色' : '深色';
+      btn.setAttribute('aria-label', state.theme.scheme === 'dark' ? '切换到浅色' : '切换到深色');
     }
   }
 
   function setMode(mode) {
-    if (state.busy || !MODE_META[mode]) return;
+    if (state.busy || state.step === 3 || uninstallOnly || !MODE_META[mode]) return;
     state.mode = mode;
-    if (state.step === 3) state.step = 0;
+    error.hidden = true;
     renderAll();
+    document.getElementById('topbarTitle').focus();
     emit('modeChange', { mode });
   }
 
   function goToStep(idx) {
-    if (state.busy && idx !== 2) return;
-    state.step = Math.max(0, Math.min(3, idx));
+    if (state.busy || state.step === 3 || ![0, 1].includes(idx)) return;
+    state.step = idx;
+    error.hidden = true;
     closeMenus();
     renderAll();
+    document.getElementById('topbarTitle').focus();
     emit('stepChange', { step: state.step, mode: state.mode });
   }
 
   function closeMenus() {
+    document.getElementById('welcomeSplitToggle').setAttribute('aria-expanded', 'false');
     document.querySelectorAll('.split-menu.open').forEach(m => m.classList.remove('open'));
     document.querySelectorAll('.split-trailing.open').forEach(b => b.classList.remove('open'));
   }
@@ -101,9 +108,7 @@
   function syncSwitch(id, val) {
     const el = document.getElementById(id);
     if (!el) return;
-    if (val) el.setAttribute('selected', '');
-    else el.removeAttribute('selected');
-    if ('selected' in el) el.selected = Boolean(val);
+    el.checked = Boolean(val);
   }
 
   function renderAll() {
@@ -117,7 +122,9 @@
     document.querySelectorAll('.step-item').forEach((btn, idx) => {
       btn.classList.toggle('active', idx === state.step);
       btn.classList.toggle('done', idx < state.step);
-      btn.disabled = state.busy || (idx === 2 && state.step < 2) || (idx === 3 && state.step < 3);
+      btn.disabled = state.busy || state.step === 3 || idx >= 2;
+      if (idx === state.step) btn.setAttribute('aria-current', 'step');
+      else btn.removeAttribute('aria-current');
       btn.querySelector('.step-label').textContent = railLabels[idx];
       btn.querySelector('.step-badge').innerHTML = idx < state.step
         ? `<span class="ico sm">${window.FlowstrapIcons.svg('check')}</span>`
@@ -131,10 +138,12 @@
     // Welcome
     document.getElementById('welcomeHero').classList.toggle('mode-uninstall', isUninstall);
     document.getElementById('heroTitle').textContent = meta.heroTitle;
-    document.getElementById('heroSub').textContent = meta.heroSub;
+    document.getElementById('heroSub').textContent = !isUninstall && installedPath ? '已安装，可重新安装或更改选项' : meta.heroSub;
+    document.getElementById('welcomeSplitToggle').hidden = uninstallOnly;
+    document.getElementById('uninstallPath').textContent = installedPath || '未找到已安装的 Flowstrap';
     document.getElementById('welcomeSplitWrap').classList.toggle('danger', isUninstall);
     document.getElementById('welcomePrimaryBtn').innerHTML =
-      `<span class="ico">${window.FlowstrapIcons.svg(isUninstall ? 'trash' : 'download')}</span><span>${meta.primaryBtn}</span>`;
+      `<span class="ico">${window.FlowstrapIcons.svg(isUninstall ? 'trash' : 'download')}</span><span>${!isUninstall && installedPath ? '重新安装' : meta.primaryBtn}</span>`;
     document.getElementById('menuSwitchMode').innerHTML = isUninstall
       ? `<span class="ico sm">${window.FlowstrapIcons.svg('download')}</span><span>切换到安装</span>`
       : `<span class="ico sm">${window.FlowstrapIcons.svg('trash')}</span><span>卸载 Flowstrap</span>`;
@@ -143,6 +152,9 @@
     document.getElementById('optionsInstallGroup').style.display = isUninstall ? 'none' : 'flex';
     document.getElementById('optionsUninstallGroup').style.display = isUninstall ? 'flex' : 'none';
     const pathInput = document.getElementById('installPathInput');
+    pathInput.disabled = isUninstall;
+    pathInput.readOnly = Boolean(installedPath);
+    document.getElementById('browsePathBtn').hidden = Boolean(installedPath);
     if (pathInput.value !== state.options.installPath) pathInput.value = state.options.installPath;
     syncSwitch('swDesktop', state.options.desktopShortcut);
     syncSwitch('swStartMenu', state.options.startMenuShortcut);
@@ -174,12 +186,12 @@
           <span class="ico sm">${window.FlowstrapIcons.svg('arrowLeft')}</span>
           <span>返回</span>
         </button>
-        <button type="button" class="m3-btn filled ${isUninstall ? 'danger' : ''}" id="btnRun">
+        <button type="submit" form="stepOptions" class="m3-btn filled ${isUninstall ? 'danger' : ''}" id="btnRun">
           <span>${meta.startBtn}</span>
           <span class="ico sm">${window.FlowstrapIcons.svg('arrowRight')}</span>
         </button>`;
       document.getElementById('btnBack').addEventListener('click', () => goToStep(0));
-      document.getElementById('btnRun').addEventListener('click', () => startExecution());
+      document.getElementById('btnRun').disabled = isUninstall && !installedPath;
     } else if (state.step === 2) {
       bar.innerHTML = `
         <button type="button" class="m3-btn surface" id="btnCancel">
@@ -192,7 +204,6 @@
         <button type="button" class="m3-btn tonal" id="btnClose">关闭</button>`;
       document.getElementById('btnClose').addEventListener('click', () => {
         emit('close', { mode: state.mode });
-        toast('已触发关闭');
       });
     }
   }
@@ -202,17 +213,18 @@
     const isUninstall = state.mode === 'uninstall';
     const pct = Math.max(0, Math.min(100, Math.round(state.progress)));
 
-    document.getElementById('morphLoader').classList.toggle('danger', isUninstall);
+    document.querySelector('.progress-hero').classList.toggle('danger', isUninstall);
     document.getElementById('progressPct').classList.toggle('danger', isUninstall);
-    document.getElementById('wavyActiveWrap').classList.toggle('danger', isUninstall);
-    document.getElementById('wavyStopDot').style.background = isUninstall ? 'var(--sys-error)' : 'var(--sys-primary)';
-
-    document.getElementById('progressPct').textContent = `${pct}%`;
-    document.getElementById('wavyActiveWrap').style.width = `${pct}%`;
+    document.getElementById('progressPct').textContent = pct + '%';
+    document.getElementById('installProgress').value = pct;
     document.getElementById('progressStageTitle').textContent =
       state.activeTaskIndex >= 0 ? (meta.steps[state.activeTaskIndex] || meta.progressTitle) : meta.progressTitle;
 
-    document.getElementById('taskStepsList').innerHTML = meta.steps.map((label, idx) => {
+    const list = document.getElementById('taskStepsList');
+    const stage = [state.mode, state.activeTaskIndex, pct === 100].join(':');
+    if (list.dataset.stage === stage) return;
+    list.dataset.stage = stage;
+    list.innerHTML = meta.steps.map((label, idx) => {
       let cls = '', text = '等待';
       if (idx < state.activeTaskIndex || pct === 100) { cls = 'done'; text = '完成'; }
       else if (idx === state.activeTaskIndex) { cls = 'running'; text = '进行中'; }
@@ -237,7 +249,17 @@
   }
 
   function startExecution() {
-    if (state.busy) return;
+    if (state.busy || state.step > 1) return;
+    const input = document.getElementById('installPathInput');
+    if (state.mode === 'install' && !input.value.trim()) {
+      goToStep(1);
+      input.focus();
+      input.setCustomValidity('请选择安装位置');
+      input.reportValidity();
+      return;
+    }
+    cancelling = false;
+    error.hidden = true;
     state.busy = true;
     state.progress = 0;
     state.activeTaskIndex = 0;
@@ -245,65 +267,52 @@
     closeMenus();
     renderAll();
 
+    document.getElementById('topbarTitle').focus();
     if (emit('start', getPayload())) {
-      clearInterval(simTimer);
-      let tick = 0;
-      const total = 36;
-      const stepsLen = MODE_META[state.mode].steps.length;
-      simTimer = setInterval(() => {
-        tick += 1;
-        state.progress = Math.min(100, Math.round((tick / total) * 100));
-        state.activeTaskIndex = Math.min(stepsLen - 1, Math.floor((state.progress / 100) * stepsLen));
-        renderProgress();
-        if (tick >= total) {
-          clearInterval(simTimer);
-          simTimer = null;
-          completeExecution();
-        }
-      }, 90);
+      window.FlowstrapInstallerAPI.fail('网页仅供预览，请打开 Windows 安装包执行此操作。');
     }
   }
 
   function completeExecution() {
-    clearInterval(simTimer);
-    simTimer = null;
+    if (!state.busy) return;
     state.busy = false;
     state.progress = 100;
     state.activeTaskIndex = MODE_META[state.mode].steps.length;
     state.step = 3;
     renderAll();
+    document.getElementById('topbarTitle').focus();
+    const status = document.getElementById('snackbar');
+    status.classList.remove('show');
+    status.textContent = MODE_META[state.mode].completeTitle;
     emit('complete', getPayload());
   }
 
   function cancelExecution() {
-    clearInterval(simTimer);
-    simTimer = null;
-    state.busy = false;
-    state.progress = 0;
-    state.activeTaskIndex = -1;
-    state.step = 1;
-    renderAll();
+    const button = document.getElementById('btnCancel');
+    if (!state.busy || cancelling || button?.disabled) return;
+    cancelling = true;
+    button.disabled = true;
+    button.textContent = '正在取消…';
     emit('cancel', { mode: state.mode });
   }
 
-  function bindSwitch(id, getter, setter) {
+  function bindSwitch(id, setter) {
     const el = document.getElementById(id);
-    if (!el) return;
     el.addEventListener('change', () => {
-      setter(Boolean(el.selected));
+      setter(el.checked);
       emit('optionsChange', getPayload());
-    });
-    el.addEventListener('click', () => {
-      if (!customElements.get('m3e-switch')) {
-        const nextVal = !getter();
-        setter(nextVal);
-        syncSwitch(id, nextVal);
-        emit('optionsChange', getPayload());
-      }
     });
   }
 
   function initEvents() {
+    document.getElementById('stepOptions').addEventListener('submit', event => {
+      event.preventDefault();
+      startExecution();
+    });
+    document.getElementById('closeBtn').addEventListener('click', () => {
+      if (state.busy) cancelExecution();
+      else emit('close');
+    });
     document.querySelectorAll('.step-item').forEach((btn, idx) => {
       btn.addEventListener('click', () => goToStep(idx));
     });
@@ -326,6 +335,7 @@
       closeMenus();
       menu.classList.toggle('open', open);
       toggle.classList.toggle('open', open);
+      toggle.setAttribute('aria-expanded', String(open));
     });
     document.getElementById('menuCustom').addEventListener('click', () => {
       closeMenus();
@@ -336,36 +346,59 @@
       setMode(state.mode === 'install' ? 'uninstall' : 'install');
     });
     document.addEventListener('click', closeMenus);
+    document.getElementById('welcomeSplitWrap').addEventListener('focusout', event => {
+      if (!event.currentTarget.contains(event.relatedTarget)) closeMenus();
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || event.isComposing) return;
+      if (menu.classList.contains('open')) { closeMenus(); toggle.focus(); }
+      else if (state.busy) cancelExecution();
+      else if (state.step === 1) goToStep(0);
+    });
 
     const pathInput = document.getElementById('installPathInput');
     pathInput.addEventListener('input', () => {
+      error.hidden = true;
+      pathInput.setCustomValidity('');
       state.options.installPath = pathInput.value;
       emit('optionsChange', getPayload());
     });
     document.getElementById('browsePathBtn').addEventListener('click', () => {
       if (emit('browseDirectory', { currentPath: state.options.installPath })) {
-        toast('已触发目录选择');
+        toast('请在 Windows 安装包中选择目录');
       }
     });
 
     document.getElementById('completeLaunchBtn').addEventListener('click', () => {
       emit('launch', getPayload());
-      toast('正在启动 Flowstrap');
     });
 
-    bindSwitch('swDesktop', () => state.options.desktopShortcut, v => state.options.desktopShortcut = v);
-    bindSwitch('swStartMenu', () => state.options.startMenuShortcut, v => state.options.startMenuShortcut = v);
-    bindSwitch('swProtocol', () => state.options.registerProtocol, v => state.options.registerProtocol = v);
-    bindSwitch('swUnKeepCfg', () => state.uninstallOptions.keepConfig, v => state.uninstallOptions.keepConfig = v);
-    bindSwitch('swUnRestoreProto', () => state.uninstallOptions.restoreProtocol, v => state.uninstallOptions.restoreProtocol = v);
+    bindSwitch('swDesktop', v => state.options.desktopShortcut = v);
+    bindSwitch('swStartMenu', v => state.options.startMenuShortcut = v);
+    bindSwitch('swProtocol', v => state.options.registerProtocol = v);
+    bindSwitch('swUnKeepCfg', v => state.uninstallOptions.keepConfig = v);
+    bindSwitch('swUnRestoreProto', v => state.uninstallOptions.restoreProtocol = v);
   }
 
   window.FlowstrapInstallerAPI = {
+    init({ options, installed, uninstallOnly: removal = false } = {}) {
+      if (options) Object.assign(state.options, options);
+      installedPath = installed ? state.options.installPath : '';
+      uninstallOnly = removal;
+      // Keep both modes available in browser previews, not on a fresh Windows install.
+      document.getElementById('menuSwitchMode').hidden = installed === false;
+      if (removal) { state.mode = 'uninstall'; state.step = 1; }
+      initEvents();
+      renderAll();
+      document.querySelectorAll('[inert]').forEach(el => { el.inert = false; });
+    },
     getState: () => getPayload(),
     setMode,
     goToStep,
     setInstallPath(path) {
-      if (!path) return;
+      if (!path || state.busy || installedPath) return;
+      error.hidden = true;
+      document.getElementById('installPathInput').setCustomValidity('');
       state.options.installPath = String(path);
       renderAll();
     },
@@ -375,18 +408,36 @@
       if (variant) state.theme.variant = variant;
       applyTheme();
     },
-    setProgress({ percent, stepIndex } = {}) {
+    setProgress({ percent, stepIndex, cancellable = true } = {}) {
+      if (!state.busy) return;
+      if (!cancellable) {
+        const button = document.getElementById('btnCancel');
+        button.disabled = true;
+        button.textContent = '正在完成…';
+      }
       if (typeof percent === 'number') state.progress = percent;
       if (typeof stepIndex === 'number') state.activeTaskIndex = stepIndex;
-      if (state.step !== 2) { state.step = 2; state.busy = true; }
       renderProgress();
     },
-    complete() { completeExecution(); },
+    complete(path) {
+      if (path) state.options.installPath = path;
+      completeExecution();
+    },
     fail(msg) {
-      clearInterval(simTimer);
-      simTimer = null;
       state.busy = false;
-      toast(msg || '操作失败');
+      goToStep(1);
+      if (msg === '操作已取消') return toast(msg);
+      error.textContent = msg || '操作失败，请重试。';
+      error.hidden = false;
+      error.scrollIntoView({ block: 'nearest' });
+    },
+    cancelFailed(message) {
+      if (!state.busy) return;
+      cancelling = false;
+      const button = document.getElementById('btnCancel');
+      button.disabled = false;
+      button.textContent = '取消';
+      toast(message);
     },
     on(event, fn) {
       if (!listeners[event]) listeners[event] = [];
@@ -396,10 +447,6 @@
     toast
   };
 
-  window.addEventListener('DOMContentLoaded', () => {
-    window.FlowstrapIcons.hydrate();
-    initEvents();
-    applyTheme();
-    renderAll();
-  });
+  window.FlowstrapIcons.hydrate();
+  applyTheme();
 })();

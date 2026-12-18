@@ -34,7 +34,8 @@ tokio = { version = "1", features = ["macros", "time", "sync"] }
 
 [target.'cfg(windows)'.dependencies]
 wasapi = "0.28"
-windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
+windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell", "Win32_Storage_FileSystem"] }
+winreg = "0.56"
 windows-sys = { version = "0.61", features = ["Win32_Graphics_Dwm", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_HiDpi", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_System_JobObjects", "Win32_Security"] }
 
 [target.'cfg(windows)'.dev-dependencies]

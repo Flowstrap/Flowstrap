@@ -33,6 +33,13 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "windows": {
+      "nsis": {
+        "template": "installer/bootstrap.nsi",
+        "installerIcon": "icons/installer.ico",
+        "installMode": "currentUser"
+      }
+    },
     "resources": { "rb-linker-rs/LICENSE": "licenses/rb-linker-rs.txt" },
     "icon": ["icons/icon.ico", "icons/icon.png"],
     "category": "Utility",

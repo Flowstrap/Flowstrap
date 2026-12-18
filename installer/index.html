@@ -5,15 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Flowstrap 安装程序</title>
   <link rel="icon" type="image/svg+xml" href="./assets/installer-icon.svg">
-  <script type="module" src="https://cdn.jsdelivr.net/npm/@m3e/web@2.14.1/dist/all.min.js"></script>
+  <script type="module" src="./scripts/desktop.js"></script>
   <link rel="stylesheet" href="./styles/tokens.css">
   <link rel="stylesheet" href="./styles/installer.css">
 </head>
 <body>
   <m3e-theme id="m3eTheme" color="#00AEC9" scheme="dark" variant="expressive" motion="expressive">
     <div class="installer-shell">
-      <aside class="step-rail" aria-label="步骤">
-        <div class="brand-row">
+      <aside class="step-rail" data-tauri-drag-region aria-label="步骤">
+        <div class="brand-row" data-tauri-drag-region>
           <div class="brand-mark"><svg viewBox="0 0 512 512" aria-hidden="true" class="installer-mark-svg">
   <defs>
     <mask id="rail_mark_sq">
@@ -51,7 +51,7 @@
           <div class="brand-name">Flowstrap</div>
         </div>
 
-        <nav class="step-nav">
+        <nav class="step-nav" aria-label="安装步骤" inert>
           <button type="button" class="step-item active" data-step="0">
             <span class="step-badge">1</span>
             <span class="step-label">开始</span>
@@ -72,12 +72,15 @@
       </aside>
 
       <main class="stage-frame">
-        <header class="topbar">
-          <h2 class="topbar-title" id="topbarTitle">开始</h2>
-          <m3e-icon-button id="schemeToggleBtn" variant="tonal" aria-label="切换深浅色"></m3e-icon-button>
+        <header class="topbar" data-tauri-drag-region>
+          <h2 class="topbar-title" id="topbarTitle" tabindex="-1" data-tauri-drag-region>开始</h2>
+          <div class="window-controls">
+            <m3e-icon-button id="schemeToggleBtn" variant="tonal" aria-label="切换深浅色"></m3e-icon-button>
+            <m3e-icon-button id="minimizeBtn" aria-label="最小化" hidden><span class="ico" data-ico="minimize"></span></m3e-icon-button>
+            <m3e-icon-button id="closeBtn" aria-label="关闭" hidden><span class="ico" data-ico="close"></span></m3e-icon-button>
+          </div>
         </header>
-
-        <div class="page-scroll">
+        <div class="page-scroll" inert>
           <!-- Step 1: Welcome -->
           <section class="step-view active" id="stepWelcome">
             <div class="hero-block" id="welcomeHero">
@@ -127,7 +130,7 @@
                   <span class="ico" data-ico="download"></span>
                   <span>安装</span>
                 </button>
-                <button type="button" class="split-trailing" id="welcomeSplitToggle" aria-label="更多">
+                <button type="button" class="split-trailing" id="welcomeSplitToggle" aria-label="更多" aria-expanded="false" aria-controls="welcomeSplitMenu">
                   <span class="ico sm" data-ico="chevronDown"></span>
                 </button>
                 <div class="split-menu" id="welcomeSplitMenu">
@@ -145,12 +148,12 @@
           </section>
 
           <!-- Step 2: Options -->
-          <section class="step-view" id="stepOptions">
+          <form class="step-view" id="stepOptions" aria-labelledby="topbarTitle">
             <div id="optionsInstallGroup" style="display:flex; flex-direction:column; gap:18px;">
               <div class="solid-card">
-                <div class="field-label">安装位置</div>
+                <label for="installPathInput" class="field-label">安装位置</label>
                 <div class="path-row">
-                  <input type="text" class="m3-input" id="installPathInput" value="%LocalAppData%\Flowstrap" aria-label="安装位置">
+                  <input type="text" class="m3-input" id="installPathInput" value="%LocalAppData%\Flowstrap" name="installPath" required autocomplete="off" autocorrect="off" spellcheck="false">
                   <button type="button" class="m3-btn tonal" id="browsePathBtn">
                     <span class="ico sm" data-ico="folderOpen"></span>
                     <span>浏览</span>
@@ -160,56 +163,54 @@
 
               <div class="m3e-list">
                 <div class="m3e-list-item">
-                  <div class="item-title">桌面快捷方式</div>
-                  <m3e-switch id="swDesktop" selected></m3e-switch>
+                  <label class="item-title" for="swDesktop">桌面快捷方式</label>
+                  <m3e-switch id="swDesktop" name="desktopShortcut" icons="selected" checked></m3e-switch>
                 </div>
                 <div class="m3e-list-item">
-                  <div class="item-title">开始菜单快捷方式</div>
-                  <m3e-switch id="swStartMenu" selected></m3e-switch>
+                  <label class="item-title" for="swStartMenu">开始菜单快捷方式</label>
+                  <m3e-switch id="swStartMenu" name="startMenuShortcut" icons="selected" checked></m3e-switch>
                 </div>
                 <div class="m3e-list-item">
-                  <div class="item-title">关联 roblox:// 协议</div>
-                  <m3e-switch id="swProtocol" selected></m3e-switch>
+                  <label class="item-title" for="swProtocol">关联 roblox:// 协议</label>
+                  <m3e-switch id="swProtocol" name="registerProtocol" icons="selected" checked></m3e-switch>
                 </div>
               </div>
             </div>
 
             <div id="optionsUninstallGroup" style="display:none; flex-direction:column; gap:18px;">
+              <div class="solid-card">
+                <div class="field-label">卸载位置</div>
+                <div class="complete-path" id="uninstallPath"></div>
+              </div>
               <div class="m3e-list">
                 <div class="m3e-list-item">
-                  <div class="item-title">保留配置文件</div>
-                  <m3e-switch id="swUnKeepCfg" selected></m3e-switch>
+                  <div>
+                    <label class="item-title" for="swUnKeepCfg">保留配置文件</label>
+                    <div class="item-hint" id="configHint">关闭后将删除启动器设置、叠加层布局和 RB-Linker 登录信息。</div>
+                  </div>
+                  <m3e-switch id="swUnKeepCfg" name="keepConfig" aria-describedby="configHint" icons="selected" checked></m3e-switch>
                 </div>
                 <div class="m3e-list-item">
-                  <div class="item-title">恢复默认 roblox:// 协议</div>
-                  <m3e-switch id="swUnRestoreProto" selected></m3e-switch>
+                  <label class="item-title" for="swUnRestoreProto">恢复原来的 roblox:// 关联</label>
+                  <m3e-switch id="swUnRestoreProto" name="restoreProtocol" icons="selected" checked></m3e-switch>
                 </div>
               </div>
             </div>
-          </section>
+            <p id="operationError" role="alert" hidden></p>
+          </form>
 
           <!-- Step 3: Progress -->
           <section class="step-view" id="stepProgress">
             <div class="progress-hero">
               <div class="progress-top">
                 <div class="progress-left">
-                  <div class="m3e-morph-loader" id="morphLoader" aria-hidden="true">
-                    <div class="morph-core"></div>
-                  </div>
+                  <m3e-loading-indicator variant="contained" aria-hidden="true"></m3e-loading-indicator>
                   <div class="progress-stage-title" id="progressStageTitle">正在安装</div>
                 </div>
                 <div class="progress-pct" id="progressPct">0%</div>
               </div>
 
-              <div class="wavy-track" role="progressbar" aria-label="进度">
-                <div class="wavy-active-wrap" id="wavyActiveWrap" style="width:0%">
-                  <svg class="wavy-svg" viewBox="0 0 960 22" preserveAspectRatio="none">
-                    <path d="M 0 11 Q 9.0 5.5, 18.0 11 T 36 11 T 54.0 11 T 72 11 T 90.0 11 T 108 11 T 126.0 11 T 144 11 T 162.0 11 T 180 11 T 198.0 11 T 216 11 T 234.0 11 T 252 11 T 270.0 11 T 288 11 T 306.0 11 T 324 11 T 342.0 11 T 360 11 T 378.0 11 T 396 11 T 414.0 11 T 432 11 T 450.0 11 T 468 11 T 486.0 11 T 504 11 T 522.0 11 T 540 11 T 558.0 11 T 576 11 T 594.0 11 T 612 11 T 630.0 11 T 648 11 T 666.0 11 T 684 11 T 702.0 11 T 720 11 T 738.0 11 T 756 11 T 774.0 11 T 792 11 T 810.0 11 T 828 11 T 846.0 11 T 864 11 T 882.0 11 T 900 11 T 918.0 11 T 936 11 T 954.0 11 T 972 11 T 990.0 11 T 1008 11 T 1026.0 11 T 1044 11 T 1062.0 11 T 1080 11 T 1098.0 11 T 1116 11 T 1134.0 11 T 1152 11" fill="none" stroke="currentColor" stroke-width="4.5" stroke-linecap="round"/>
-                  </svg>
-                </div>
-                <div class="wavy-rest"></div>
-                <div class="wavy-stop-dot" id="wavyStopDot"></div>
-              </div>
+              <m3e-linear-progress-indicator id="installProgress" variant="wavy" max="100" value="0" aria-labelledby="progressStageTitle"></m3e-linear-progress-indicator>
             </div>
 
             <div class="m3e-list" id="taskStepsList"></div>
@@ -236,15 +237,12 @@
           </section>
         </div>
 
-        <footer class="bottom-bar" id="bottomBar"></footer>
+        <footer class="bottom-bar" id="bottomBar" inert></footer>
       </main>
     </div>
 
     <div class="snackbar" id="snackbar" role="status" aria-live="polite"></div>
   </m3e-theme>
 
-  <script src="./scripts/icons.js"></script>
-  <script src="./scripts/monet.js"></script>
-  <script src="./scripts/installer.js"></script>
 </body>
 </html>

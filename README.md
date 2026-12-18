@@ -18,7 +18,7 @@
 
   <p>
     <a href="docs/GUIDE.md">详细文档与构建指南</a> ·
-    <a href="https://github.com/Yatmt/flowstrap/tree/install">安装器分支 (install)</a> ·
+    <a href="installer/README.md">安装与卸载向导</a> ·
     <a href="src-tauri/rb-linker-rs/LICENSE">RB-Linker 许可</a>
   </p>
 </div>

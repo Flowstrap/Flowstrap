@@ -2,9 +2,12 @@ mod activity;
 mod deployment;
 mod discord;
 mod game_fonts;
+#[cfg(windows)]
+mod installer;
 mod launch_window;
 mod linker;
 mod overlay;
+mod protocol;
 mod resources;
 use chrono::Utc;
 use deployment::{normalize_channel, check_update_internal, Target};
@@ -174,6 +177,8 @@ pub struct LaunchRequest {
     pub config: Value,
     pub game_id: Option<String>,
     pub rejoin_job: Option<String>,
+    #[serde(default)]
+    pub from_protocol: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -249,7 +254,7 @@ async fn load_backend_state(app: AppHandle, legacy_config: Option<Value>) -> Res
         let (player_allowed_flags, player_allowlist_updated_at)=load_cached_allowlist(&app);
         activity::configure(&app,&config);
         refresh_player_allowlist_background(app.clone());
-        let capabilities=json!({"platform":std::env::consts::OS,"playerFastFlags":"pass-through", "installations":deployment::installations(&app)?,
+        let capabilities=json!({"protocolLaunch":protocol::startup().map(|link|link.is_some()),"platform":std::env::consts::OS,"playerFastFlags":"pass-through", "installations":deployment::installations(&app)?,
             "activityTracking":cfg!(windows),"serverLocation":cfg!(windows),"discord":cfg!(windows),"discordJoin":cfg!(windows),"multiInstance":cfg!(windows)});
         Ok(BackendState{config,recent_games,mods,cache_items,fast_flags,capabilities,player_allowed_flags,player_allowlist_updated_at})
     }).await.map_err(|e|e.to_string())?
@@ -303,6 +308,9 @@ fn clear_history(app:AppHandle)->Result<(),String> {
 #[tauri::command]
 fn launch(app:AppHandle,mut request:LaunchRequest)->Result<(),String>{
     launch_argument(&request.mode,request.game_id.as_deref())?;
+    if request.from_protocol && (request.mode != "player" || request.game_id.is_some() || request.rejoin_job.is_some() || protocol::startup()?.is_none()) {
+        return Err("无效的协议启动请求".into());
+    }
     if request.rejoin_job.is_some() && (request.mode!="player" || request.game_id.is_some()) { return Err("重连仅适用于当前 Player".into()); }
     request.config=normalize_config(request.config)?;
     let mode=request.mode.clone();
@@ -411,6 +419,13 @@ fn validate_fast_flags(app: AppHandle, mode: String, flags: Value) -> Result<Fla
 }
 
 pub fn run() {
+    let context = tauri::generate_context!();
+    #[cfg(windows)]
+    match std::env::args_os().nth(1).as_deref().and_then(|s| s.to_str()) {
+        Some("--flowstrap-setup") => return installer::run(context, false),
+        Some("--flowstrap-uninstall") => return installer::run(context, true),
+        _ => {}
+    }
     let handlers: Box<tauri::ipc::InvokeHandler<tauri::Wry>> = Box::new(
         tauri::generate_handler![
             linker::rb_linker_get_config,
@@ -471,7 +486,7 @@ pub fn run() {
             }
             handlers(invoke)
         })
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running Flowstrap");
 }
 
@@ -512,6 +527,7 @@ fn launch_worker(app:&AppHandle,request:LaunchRequest)->Result<LaunchResult,Stri
     let auto=!rejoining && config["deployment"]["autoUpdate"].as_bool()!=Some(false);
     let arg=match request.rejoin_job.as_deref() {
         Some(job)=>Some(overlay::reconnect(app,job)?),
+        None if request.from_protocol => protocol::startup()?,
         None=>launch_argument(&request.mode,request.game_id.as_deref())?,
     };
     let mut warnings=Vec::new();

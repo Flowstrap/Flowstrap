@@ -192,6 +192,9 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
         applyBackendSnapshot(backend);
         try { localStorage.removeItem('flowstrap_config_v1'); } catch (_) {}
         markDirty(false);
+        const link = backend.capabilities?.protocolLaunch;
+        if (link?.Err) showSnackbar(link.Err, 'alert');
+        else if (link?.Ok) void triggerLaunch('player', { fromProtocol: true });
       } catch (error) {
         showStartupError(error);
       } finally {

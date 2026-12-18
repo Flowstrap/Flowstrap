@@ -10,6 +10,6 @@ export default defineConfig({
   build: {
     target: 'es2022',
     sourcemap: false,
-    rollupOptions: { input: ['index.html', 'overlay.html', 'island.html'] },
+    rollupOptions: { input: ['index.html', 'overlay.html', 'island.html', 'installer/index.html'] },
   },
 });
