@@ -19,6 +19,15 @@
       progressTitle: '正在卸载',
       completeTitle: '已卸载',
       steps: ['检查进程', '移除协议与快捷方式', '删除程序文件']
+    },
+    update: {
+      heroTitle: 'Flowstrap',
+      heroSub: '正在获取最新版本',
+      primaryBtn: '下载最新版',
+      startBtn: '下载最新版',
+      progressTitle: '正在获取最新版',
+      completeTitle: '正在启动新版安装程序',
+      steps: ['下载最新安装包', '启动新版安装程序']
     }
   };
 
@@ -45,6 +54,10 @@
   let installedPath = '';
   let uninstallOnly = false;
   let cancelling = false;
+  let installerVersion = '';
+  let latestUpdate = null;
+  let checkingUpdate = false;
+  let updateWaiters = [];
   const error = document.getElementById('operationError');
 
   function emit(event, payload) {
@@ -138,7 +151,29 @@
     // Welcome
     document.getElementById('welcomeHero').classList.toggle('mode-uninstall', isUninstall);
     document.getElementById('heroTitle').textContent = meta.heroTitle;
-    document.getElementById('heroSub').textContent = !isUninstall && installedPath ? '已安装，可重新安装或更改选项' : meta.heroSub;
+    let heroSubText = !isUninstall && installedPath ? '已安装，可重新安装或更改选项' : meta.heroSub;
+    if (!isUninstall && installerVersion) {
+      if (latestUpdate?.updateAvailable) {
+        heroSubText = `当前安装包 v${installerVersion} · GitHub 最新版 v${latestUpdate.latestVersion}`;
+      } else if (checkingUpdate) {
+        heroSubText = `v${installerVersion} · 正在检查 GitHub 最新版本…`;
+      } else if (latestUpdate) {
+        heroSubText = `v${installerVersion} · 已是最新版本`;
+      } else {
+        heroSubText = `v${installerVersion} · ${heroSubText}`;
+      }
+    }
+    document.getElementById('heroSub').textContent = heroSubText;
+    const banner = document.getElementById('updateBanner');
+    if (banner) {
+      const showBanner = !isUninstall && !uninstallOnly && Boolean(latestUpdate?.updateAvailable && latestUpdate?.downloadUrl);
+      banner.hidden = !showBanner;
+      if (showBanner) {
+        document.getElementById('updateBannerTitle').textContent = `发现新版本 v${latestUpdate.latestVersion}`;
+        document.getElementById('updateBannerDesc').textContent =
+          `当前安装包为 v${installerVersion || latestUpdate.currentVersion}，将先下载最新安装包确保安装最新版本。`;
+      }
+    }
     document.getElementById('welcomeSplitToggle').hidden = uninstallOnly;
     document.getElementById('uninstallPath').textContent = installedPath || '未找到已安装的 Flowstrap';
     document.getElementById('welcomeSplitWrap').classList.toggle('danger', isUninstall);
@@ -248,8 +283,41 @@
     };
   }
 
+  function startLatestDownload() {
+    if (state.busy || !latestUpdate?.downloadUrl) return;
+    cancelling = false;
+    error.hidden = true;
+    state.mode = 'update';
+    state.busy = true;
+    state.progress = 0;
+    state.activeTaskIndex = 0;
+    state.step = 2;
+    closeMenus();
+    renderAll();
+    document.getElementById('topbarTitle').focus();
+    emit('downloadLatest', {
+      downloadUrl: latestUpdate.downloadUrl,
+      assetName: latestUpdate.assetName || `Flowstrap_${latestUpdate.latestVersion}_x64-setup.exe`,
+      latestVersion: latestUpdate.latestVersion
+    });
+  }
+
   function startExecution() {
     if (state.busy || state.step > 1) return;
+    if (state.mode === 'install' && !uninstallOnly) {
+      if (checkingUpdate) {
+        toast('正在检查 GitHub 最新版本…');
+        updateWaiters.push(() => {
+          if (latestUpdate?.updateAvailable && latestUpdate?.downloadUrl) startLatestDownload();
+          else startExecution();
+        });
+        return;
+      }
+      if (latestUpdate?.updateAvailable && latestUpdate?.downloadUrl) {
+        startLatestDownload();
+        return;
+      }
+    }
     const input = document.getElementById('installPathInput');
     if (state.mode === 'install' && !input.value.trim()) {
       goToStep(1);
@@ -369,6 +437,10 @@
       }
     });
 
+    document.getElementById('updateDownloadBtn')?.addEventListener('click', () => {
+      startLatestDownload();
+    });
+
     document.getElementById('completeLaunchBtn').addEventListener('click', () => {
       emit('launch', getPayload());
     });
@@ -381,10 +453,11 @@
   }
 
   window.FlowstrapInstallerAPI = {
-    init({ options, installed, uninstallOnly: removal = false } = {}) {
+    init({ options, installed, uninstallOnly: removal = false, version = '' } = {}) {
       if (options) Object.assign(state.options, options);
       installedPath = installed ? state.options.installPath : '';
       uninstallOnly = removal;
+      installerVersion = version || '';
       // Keep both modes available in browser previews, not on a fresh Windows install.
       document.getElementById('menuSwitchMode').hidden = installed === false;
       if (removal) { state.mode = 'uninstall'; state.step = 1; }
@@ -423,8 +496,27 @@
       if (path) state.options.installPath = path;
       completeExecution();
     },
+    setUpdateChecking(flag) {
+      checkingUpdate = Boolean(flag);
+      renderAll();
+    },
+    setUpdateInfo(info) {
+      checkingUpdate = false;
+      latestUpdate = info || null;
+      renderAll();
+      const waiters = updateWaiters.splice(0);
+      waiters.forEach(fn => { try { fn(); } catch (e) { console.error(e); } });
+    },
     fail(msg) {
+      const wasUpdate = state.mode === 'update';
       state.busy = false;
+      if (wasUpdate) {
+        state.mode = 'install';
+        goToStep(0);
+        if (msg === '操作已取消') return toast(msg);
+        toast(`获取最新版失败：${msg || '请重试'}`);
+        return;
+      }
       goToStep(1);
       if (msg === '操作已取消') return toast(msg);
       error.textContent = msg || '操作失败，请重试。';

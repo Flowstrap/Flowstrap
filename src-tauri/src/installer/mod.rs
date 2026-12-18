@@ -47,6 +47,7 @@ struct Defaults {
     options: Options,
     installed: bool,
     uninstall_only: bool,
+    version: String,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -185,6 +186,70 @@ fn installer_launch(job: State<'_, Job>) -> Result<(), String> {
     Ok(())
 }
 
+
+#[tauri::command]
+async fn installer_check_update(
+    setup: State<'_, Setup>,
+) -> Result<crate::app_update::UpdateInfo, String> {
+    let current = setup.version.clone();
+    tauri::async_runtime::spawn_blocking(move || crate::app_update::check_latest(&current))
+        .await
+        .map_err(|_| "检查最新版本任务意外中断".to_string())?
+}
+
+#[tauri::command]
+async fn installer_download_latest(
+    app: tauri::AppHandle,
+    download_url: String,
+    asset_name: String,
+    progress: Channel<Progress>,
+) -> Result<(), String> {
+    let job = app.state::<Job>();
+    job.begin()?;
+    let current = app.state::<Setup>().version.clone();
+    let handle = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let job = handle.state::<Job>();
+        let _ = progress.send(Progress {
+            percent: 2,
+            step_index: 0,
+            cancellable: true,
+        });
+        let exe = crate::app_update::download_installer(
+            &current,
+            &download_url,
+            &asset_name,
+            |downloaded, total| {
+                job.check(false)?;
+                let percent = total
+                    .filter(|&t| t > 0)
+                    .map(|t| 5 + ((downloaded.saturating_mul(88)) / t).min(88) as u8)
+                    .unwrap_or(50);
+                let _ = progress.send(Progress {
+                    percent,
+                    step_index: 0,
+                    cancellable: true,
+                });
+                Ok(())
+            },
+        )?;
+        job.check(true)?;
+        let _ = progress.send(Progress {
+            percent: 98,
+            step_index: 1,
+            cancellable: false,
+        });
+        crate::app_update::spawn_installer(&exe, &[])
+    })
+    .await
+    .unwrap_or_else(|_| Err("下载新版安装包任务意外中断，请重试".into()));
+    *crate::lock(&job.phase) = Phase::Idle;
+    if result.is_ok() {
+        app.exit(0);
+    }
+    result
+}
+
 pub(super) fn run(mut context: tauri::Context<tauri::Wry>, uninstall_only: bool) {
     let args: Vec<_> = std::env::args_os().skip(2).collect();
     let has = |flag: &str| args.iter().skip(1).any(|s| s == flag);
@@ -214,12 +279,43 @@ pub(super) fn run(mut context: tauri::Context<tauri::Wry>, uninstall_only: bool)
                 installed: original.is_some(),
                 options,
                 uninstall_only,
+                version: context.package_info().version.to_string(),
             },
             original,
         })
     })();
     if has("--quiet") {
         let result = setup.and_then(|setup| {
+            if !uninstall_only {
+                if let Ok(info) = crate::app_update::check_latest(&setup.version) {
+                    if info.update_available {
+                        if let (Some(url), Some(name)) = (info.download_url, info.asset_name) {
+                            if let Ok(exe) = crate::app_update::download_installer(
+                                &setup.version,
+                                &url,
+                                &name,
+                                |_, _| Ok(()),
+                            ) {
+                                let mut cmd = Command::new(&exe);
+                                cmd.arg("/S");
+                                if has("--no-shortcuts") {
+                                    cmd.arg("/NS");
+                                }
+                                if has("--run") {
+                                    cmd.arg("/R");
+                                }
+                                if let Some(path) = args.first().filter(|p| !p.is_empty()) {
+                                    cmd.arg(format!("/D={}", path.to_string_lossy()));
+                                }
+                                let status = cmd
+                                    .status()
+                                    .map_err(|e| format!("无法运行新版安装程序：{e}"))?;
+                                std::process::exit(status.code().unwrap_or(1));
+                            }
+                        }
+                    }
+                }
+            }
             let request = if uninstall_only {
                 Request::Uninstall {
                     uninstall_options: Removal {
@@ -273,6 +369,8 @@ pub(super) fn run(mut context: tauri::Context<tauri::Wry>, uninstall_only: bool)
         })
         .invoke_handler(tauri::generate_handler![
             installer_info,
+            installer_check_update,
+            installer_download_latest,
             installer_execute,
             installer_cancel,
             installer_launch

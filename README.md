@@ -27,7 +27,7 @@
 
 ## 概览
 
-- **启动与自愈**：独立管理 Roblox Player / Studio 安装、更新与签名校验修复，支持 Place ID 启动与实验性多开。
+- **启动与自愈**：独立管理 Roblox Player / Studio 安装、更新与签名校验修复，内置 GitHub Releases 启动器更新检查，支持 Place ID 启动与实验性多开。
 - **FastFlags / 字体 / Mods**：支持独立 FastFlags、免安装换字体与 Mods 导入，随时可还原。
 - **游戏内叠加层 & 灵动岛**：按 `Alt + F` 呼出 M3E 菜单，支持九宫格改位、单进程音量、重连原房与顶部灵动岛提示。
 - **即时回放 & 录屏**：默认自动缓冲最近 30 秒（`Alt + Shift + S` 保存）并支持手动持续录屏（安装包已内置 FFmpeg，开箱即用）。

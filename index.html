@@ -853,6 +853,31 @@
             <section class="page-view" id="page-deployment">
               <div class="group-wrap">
                 <div class="group-heading">
+                  <span>Flowstrap 启动器更新</span>
+                  <div class="heading-actions">
+                    <m3e-button variant="tonal" id="checkAppUpdateBtn">
+                      <span class="ico sm" slot="icon" data-ico="refresh"></span>
+                      检查启动器更新
+                    </m3e-button>
+                    <m3e-button variant="filled" id="installAppUpdateBtn" hidden>
+                      <span class="ico sm" slot="icon" data-ico="download"></span>
+                      下载并更新
+                    </m3e-button>
+                  </div>
+                </div>
+                <div class="m3e-list">
+                  <div class="m3e-list-item">
+                    <div class="item-copy">
+                      <div class="item-title">GitHub Releases 版本</div>
+                      <div class="item-desc" id="appUpdateStatusLine">尚未检查更新，点击右上角按钮检查 GitHub 最新版本</div>
+                    </div>
+                    <span class="version-pill" id="appVersionPill">v0.1.0</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="group-wrap">
+                <div class="group-heading">
                   <span>更新渠道</span>
                   <m3e-button variant="tonal" id="checkUpdatePageBtn">
                     <span class="ico sm" slot="icon" data-ico="refresh"></span>

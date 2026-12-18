@@ -17,7 +17,7 @@
 
 ## 简介
 
-运行 `Flowstrap_*_x64-setup.exe` 即可打开向导。安装仅针对当前 Windows 用户，默认目录为 `%LocalAppData%\Flowstrap`。重新安装或卸载前，请先退出正在运行的 Flowstrap。
+运行 `Flowstrap_*_x64-setup.exe` 即可打开向导。安装向导启动时会自动检查 GitHub Releases 最新版本，若发现更新则自动下载并移交至最新版安装程序（离线时回退使用当前安装包）。安装仅针对当前 Windows 用户，默认目录为 `%LocalAppData%\Flowstrap`，同时内置 LGPL 版 `ffmpeg.exe`。重新安装或卸载前，请先退出正在运行的 Flowstrap。
 
 ## 界面流程
 

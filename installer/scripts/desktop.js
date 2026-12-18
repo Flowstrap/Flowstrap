@@ -48,7 +48,28 @@ async function connect() {
     try { await invoke('installer_launch'); await close(); }
     catch (error) { button.disabled = false; api.toast(message(error)); }
   });
-  api.init(await invoke('installer_info'));
+  api.on('downloadLatest', async event => {
+    event.preventDefault();
+    const progress = new Channel();
+    progress.onmessage = update => api.setProgress(update);
+    try {
+      await invoke('installer_download_latest', {
+        downloadUrl: event.detail.downloadUrl,
+        assetName: event.detail.assetName,
+        progress
+      });
+    } catch (error) { api.fail(message(error)); }
+    finally { progress.onmessage = () => {}; }
+  });
+
+  const info = await invoke('installer_info');
+  api.init(info);
+  if (!info.uninstallOnly) {
+    api.setUpdateChecking(true);
+    invoke('installer_check_update')
+      .then(update => api.setUpdateInfo(update))
+      .catch(() => api.setUpdateInfo(null));
+  }
 }
 
 connect().catch(error => {

@@ -61,6 +61,7 @@ impl Fixture {
                 options,
                 installed: false,
                 uninstall_only: false,
+                version: "0.1.0".into(),
             },
             version: "0.1.0".into(),
         };

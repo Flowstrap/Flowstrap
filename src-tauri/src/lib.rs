@@ -1,4 +1,5 @@
 mod activity;
+mod app_update;
 mod deployment;
 mod discord;
 mod game_fonts;
@@ -418,6 +419,44 @@ fn validate_fast_flags(app: AppHandle, mode: String, flags: Value) -> Result<Fla
     Ok(validate_flags_for_mode(&mode, &flags, &allowed))
 }
 
+
+#[tauri::command]
+async fn check_app_update(app: AppHandle) -> Result<app_update::UpdateInfo, String> {
+    let current = app.package_info().version.to_string();
+    tauri::async_runtime::spawn_blocking(move || app_update::check_latest(&current))
+        .await
+        .map_err(|_| "检查启动器更新任务意外中断".to_string())?
+}
+
+#[tauri::command]
+async fn install_app_update(
+    app: AppHandle,
+    download_url: String,
+    asset_name: String,
+) -> Result<(), String> {
+    let current = app.package_info().version.to_string();
+    let handle = app.clone();
+    let exe_path = tauri::async_runtime::spawn_blocking(move || {
+        app_update::download_installer(&current, &download_url, &asset_name, |downloaded, total| {
+            let percent = total
+                .filter(|&t| t > 0)
+                .map(|t| ((downloaded.saturating_mul(100)) / t).min(100) as u8)
+                .unwrap_or(0);
+            let _ = handle.emit(
+                "flowstrap:app-update-progress",
+                json!({ "percent": percent, "downloaded": downloaded, "total": total }),
+            );
+            Ok(())
+        })
+    })
+    .await
+    .map_err(|_| "下载新版安装包任务意外中断".to_string())??;
+
+    app_update::spawn_installer(&exe_path, &[])?;
+    app.exit(0);
+    Ok(())
+}
+
 pub fn run() {
     let context = tauri::generate_context!();
     #[cfg(windows)]
@@ -445,6 +484,8 @@ pub fn run() {
             game_fonts::import_game_font,
             game_fonts::read_game_font,
             launch_window::set_launch_region,
+            check_app_update,
+            install_app_update,
             load_backend_state,
             save_config,
             configure_activity,

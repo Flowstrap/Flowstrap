@@ -245,6 +245,13 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
         renderFastFlags();
         updateKPIs();
       });
+      await listen('flowstrap:app-update-progress', event => {
+        const pct = event.payload?.percent;
+        const btn = document.getElementById('installAppUpdateBtn');
+        if (btn && typeof pct === 'number') {
+          btn.textContent = pct >= 100 ? '正在启动安装程序…' : `正在下载 ${pct}%`;
+        }
+      });
       await listen('flowstrap:recent-games-updated', event => {
         const payload = event.payload || {};
         state.recentGames = Array.isArray(payload.games) ? payload.games : state.recentGames;
@@ -1325,6 +1332,83 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     void syncMaximizeButton().catch(reportError);
   }
 
+  let latestAppUpdate = null;
+  let appUpdateBusy = false;
+
+  async function checkAppUpdate(silent = false) {
+    if (appUpdateBusy) return;
+    const statusEl = document.getElementById('appUpdateStatusLine');
+    const pillEl = document.getElementById('appVersionPill');
+    const checkBtn = document.getElementById('checkAppUpdateBtn');
+    const installBtn = document.getElementById('installAppUpdateBtn');
+    if (!isTauri) {
+      if (!silent) showSnackbar('请在 Windows 桌面版中检查 GitHub 更新', 'alert');
+      return;
+    }
+    appUpdateBusy = true;
+    if (checkBtn) checkBtn.disabled = true;
+    if (!silent && statusEl) statusEl.textContent = '正在连接 GitHub 检查最新版本…';
+    try {
+      const info = await tauri.call('check_app_update');
+      latestAppUpdate = info;
+      if (pillEl && info?.currentVersion) pillEl.textContent = `v${info.currentVersion}`;
+      if (info?.updateAvailable) {
+        if (statusEl) {
+          statusEl.textContent = info.downloadUrl
+            ? `发现新版本 v${info.latestVersion}（当前 v${info.currentVersion}），点击「下载并更新」自动获取最新安装包`
+            : `发现新版本 v${info.latestVersion}，请前往 GitHub Releases 手动下载`;
+        }
+        if (installBtn) {
+          installBtn.hidden = !info.downloadUrl;
+          installBtn.disabled = false;
+        }
+        showSnackbar(`发现 Flowstrap 新版本 v${info.latestVersion}，可在「渠道与缓存」中更新`, 'cloud');
+      } else {
+        if (statusEl) statusEl.textContent = `已是最新版本（v${info?.currentVersion || '0.1.0'}）`;
+        if (installBtn) installBtn.hidden = true;
+        if (!silent) showSnackbar('Flowstrap 已是最新版本', 'checkCircle');
+      }
+    } catch (error) {
+      const msg = error?.message || String(error);
+      if (!silent) {
+        if (statusEl) statusEl.textContent = `检查失败：${msg}`;
+        showSnackbar(`检查启动器更新失败：${msg}`, 'alert');
+      }
+    } finally {
+      appUpdateBusy = false;
+      if (checkBtn) checkBtn.disabled = false;
+    }
+  }
+
+  async function installAppUpdate() {
+    if (appUpdateBusy || !latestAppUpdate?.downloadUrl) return;
+    const installBtn = document.getElementById('installAppUpdateBtn');
+    const checkBtn = document.getElementById('checkAppUpdateBtn');
+    const statusEl = document.getElementById('appUpdateStatusLine');
+    appUpdateBusy = true;
+    if (installBtn) { installBtn.disabled = true; installBtn.textContent = '正在下载…'; }
+    if (checkBtn) checkBtn.disabled = true;
+    if (statusEl) statusEl.textContent = `正在从 GitHub 下载 v${latestAppUpdate.latestVersion} 安装包…`;
+    try {
+      await tauri.call('install_app_update', {
+        downloadUrl: latestAppUpdate.downloadUrl,
+        assetName: latestAppUpdate.assetName || `Flowstrap_${latestAppUpdate.latestVersion}_x64-setup.exe`
+      });
+    } catch (error) {
+      const msg = error?.message || String(error);
+      if (statusEl) statusEl.textContent = `下载失败：${msg}`;
+      showSnackbar(`下载更新失败：${msg}`, 'alert');
+      if (installBtn) {
+        installBtn.disabled = false;
+        installBtn.innerHTML = `<span class="ico sm" slot="icon" data-ico="download"></span>下载并更新`;
+        if (window.FlowstrapIcons) window.FlowstrapIcons.hydrate(installBtn);
+      }
+    } finally {
+      appUpdateBusy = false;
+      if (checkBtn) checkBtn.disabled = false;
+    }
+  }
+
   function bindEvents() {
     bindWindowChrome();
     overlay.bind();
@@ -1366,6 +1450,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     document.getElementById('menuDemoLaunch').addEventListener('click', runDemoLaunchPreview);
     document.getElementById('previewSplashBtn').addEventListener('click', runDemoLaunchPreview);
     document.getElementById('checkUpdatePageBtn').addEventListener('click', () => void runOperation('checkUpdate', state.deployment.channel));
+    document.getElementById('checkAppUpdateBtn')?.addEventListener('click', () => void checkAppUpdate(false));
+    document.getElementById('installAppUpdateBtn')?.addEventListener('click', () => void installAppUpdate());
 
     // Quick Place ID Join & Pin
     const placeInput = document.getElementById('quickPlaceInput');
@@ -1829,7 +1915,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
   initRender();
   if (isTauri) {
     setAppLoading(true);
-    void tauri.bindEvents().then(() => tauri.hydrate()).catch(showStartupError);
+    void tauri.bindEvents().then(() => tauri.hydrate()).then(() => { void checkAppUpdate(true); }).catch(showStartupError);
   } else {
     document.getElementById('engineAllowlistStatus').textContent = '网页预览模式。所有界面与配置逻辑均可交互体验，完整安装与启动请在 Windows 桌面版使用。';
   }
