@@ -1,4 +1,5 @@
 //! A version is visible to the launcher only after a complete, verified extraction.
+mod installation;
 use super::*;
 use md5::{Digest, Md5};
 use std::future::Future;
@@ -41,7 +42,7 @@ pub fn normalize_channel(channel: &str) -> Result<String, String> {
 
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder().https_only(true).connect_timeout(Duration::from_secs(8))
-        .timeout(Duration::from_secs(300)).user_agent("Flowstrap/0.1")
+        .read_timeout(Duration::from_secs(25)).timeout(Duration::from_secs(300)).user_agent("Flowstrap/0.1")
         .build().map_err(|e|e.to_string())
 }
 
@@ -93,15 +94,20 @@ fn fetch_version_blocking(http:&Client,target:Target,channel:&str)->Result<Versi
 }
 
 fn local(root: &Path, target: Target) -> Option<Version> {
-    let v: Version = serde_json::from_slice(&fs::read(root.join("current.json")).ok()?).ok()?;
-    if !v.valid() {return None;}
-    let folder = root.join(&v.client_version_upload);
-    guard_path(&folder.join(target.exe())).ok()?;
-    (folder.join(target.exe()).is_file() && folder.join("AppSettings.xml").is_file()).then_some(v)
+    let v = installation::current(root)?;
+    installation::complete(&root.join(&v.client_version_upload), target).then_some(v)
 }
 
-pub fn installed(app:&AppHandle,target:Target,channel:&str)->bool {
-    data_dir(app).ok().and_then(|d|local(&d.join("clients").join(target.api()).join(channel),target)).is_some()
+// This is deliberately local and cheap. It runs independently of tracking and
+// also covers channel changes that haven't been saved to config.json yet.
+pub fn installations(app: &AppHandle) -> Result<Value, String> {
+    let clients = data_dir(app)?.join("clients");
+    let mut result = Map::new();
+    for channel in ["LIVE", "zlive", "zcanary", "zintegration"] {
+        let status = |target: Target| installation::status(&clients.join(target.api()).join(channel), target);
+        result.insert(channel.into(), json!({"player": status(Target::Player), "studio": status(Target::Studio)}));
+    }
+    Ok(Value::Object(result))
 }
 
 pub fn check_update_internal(app: &AppHandle, channel: &str) -> Result<UpdateResult,String> {
@@ -113,7 +119,8 @@ pub fn check_update_internal(app: &AppHandle, channel: &str) -> Result<UpdateRes
     let current = local(&root, target);
     let update_available = current.as_ref().is_none_or(|v|v.client_version_upload != latest.client_version_upload);
     let message = match (&current, update_available) {
-        (None, _) => format!("{channel} · {}，首次启动时安装",latest.version),
+        (None, _) if installation::status(&root, target) == "damaged" => format!("{channel} · 本地文件损坏，启动时自动修复"),
+        (None, _) => format!("{channel} · {}，启动时自动安装",latest.version),
         (Some(v), true) => format!("{channel} · {} → {}，开启启动前检查即可更新", v.version,latest.version),
         (_, false) => format!("{channel} · 已是最新版本 {}", latest.version),
     };
@@ -170,7 +177,7 @@ fn manifest(text: &str, target: Target) -> Result<Vec<Package<'_>>,String> {
     Ok(packages)
 }
 
-fn download(mut reader: impl Read, mut out: impl Write, pkg:&Package, tick:&impl Fn(u64)->Result<(),String>) -> Result<(),String> {
+fn verify_package(mut reader: impl Read, pkg:&Package, tick:&impl Fn(u64)->Result<(),String>) -> Result<(),String> {
     let mut hash=Md5::new();
     let mut buf=[0;65536];
     let mut total=0;
@@ -181,52 +188,124 @@ fn download(mut reader: impl Read, mut out: impl Write, pkg:&Package, tick:&impl
         total+=n as u64;
         if total>pkg.size {return Err("下载超过清单大小".into());}
         hash.update(&buf[..n]);
-        out.write_all(&buf[..n]).map_err(|e|e.to_string())?;
     }
     // MD5 is the CDN's integrity field, not an authenticity check. Also verify Authenticode.
     if total!=pkg.size || !format!("{:x}",hash.finalize()).eq_ignore_ascii_case(pkg.hash) {return Err(format!("{} 长度或校验值不匹配",pkg.name));}
     Ok(())
 }
 
-async fn download_response(app:&AppHandle,mut response:reqwest::Response,mut out:impl Write,pkg:&Package<'_>,tick:&impl Fn(u64)->Result<(),String>)->Result<(),String>{
-    let mut hash=Md5::new();
-    let mut total=0u64;
-    loop {
-        tick(total)?;
-        let Some(chunk)=cancellable(app,response.chunk()).await? else{break;};
-        total+=chunk.len() as u64;
-        if total>pkg.size{return Err("下载超过清单大小".into());}
-        hash.update(&chunk);
+// Large archives can take longer than the request timeout on a slow link.
+// Keep completed ranges in the same temporary file, but only cache the whole
+// archive after its length and manifest digest match.
+async fn download_part(app: &AppHandle, mut req: reqwest::RequestBuilder, size: u64,
+    start: u64, out: &mut fs::File, tick: &impl Fn(u64) -> Result<(), String>) -> Result<u64, String> {
+    use reqwest::header::{CONTENT_RANGE, RANGE};
+    const PART: u64 = 4 * 1024 * 1024;
+    let mut end = (start + PART).min(size);
+    if size > PART {
+        req = req.header(RANGE, format!("bytes={start}-{}", end - 1));
+    }
+    let mut response = cancellable(app, req.send()).await?.error_for_status()
+        .map_err(|e| e.without_url().to_string())?;
+    match response.status() {
+        reqwest::StatusCode::PARTIAL_CONTENT => {
+            let expected = format!("bytes {start}-{}/{size}", end - 1);
+            if response.headers().get(CONTENT_RANGE).and_then(|h| h.to_str().ok()) != Some(&expected) {
+                return Err("下载分段与安装清单不符".into());
+            }
+        }
+        reqwest::StatusCode::OK if start == 0 => end = size,
+        _ => return Err("服务器未返回请求的下载分段".into()),
+    }
+    let mut written = start;
+    while let Some(chunk) = cancellable(app, response.chunk()).await? {
+        written += chunk.len() as u64;
+        if written > end { return Err("下载超过清单大小".into()); }
         out.write_all(&chunk).map_err(io_error)?;
+        tick(written)?;
     }
-    if total!=pkg.size || !format!("{:x}",hash.finalize()).eq_ignore_ascii_case(pkg.hash){
-        return Err(format!("{} 长度或校验值不匹配",pkg.name));
-    }
-    Ok(())
+    if written != end { return Err("下载分段不完整".into()); }
+    Ok(end)
 }
 
-async fn get_package(app:&AppHandle,http:&reqwest::Client,base:&str,cache:&Path,pkg:&Package<'_>,tick:&impl Fn(u64)->Result<(),String>)->Result<PathBuf,String>{
-    let file=cache.join(format!("{}.zip",pkg.hash));
+struct PackageSource<'a> {
+    http: &'a reqwest::Client,
+    bases: [String; 2],
+    preferred: usize,
+}
+
+impl PackageSource<'_> {
+    async fn fetch_manifest(&mut self, app: &AppHandle, channel: &str) -> Result<String, String> {
+        let mut error = String::new();
+        for (index, base) in self.bases.iter().enumerate() {
+            let request = self.http.get(format!("{base}rbxPkgManifest.txt")).timeout(Duration::from_secs(12));
+            let result = async {
+                let mut response = cancellable(app, request.send()).await?.error_for_status()
+                    .map_err(|e| e.without_url().to_string())?;
+                let mut bytes = Vec::new();
+                while let Some(chunk) = cancellable(app, response.chunk()).await? {
+                    if bytes.len() + chunk.len() > 65536 { return Err("Roblox 安装清单过大".into()); }
+                    bytes.extend_from_slice(&chunk);
+                }
+                String::from_utf8(bytes).map_err(|_| "Roblox 安装清单不是有效 UTF-8".to_string())
+            }.await;
+            match result {
+                Ok(text) => { self.preferred = index; return Ok(text); }
+                Err(e) => { ensure_not_cancelled(app)?; error = e; }
+            }
+        }
+        Err(format!("获取 {channel} 安装清单失败：{error}"))
+    }
+}
+
+async fn get_package(app: &AppHandle, source: &mut PackageSource<'_>, cache: &Path,
+    pkg: &Package<'_>, tick: &impl Fn(u64) -> Result<(), String>) -> Result<PathBuf, String> {
+    use std::io::{Seek, SeekFrom};
+    let file = cache.join(format!("{}.zip", pkg.hash));
     guard_path(&file)?;
-    if file.is_file() && download(fs::File::open(&file).map_err(io_error)?,std::io::sink(),pkg,tick).is_ok() {return Ok(file);}
-    let mut error=String::new();
-    for _ in 0..3 {
-        tick(0)?;
-        let mut tmp=tempfile::NamedTempFile::new_in(cache).map_err(io_error)?;
-        let response=match cancellable(app,http.get(format!("{base}{}",pkg.name)).send()).await {
-            Ok(r)=>r,
-            Err(e)=>{ensure_not_cancelled(app)?;error=e;continue;}
+    if file.is_file() && verify_package(fs::File::open(&file).map_err(io_error)?, pkg, tick).is_ok() {
+        return Ok(file);
+    }
+    let mut tmp = tempfile::NamedTempFile::new_in(cache).map_err(io_error)?;
+    let mut start = 0;
+    let mut failures = 0;
+    let mut checksum_failures = 0;
+    loop {
+        tick(start)?;
+        tmp.seek(SeekFrom::Start(start)).map_err(io_error)?;
+        let result = if start < pkg.size {
+            let base = &source.bases[source.preferred];
+            let mut request = source.http.get(format!("{base}{}", pkg.name));
+            // Don't spend five minutes on a stalled edge before trying the
+            // other Roblox CDN. The last attempt keeps the full timeout.
+            if failures < 2 { request = request.timeout(Duration::from_secs(25)); }
+            download_part(app, request, pkg.size, start, tmp.as_file_mut(), tick).await
+        } else {
+            tmp.rewind().map_err(io_error)?;
+            match verify_package(tmp.as_file_mut(), pkg, &|_| ensure_not_cancelled(app)) {
+                Ok(()) => {
+                    tmp.persist(&file).map_err(|e| e.to_string())?;
+                    return Ok(file);
+                }
+                Err(e) => {
+                    checksum_failures += 1;
+                    if checksum_failures >= 2 { return Err(e); }
+                    start = 0;
+                    Err(e)
+                }
+            }
         };
-        let response=match response.error_for_status(){
-            Ok(r)=>r,
-            Err(e)=>{error=e.without_url().to_string();continue;}
-        };
-        match download_response(app,response,&mut tmp,pkg,tick).await {
-            Ok(())=>{tmp.persist(&file).map_err(|e|e.to_string())?;return Ok(file);}
-            Err(e)=>{ensure_not_cancelled(app)?;error=e;}
+        match result {
+            Ok(end) => { start = end; failures = 0; }
+            Err(e) => {
+                ensure_not_cancelled(app)?;
+                source.preferred = 1 - source.preferred;
+                failures += 1;
+                if failures >= 3 { return Err(format!("下载 {} 失败：{e}", pkg.name)); }
+                tmp.as_file().set_len(start).map_err(io_error)?;
+            }
         }
     }
-    Err(format!("下载 {} 失败：{error}",pkg.name))
 }
 
 fn extract(path: &Path, root:&Path, pkg:&Package, check:&impl Fn()->Result<(),String>) -> Result<(),String> {
@@ -279,41 +358,104 @@ fn extract(path: &Path, root:&Path, pkg:&Package, check:&impl Fn()->Result<(),St
 }
 
 #[cfg(windows)]
-pub(crate) fn verify_publisher(exe:&Path) -> Result<(),String> {
+fn verify_publisher(exe: &Path, check: &impl Fn() -> Result<(), String>) -> Result<bool, String> {
     use std::os::windows::process::CommandExt;
     guard_path(exe)?;
-    let ps=system_program("WindowsPowerShell/v1.0/powershell.exe")?;
-    let status=Command::new(ps).creation_flags(0x08000000)
-        .args(["-NoProfile","-NonInteractive","-Command",r#"$s=Get-AuthenticodeSignature -LiteralPath $env:FLOWSTRAP_VERIFY; if($s.Status -ne 'Valid' -or $s.SignerCertificate.GetNameInfo('SimpleName',$false) -ne 'Roblox Corporation'){exit 1}; exit 0"#])
-        .env("FLOWSTRAP_VERIFY",exe).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
-        .status().map_err(|e|format!("无法检查 Roblox 数字签名：{e}"))?;
-    if !status.success() {return Err("Roblox 客户端数字签名校验失败，已阻止启动".into());}
-    Ok(())
+    let ps = system_program("WindowsPowerShell/v1.0/powershell.exe")?;
+    // Reserve exit 10 for untrusted binaries. An unavailable trust checker is
+    // not evidence of damaged files and reinstalling cannot fix it.
+    let script = r#"
+        $ErrorActionPreference = 'Stop'
+        $files = @($env:FLOWSTRAP_VERIFY)
+        if ([IO.Path]::GetFileName($env:FLOWSTRAP_VERIFY) -eq 'RobloxPlayerBeta.exe') {
+            $files += [IO.Path]::ChangeExtension($env:FLOWSTRAP_VERIFY, 'dll')
+        }
+        foreach ($file in $files) {
+            if (!(Test-Path -LiteralPath $file -PathType Leaf)) { exit 10 }
+            $s = Get-AuthenticodeSignature -LiteralPath $file
+            if ($s.Status -ne 'Valid' -or $s.SignerCertificate.GetNameInfo('SimpleName', $false) -ne 'Roblox Corporation') { exit 10 }
+        }
+        exit 0
+    "#;
+    // A dev shell may export PowerShell 7's modules. Windows PowerShell 5.1
+    // must resolve its own Security cmdlet, not the incompatible newer copy.
+    check()?;
+    let mut child = Command::new(&ps).creation_flags(0x08000000)
+        .env("PSModulePath", ps.with_file_name("Modules"))
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .env("FLOWSTRAP_VERIFY", exe).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .spawn().map_err(|e| format!("无法检查 Roblox 数字签名：{e}"))?;
+    let started = std::time::Instant::now();
+    let status = loop {
+        if let Some(exit) = child.try_wait().map_err(io_error)? { break exit; }
+        let reason = check().err().or_else(|| (started.elapsed() >= Duration::from_secs(60))
+            .then(|| "Windows 数字签名检查超时，已停止启动".to_string()));
+        if let Some(error) = reason {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error);
+        }
+        std::thread::sleep(Duration::from_millis(80));
+    };
+    match status.code() {
+        Some(0) => Ok(true),
+        Some(10) => Ok(false),
+        _ => Err(format!("Windows 数字签名检查未能完成（{status}），已停止启动")),
+    }
 }
 
 #[cfg(not(windows))]
-pub(crate) fn verify_publisher(_: &Path) -> Result<(),String> { Err("仅支持 Windows 客户端".into()) }
+fn verify_publisher(_: &Path, _: &impl Fn() -> Result<(), String>) -> Result<bool, String> { Err("仅支持 Windows 客户端".into()) }
 
-async fn install(app:&AppHandle,http:&reqwest::Client,root:&Path,cache:&Path,target:Target,channel:&str,version:&Version,
-    status:impl Fn(u8,&str)->Result<(),String>) -> Result<PathBuf,String> {
-    let upload=&version.client_version_upload;
-    let dest=root.join(upload);
+pub struct PreparedClient {
+    pub dir: PathBuf,
+    pub rebuilt: bool,
+}
+
+fn require_stopped(target: Target) -> Result<(), String> {
+    if !activity::running(target.exe())?.is_empty() {
+        return Err(format!("请先关闭 {}，再启动以自动修复客户端", target.exe()));
+    }
+    Ok(())
+}
+
+pub fn mark_failed_launch(dir: &Path, target: Target) -> Result<(), String> {
+    require_stopped(target)?;
+    installation::mark_damaged(dir)
+}
+
+async fn install(app: &AppHandle, http: &reqwest::Client, root: &Path, target: Target,
+    channel: &str, version: &Version) -> Result<PreparedClient, String> {
+    let upload = &version.client_version_upload;
+    let dest = root.join(upload);
     guard_path(&dest)?;
-    if !dest.exists() {
+    let reused = installation::reusable(&dest, target, |exe| {
+        progress(app, 5, "正在核对本地客户端", "验证 Roblox 数字签名")?;
+        verify_publisher(exe, &|| ensure_not_cancelled(app))
+    })?;
+    ensure_not_cancelled(app)?;
+    if !reused {
+        let data = data_dir(app)?;
+        let cache = &data.join("packages");
+        let backup = data.join("backups").join(target.api()).join(channel).join(upload);
+        let repair = dest.exists() || backup.exists() ||
+            (root.join("current.json").exists() && local(root, target).is_none());
+        if repair { require_stopped(target)?; }
+        let title = if repair { "正在修复 Roblox 客户端" } else { "正在安装 Roblox 组件" };
+        let status = |pct: u8, name: &str| {
+            ensure_not_cancelled(app)?;
+            if !name.is_empty() { progress(app, pct, title, &format!("{channel} · {} · {name}", version.version))?; }
+            Ok::<(), String>(())
+        };
+        status(5, "正在获取官方安装清单")?;
         let prefix=if channel=="LIVE" {String::new()}else{format!("channel/{channel}/")};
-        let base=format!("https://setup.rbxcdn.com/{prefix}{upload}-");
-        let response=cancellable(app,http.get(format!("{base}rbxPkgManifest.txt")).timeout(Duration::from_secs(12)).send()).await
-            .map_err(|e|format!("获取 {channel} 安装清单失败：{e}"))?.error_for_status()
-            .map_err(|e|format!("获取 {channel} 安装清单失败：{}",e.without_url()))?;
-        let mut response=response;
-        let mut bytes=Vec::with_capacity(65536);
-        loop {
-            let Some(chunk)=cancellable(app,response.chunk()).await? else{break;};
-            if bytes.len()+chunk.len()>65536 {return Err("Roblox 安装清单过大".into());}
-            bytes.extend_from_slice(&chunk);
-        }
-        let text=String::from_utf8(bytes).map_err(|_|"Roblox 安装清单不是有效 UTF-8".to_string())?;
-        let packages=manifest(&text,target)?;
+        let mut source = PackageSource {
+            http,
+            bases: ["setup.rbxcdn.com", "setup-aws.rbxcdn.com"].map(|host| format!("https://{host}/{prefix}{upload}-")),
+            preferred: 0,
+        };
+        let text = source.fetch_manifest(app, channel).await?;
+        let packages = manifest(&text, target)?;
         guard_path(cache)?;
         fs::create_dir_all(cache).map_err(io_error)?;
         fs::create_dir_all(root).map_err(io_error)?;
@@ -327,42 +469,44 @@ async fn install(app:&AppHandle,http:&reqwest::Client,root:&Path,cache:&Path,tar
                 let label=if pct!=last.replace(pct) || n==0 {pkg.name}else{""};
                 status(pct,label)
             };
-            let path=get_package(app,http,&base,cache,pkg,&tick).await?;
+            let path=get_package(app,&mut source,cache,pkg,&tick).await?;
             extract(&path, staging.path(),pkg,&||status(last.get(),""))?;
             done+=pkg.size;
         }
         fs::write(staging.path().join("AppSettings.xml"),r#"<?xml version="1.0" encoding="UTF-8"?>
 <Settings><ContentFolder>content</ContentFolder><BaseUrl>http://www.roblox.com</BaseUrl></Settings>"#).map_err(io_error)?;
-        status(76,"正在核对 Roblox 数字签名")?;
-        verify_publisher(&staging.path().join(target.exe()))?;
-        status(78,"")?;
-        fs::rename(staging.path(),&dest).map_err(io_error)?;
-    } else {
-        verify_publisher(&dest.join(target.exe()))?;
-        if !dest.join("AppSettings.xml").is_file() {return Err("本地客户端不完整，请移走损坏的版本目录后重试".into());}
+        status(76, "正在核对新客户端和数字签名")?;
+        installation::verify_staged(staging.path(), target, |exe| verify_publisher(exe, &|| ensure_not_cancelled(app)))?;
+        if repair || dest.exists() || backup.exists() { require_stopped(target)?; }
+        status(78, "正在切换到已验证的客户端")?;
+        ensure_not_cancelled(app)?;
+        installation::publish(staging.path(), &dest, &backup)?;
     }
-    write_json_atomic(&root.join("current.json"),&json!(version))?;
-    Ok(dest)
+    write_json_atomic(&root.join("current.json"), &json!(version))?;
+    Ok(PreparedClient { dir: dest, rebuilt: !reused })
 }
 
-pub async fn prepare(app:&AppHandle,target:Target,channel:&str,auto:bool,warnings:&mut Vec<String>)->Result<PathBuf,String> {
+pub async fn prepare(app:&AppHandle,target:Target,channel:&str,auto:bool,warnings:&mut Vec<String>)->Result<PreparedClient,String> {
     let data=data_dir(app)?;
     let root=data.join("clients").join(target.api()).join(channel);
     guard_path(&root.join("current.json"))?;
-    let current=local(&root,target);
-    let http=client()?;
+    let current = installation::current(&root);
+    let http = client()?;
     ensure_not_cancelled(app)?;
-    let version=if !auto && current.is_some() {current.ok_or("未安装")?} else {
-        match fetch_version(app,&http,target,channel).await {
-            Ok(version)=>version,
-            Err(e)=>{ensure_not_cancelled(app)?;warnings.push(format!("{e}，使用本地版本"));current.ok_or(e)?}
+    // A valid pointer selects a version, never establishes that it's usable.
+    // Turning updates off pins that version but must not disable repair.
+    let version = match current {
+        Some(v) if !auto => v,
+        fallback => match fetch_version(app, &http, target, channel).await {
+            Ok(version) => version,
+            Err(e) => {
+                ensure_not_cancelled(app)?;
+                let v = fallback.ok_or_else(|| e.clone())?;
+                warnings.push(format!("{e}，使用已记录的版本"));
+                v
+            }
         }
     };
     ensure_not_cancelled(app)?;
-    install(app,&http,&root,&data.join("packages"),target,channel,&version,|pct,name| {
-        ensure_not_cancelled(app)?;
-        if !name.is_empty() {progress(app,pct,"正在准备 Roblox 组件",&format!("{channel} · {} · {name}",version.version))?;}
-        Ok(())
-    }).await
+    install(app, &http, &root, target, channel, &version).await
 }
-

@@ -3,6 +3,7 @@
 @font-face { font-family: 'Noto Sans SC'; src: url('/fonts/notosanssc.ttf'); font-weight: 100 900; font-display: swap; }
 
 :root {
+  color-scheme: light dark;
   --font-sans: 'Inter', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
@@ -54,7 +55,7 @@
 }
 
 /* Bind all layout surfaces directly to <m3e-theme>'s official Material Color Utilities HCT tokens */
-m3e-theme:defined {
+:root:has(> body > m3e-theme:defined), m3e-theme:defined {
   --sys-surface: var(--md-sys-color-surface);
   --sys-surface-container-lowest: var(--md-sys-color-surface-container-lowest);
   --sys-surface-container-low: var(--md-sys-color-surface-container-low);
@@ -88,4 +89,34 @@ m3e-theme:defined {
 
   --sys-inverse-surface: var(--md-sys-color-inverse-surface);
   --sys-inverse-on-surface: var(--md-sys-color-inverse-on-surface);
+}
+
+/* M3E 2025 can reuse exactly the same container in both schemes, or invert
+   it at high contrast. Tint the panel, not its label, and publish the pair
+   to both the component library and our layout aliases. The unmodified HCT
+   source roles are inherited from html, outside this override. */
+body {
+  --hct-primary-panel: var(--md-sys-color-primary-container);
+  --hct-secondary-panel: var(--md-sys-color-secondary-container);
+  --hct-tertiary-panel: var(--md-sys-color-tertiary-container);
+}
+@supports (color: color-mix(in srgb, white, black)) {
+  m3e-theme:defined {
+    --panel-tint: 32%;
+    --md-sys-color-primary-container: color-mix(in srgb, var(--hct-primary-panel) var(--panel-tint), var(--md-sys-color-surface));
+    --md-sys-color-secondary-container: color-mix(in srgb, var(--hct-secondary-panel) var(--panel-tint), var(--md-sys-color-surface));
+    --md-sys-color-tertiary-container: color-mix(in srgb, var(--hct-tertiary-panel) var(--panel-tint), var(--md-sys-color-surface));
+    --md-sys-color-error-container: color-mix(in srgb, var(--md-sys-color-error) 18%, var(--md-sys-color-surface));
+    --md-sys-color-on-primary-container: var(--md-sys-color-on-surface);
+    --md-sys-color-on-secondary-container: var(--md-sys-color-on-surface);
+    --md-sys-color-on-tertiary-container: var(--md-sys-color-on-surface);
+    --md-sys-color-on-error-container: var(--md-sys-color-on-surface);
+  }
+  m3e-theme[scheme="light"][contrast="standard"]:not([variant="monochrome"]) { --panel-tint: 76%; }
+  m3e-theme[scheme="dark"] {
+    --panel-tint: 25%;
+    --hct-primary-panel: var(--md-sys-color-primary);
+    --hct-secondary-panel: var(--md-sys-color-secondary);
+    --hct-tertiary-panel: var(--md-sys-color-tertiary);
+  }
 }

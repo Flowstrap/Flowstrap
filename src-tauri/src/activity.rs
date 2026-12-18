@@ -1,5 +1,7 @@
 //! Follow only fresh Player log records. No log line, job ID or server IP is persisted.
+mod experience;
 use super::*;
+use experience::{Catalog, Experience};
 use regex::Regex;
 use std::io::{Read, Seek, SeekFrom};
 use std::net::Ipv4Addr;
@@ -28,6 +30,26 @@ pub(super) fn running(exe:&str)->Result<Vec<u32>,String> {
 #[cfg(not(windows))]
 pub(super) fn running(_: &str)->Result<Vec<u32>,String>{Err("仅支持 Windows".into())}
 
+// Never bootstrap a newly opened Player from a previous process's crash log.
+#[cfg(windows)]
+fn player_started(pid:u32)->Option<SystemTime> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::{Foundation::FILETIME, System::Threading::*};
+    unsafe {
+        let handle=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,0,pid);
+        if handle.is_null() {return None;}
+        let handle=OwnedHandle::from_raw_handle(handle);
+        let [mut created,mut exited,mut kernel,mut user]=[FILETIME::default();4];
+        if GetProcessTimes(handle.as_raw_handle(),&mut created,&mut exited,&mut kernel,&mut user)==0 {return None;}
+        let ticks=(u64::from(created.dwHighDateTime)<<32) | u64::from(created.dwLowDateTime);
+        // FILETIME counts 100 ns ticks from 1601; log timestamps are RFC 3339.
+        let micros=ticks.checked_sub(116_444_736_000_000_000)?/10;
+        SystemTime::UNIX_EPOCH.checked_add(Duration::from_micros(micros))
+    }
+}
+#[cfg(not(windows))]
+fn player_started(_:u32)->Option<SystemTime>{None}
+
 #[derive(Clone, Default)]
 pub(super) struct Preferences {
     since: Option<SystemTime>,
@@ -37,6 +59,7 @@ pub(super) struct Preferences {
 }
 
 pub(super) fn configure(app:&AppHandle,config:&Value){
+    overlay::tracking(app,config);
     let state=app.state::<RuntimeState>();
     if !enabled(config,"activityTracking") {
         *lock(&state.tracking)=Preferences::default();
@@ -49,7 +72,7 @@ pub(super) fn configure(app:&AppHandle,config:&Value){
         prefs.location=enabled(config,"serverLocation");
         prefs.discord=if enabled(config,"discordRpc") {
             let id=config["integrations"]["discordAppId"].as_str().unwrap_or_default();
-            ((16..=20).contains(&id.len()) && id.bytes().all(|b|b.is_ascii_digit()) && !id.starts_with('0'))
+            valid_discord_id(id)
                 .then(||id.to_owned())
         } else {None};
         prefs.join=enabled(config,"discordJoin");
@@ -94,42 +117,145 @@ impl Tail {
     }
 }
 
-struct Candidate { place:u64, job:String, ip:Ipv4Addr, seen:Instant }
-struct Signals { joining:Regex, relay:Regex, joined:Regex, pending:Option<Candidate> }
-enum Signal { Leave, Join(Candidate) }
+struct Candidate {
+    place: u64,
+    universe: Option<u64>,
+    job: String,
+    ip: Ipv4Addr,
+    seen: Instant,
+    started: i64,
+    restricted: bool,
+}
+
+struct PlayTime {
+    universe: u64,
+    started: i64,
+    teleported: Option<i64>,
+}
+
+struct Signals {
+    joining: Regex,
+    relay: Regex,
+    joined: Regex,
+    pending: Option<Candidate>,
+    clock: Option<PlayTime>,
+    restricted: bool,
+}
+enum Signal {
+    Leave,
+    Join(Candidate),
+}
 
 impl Signals {
-    fn new()->Self {
+    fn new() -> Self {
         Self {
             joining:Regex::new(r"\[FLog::Output\] ! Joining game '([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})' place ([1-9][0-9]{0,19}) at ([0-9.]+)").unwrap(),
             relay:Regex::new(r"\[FLog::Network\] UDMUX Address = ([0-9.]+), Port = [0-9]+ \| RCC Server Address = ([0-9.]+),").unwrap(),
             joined:Regex::new(r"\[FLog::Network\] serverId: ([0-9.]+)\|[0-9]+").unwrap(),
             pending:None,
+            clock:None,
+            restricted:false,
         }
     }
-    fn parse(&mut self,line:&str,since:SystemTime)->Option<Signal>{
-        if !line.contains("[FLog::") {return None;}
-        let (stamp,_)=line.split_once(',')?;
-        let stamp=chrono::DateTime::parse_from_rfc3339(stamp).ok()?;
-        if stamp<chrono::DateTime::<Utc>::from(since) {return None;}
-        if line.contains("[FLog::SingleSurfaceApp] leaveUGCGameInternal") || line.contains("[FLog::Network] Time to disconnect replication data") {
-            self.pending=None;
-            return Some(Signal::Leave);
-        }
-        if let Some(c)=self.joining.captures(line) {
-            self.pending=Some(Candidate{place:c[2].parse().ok()?,job:c[1].to_owned(),ip:c[3].parse().ok()?,seen:Instant::now()});
+
+    fn parse(&mut self, line: &str, since: SystemTime) -> Option<Signal> {
+        if !line.contains("[FLog::") {
             return None;
         }
-        let pending=self.pending.as_mut()?;
-        if let Some(c)=self.relay.captures(line){
-            if c[2].parse::<Ipv4Addr>().ok()?==pending.ip {pending.ip=c[1].parse().ok()?;}
-        } else if let Some(c)=self.joined.captures(line){
-            if c[1].parse::<Ipv4Addr>().ok()?==pending.ip && pending.seen.elapsed()<Duration::from_secs(120) {
-                return self.pending.take().map(Signal::Join);
+        let (stamp, _) = line.split_once(',')?;
+        let stamp = chrono::DateTime::parse_from_rfc3339(stamp).ok()?;
+        if stamp < chrono::DateTime::<Utc>::from(since) {
+            return None;
+        }
+        let time = stamp.timestamp();
+        if line.contains("[FLog::SingleSurfaceApp] leaveUGCGameInternal") {
+            self.pending = None;
+            self.clock = None;
+            self.restricted = false;
+            return Some(Signal::Leave);
+        }
+        if line.contains("[FLog::Network] Time to disconnect replication data") {
+            self.pending = None;
+            // A transfer disconnects before the Teleported marker. Clear the server immediately.
+            return Some(Signal::Leave);
+        }
+        if line.contains("[FLog::SessionTransitionFSM] Teleported")
+            || line.contains("[FLog::GameJoinUtil] GameJoinUtil::initiateTeleportToPlace")
+        {
+            if let Some(clock) = &mut self.clock {
+                clock.teleported = Some(time);
+            }
+            return None;
+        }
+        if line.contains("[FLog::GameJoinUtil] GameJoinUtil::joinGamePostPrivateServer")
+            || line.contains("[FLog::GameJoinUtil] GameJoinUtil::initiateTeleportToReservedServer")
+        {
+            if let Some(game) = &mut self.pending {
+                game.restricted = true;
+            } else {
+                self.restricted = true;
+            }
+            return None;
+        }
+        if let Some(c) = self.joining.captures(line) {
+            self.pending = Some(Candidate {
+                place: c[2].parse().ok()?,
+                universe: None,
+                job: c[1].to_owned(),
+                ip: c[3].parse().ok()?,
+                seen: Instant::now(),
+                started: time,
+                restricted: std::mem::take(&mut self.restricted),
+            });
+            return None;
+        }
+        let pending = self.pending.as_mut()?;
+        if let Some((_, report)) = line.split_once("[FLog::GameJoinLoadTime] Report game_join_loadtime:") {
+            // Match this join only. Ignore user IDs and the other unrelated log fields.
+            let field = |key: &str| {
+                report.split(',').find_map(|s| s.trim().strip_prefix(key))?.trim().parse::<u64>().ok()
+            };
+            if field("placeid:") == Some(pending.place) {
+                pending.universe = field("universeid:").filter(|&id| id != 0);
+            }
+        } else if let Some(c) = self.relay.captures(line) {
+            if c[2].parse::<Ipv4Addr>().ok()? == pending.ip {
+                pending.ip = c[1].parse().ok()?;
+            }
+        } else if let Some(c) = self.joined.captures(line) {
+            if c[1].parse::<Ipv4Addr>().ok()? == pending.ip
+                && pending.seen.elapsed() < Duration::from_secs(120)
+                && (0..=120).contains(&(time - pending.started))
+            {
+                let mut game = self.pending.take()?;
+                game.started = time;
+                if let Some(clock) = &self.clock {
+                    if Some(clock.universe) == game.universe
+                        && clock.teleported.is_some_and(|t| (0..=120).contains(&(time - t)))
+                    {
+                        game.started = clock.started;
+                    }
+                }
+                self.clock = game.universe.map(|universe| PlayTime {
+                    universe,
+                    started: game.started,
+                    teleported: None,
+                });
+                return Some(Signal::Join(game));
             }
         }
         None
     }
+}
+
+fn activity_client() -> Option<Client> {
+    Client::builder()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(5))
+        .user_agent("Flowstrap/0.1")
+        .build()
+        .ok()
 }
 
 fn lookup(http:&Client,url:String)->Option<Value>{
@@ -137,10 +263,18 @@ fn lookup(http:&Client,url:String)->Option<Value>{
     serde_json::from_reader(r.take(256*1024)).ok()
 }
 
-fn title(http:&Client,place:u64)->Option<String>{
-    let id=lookup(http,format!("https://apis.roblox.com/universes/v1/places/{place}/universe"))?["universeId"].as_u64()?;
-    let info=lookup(http,format!("https://games.roblox.com/v1/games?universeIds={id}"))?;
-    Some(info["data"][0]["name"].as_str()?.trim().chars().take(96).collect::<String>()).filter(|s|!s.is_empty())
+// Old history contains only a place ID. Never accept a URL or session data
+// from the WebView, or hold the configuration lock while loading artwork.
+#[tauri::command]
+pub(crate) async fn recent_game_icon(place_id: String) -> Option<String> {
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+    static HTTP: std::sync::OnceLock<Option<Client>> = std::sync::OnceLock::new();
+    let place = place_id.parse::<u64>().ok().filter(|&id| id > 0)?;
+    let permit = SLOTS.acquire().await.ok()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _permit = permit;
+        experience::history_icon(HTTP.get_or_init(activity_client).as_ref()?, place)
+    }).await.ok().flatten()
 }
 
 fn region(http:&Client,ip:Ipv4Addr)->Option<String>{
@@ -151,11 +285,34 @@ fn region(http:&Client,ip:Ipv4Addr)->Option<String>{
     (!text.is_empty()).then(||text.chars().take(80).collect())
 }
 
-fn publish(app:&AppHandle,game:Option<&RecentGame>,new:bool) {
-    let _=app.emit("flowstrap:activity",ActivityEvent{active:game.is_some(), changed:new,
-        title:game.map(|g|g.title.clone()).unwrap_or_default(),region:game.map(|g|g.region.clone()).unwrap_or_default()});
-    let Some(game)=game else{return;};
-    if let Err(e)=record(app,game,new){toast(app,&format!("更新最近游戏失败：{e}"));}
+// History starts at the confirmed join. Announce the name only when available,
+// never a temporary label or a location-only refresh.
+enum Change {
+    Joined,
+    Resolving,
+    Named,
+    Other,
+}
+
+fn publish(app: &AppHandle, game: Option<&RecentGame>, change: Change) {
+    let new = matches!(change, Change::Joined | Change::Resolving);
+    let _ = app.emit(
+        "flowstrap:activity",
+        ActivityEvent {
+            active: game.is_some(),
+            changed: matches!(change, Change::Joined | Change::Named),
+            title: game.map(|g| g.title.clone()).unwrap_or_default(),
+            region: game.map(|g| g.region.clone()).unwrap_or_default(),
+        },
+    );
+    let Some(game) = game else {
+        overlay::room(app,None);
+        let _ = app.emit("flowstrap:discord-join", Value::Null);
+        return;
+    };
+    if let Err(e) = record(app, game, new) {
+        toast(app, &format!("更新最近游戏失败：{e}"));
+    }
 }
 
 fn record(app:&AppHandle,game:&RecentGame,new:bool)->Result<(),String>{
@@ -177,61 +334,127 @@ fn record(app:&AppHandle,game:&RecentGame,new:bool)->Result<(),String>{
 }
 
 struct Session {
-    entry:RecentGame,
-    job:String,
-    started:i64,
-    metadata:mpsc::Receiver<(Option<String>,Option<String>)>,
+    player: Option<u32>,
+    job: String,
+    announced: bool,
+    entry: RecentGame,
+    public_link: Option<String>,
+    join_status: Option<&'static str>,
+    started: i64,
+    experience: Experience,
+    location: Option<mpsc::Receiver<String>>,
 }
 
 impl Session {
-    fn begin(app:&AppHandle, joined:Candidate, http:Option<Client>, prefs:&Preferences)->Self {
-        let Candidate{place,job,ip,..}=joined;
-        let now=Utc::now();
-        let entry=RecentGame{id:place.to_string(),title:format!("Place {place}"),time:now.to_rfc3339(),region:String::new(),letter:"R".into()};
-        publish(app,Some(&entry),true);
-        let (tx,metadata)=mpsc::channel();
-        if let Some(http)=http {
-            let app=app.clone();
-            let request=prefs.clone();
+    fn begin(
+        app: &AppHandle,
+        joined: Candidate,
+        http: Option<&Client>,
+        prefs: &Preferences,
+        catalog: &Catalog,
+    ) -> Self {
+        let Candidate { place, universe, job, ip, started, restricted, .. } = joined;
+        let experience = catalog.start(place, universe);
+        let entry = RecentGame {
+            id: place.to_string(),
+            title: experience.title().into(),
+            time: Utc::now().to_rfc3339(),
+            region: String::new(),
+            letter: experience.title().chars().take(1).collect(),
+        };
+        publish(
+            app,
+            Some(&entry),
+            if experience.details.is_some() { Change::Joined } else { Change::Resolving },
+        );
+        // Location is optional and must not delay either the title or artwork.
+        let location = http.filter(|_| prefs.location).map(|http| {
+            let (tx, rx) = mpsc::channel();
+            let (app, since, http) = (app.clone(), prefs.since, http.clone());
             thread::spawn(move || {
-                let name=title(&http,place);
-                let current=lock(&app.state::<RuntimeState>().tracking).clone();
-                let city=if request.location && current.location && request.since==current.since {region(&http,ip)}else{None};
-                let _=tx.send((name,city));
+                let current = lock(&app.state::<RuntimeState>().tracking).clone();
+                if current.location && current.since == since {
+                    if let Some(city) = region(&http, ip) {
+                        let _ = tx.send(city);
+                    }
+                }
             });
-        }
-        Self{entry,job,started:now.timestamp(),metadata}
+            rx
+        });
+        let public_link = (!restricted).then(|| discord::join_url(&entry.id, &job));
+        // Player logs do not identify a process reliably during multi-instance play.
+        let player=running(Target::Player.exe()).ok().and_then(|ids|match ids.as_slice(){ [pid]=>Some(*pid), _=>None });
+        Self { player, job, announced:false, entry, public_link, join_status: None, started, experience, location }
     }
 
-    fn tick(&mut self,app:&AppHandle,prefs:&Preferences,discord:&mut discord::Presence){
-        if let Ok((name,city))=self.metadata.try_recv(){
-            if let Some(name)=name {
-                self.entry.letter=name.chars().take(1).collect();
-                self.entry.title=name;
-            }
-            if prefs.location {self.entry.region=city.unwrap_or_default();}
-            publish(app,Some(&self.entry),false);
+    fn tick(
+        &mut self,
+        app: &AppHandle,
+        prefs: &Preferences,
+        discord: &mut discord::Presence,
+        http: Option<&Client>,
+        catalog: &mut Catalog,
+    ) {
+        let unresolved = self.experience.details.is_none();
+        if let Some(http) = http {
+            self.experience.poll(http, catalog, prefs.discord.is_some());
         }
-        if !prefs.location && !self.entry.region.is_empty(){
+        let mut changed = false;
+        if self.entry.title != self.experience.title() {
+            self.entry.title = self.experience.title().to_owned();
+            self.entry.letter = self.entry.title.chars().take(1).collect();
+            changed = true;
+        }
+        if !prefs.location {
+            self.location = None;
+            changed |= !self.entry.region.is_empty();
             self.entry.region.clear();
-            publish(app,Some(&self.entry),false);
+        } else if let Some(city) = self.location.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.entry.region = city;
+            self.location = None;
+            changed = true;
         }
-        if let Some(id)=prefs.discord.as_deref(){
-            let mut activity=json!({"details": self.entry.title, "timestamps":{"start":self.started}, "instance":false});
-            if prefs.join {
-                // Only decimal Place IDs and canonical GUIDs from a confirmed join reach this URL.
-                let url=format!("https://www.roblox.com/games/start?placeId={}&gameInstanceId={}",self.entry.id,self.job);
-                activity["buttons"]=json!([{"label":"加入 Roblox 体验","url":url}]);
+        if changed {
+            let named = unresolved && self.experience.details.is_some();
+            publish(app, Some(&self.entry), if named { Change::Named } else { Change::Other });
+        }
+        if changed || !self.announced {
+            self.announced = true;
+            overlay::room(app, self.player.map(|pid|overlay::Room {
+                pid, title:self.entry.title.clone(), region:self.entry.region.clone(), place_id:self.entry.id.clone(),
+                job_id:self.job.clone(), link:self.public_link.clone(),
+            }));
+        }
+        if let Some(id) = prefs.discord.as_deref() {
+            let link = self.public_link.as_deref().filter(|_| prefs.join);
+            let activity = discord::activity(
+                self.experience.title(),
+                self.experience.details.as_ref().and_then(|d| d.creator.as_deref()),
+                self.experience.icon.as_deref(),
+                self.started,
+                link,
+            );
+            if let Err(message) = discord.update(id, activity) {
+                toast(app, message);
             }
-            if let Err(message)=discord.update(id,activity){toast(app,message);}
-        } else {discord.clear();}
+        } else {
+            discord.clear();
+        }
+        let sharing = prefs.join && prefs.discord.is_some();
+        let status = sharing.then(|| if self.public_link.is_some() { discord.join_status() } else { "restricted" });
+        if status != self.join_status {
+            self.join_status = status;
+            // Ephemeral UI event only; never put a server invite in settings or recent games.
+            let payload = status.map(|status| json!({"status":status, "url":self.public_link}));
+            let _ = app.emit("flowstrap:discord-join", payload);
+        }
     }
 }
 
 fn watch(app:AppHandle){
     let state=app.state::<RuntimeState>();
-    let http=Client::builder().https_only(true).redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(4)).user_agent("Flowstrap/0.1").build().ok();
+    let http=activity_client();
+    let mut catalog=Catalog::default();
     let mut discord=discord::Presence::default();
     let mut root:Option<PathBuf>=None;
     let mut tail=Tail::default();
@@ -244,16 +467,17 @@ fn watch(app:AppHandle){
         let prefs=lock(&state.tracking).clone();
         let preference_changed=prefs.since!=previous;
         if preference_changed {
-            if session.take().is_some() {publish(&app,None,false);}
+            if session.take().is_some() {publish(&app,None,Change::Other);}
             discord.clear();
             previous=prefs.since;
-            signals.pending=None;
+            catalog=Catalog::default();
+            signals=Signals::new();
             tail=Tail::default();
         }
         let next_root=roblox_root().map(|p|p.join("logs"));
         let root_changed=next_root!=root;
         if root_changed {
-            if session.take().is_some(){discord.clear();publish(&app,None,false);}
+            if session.take().is_some(){discord.clear();publish(&app,None,Change::Other);}
             root=next_root;
             signals=Signals::new();
             tail=Tail::default();
@@ -263,34 +487,34 @@ fn watch(app:AppHandle){
 
         // If tracking is enabled after Player already opened its log, bootstrap its current
         // confirmed join instead of waiting for the next game. This only reads the recent tail.
-        if (preference_changed || root_changed) && running(Target::Player.exe()).is_ok_and(|ids|!ids.is_empty()) {
-            if let Some(path)=Tail::newest(root,None) {
+        let bootstrap = (preference_changed || root_changed).then(||running(Target::Player.exe()).ok()).flatten()
+            .and_then(|ids| match ids.as_slice() { [pid]=>player_started(*pid), _=>None });
+        if let Some(started)=bootstrap {
+            if let Some(path)=Tail::newest(root,Some(started)) {
                 if let Ok((_,bytes))=tail.read(path,8*1024*1024) {
                     let mut active=None;
                     for line in String::from_utf8_lossy(&bytes).lines() {
-                        match signals.parse(line,SystemTime::UNIX_EPOCH) {
+                        match signals.parse(line,started) {
                             Some(Signal::Join(candidate))=>active=Some(candidate),
                             Some(Signal::Leave)=>active=None,
                             None=>{}
                         }
                     }
-                    if let Some(candidate)=active {session=Some(Session::begin(&app,candidate,http.clone(),&prefs));}
+                    if let Some(candidate)=active {session=Some(Session::begin(&app,candidate,http.as_ref(),&prefs,&catalog));}
                 }
             }
         }
 
         if let Some((rotated,bytes))=Tail::newest(root,Some(since)).and_then(|p|tail.read(p,1024*1024).ok()) {
             if rotated {
-                signals.pending=None;
-                if session.take().is_some(){discord.clear();publish(&app,None,false);}
+                signals=Signals::new();
+                if session.take().is_some(){discord.clear();publish(&app,None,Change::Other);}
             }
             for line in String::from_utf8_lossy(&bytes).lines() {
                 match signals.parse(line,since){
-                    Some(Signal::Join(candidate))=>session=Some(Session::begin(&app,candidate,http.clone(),&prefs)),
-                    Some(Signal::Leave)=>{
-                        if session.take().is_some(){discord.clear();publish(&app,None,false);}
-                    }
-                    None=>{}
+                    Some(Signal::Join(candidate))=>session=Some(Session::begin(&app,candidate,http.as_ref(),&prefs,&catalog)),
+                    Some(Signal::Leave) if session.take().is_some()=>{discord.clear();publish(&app,None,Change::Other);}
+                    _=>{}
                 }
             }
         }
@@ -299,10 +523,68 @@ fn watch(app:AppHandle){
             last_poll=Instant::now();
             if running(Target::Player.exe()).is_ok_and(|ids|ids.is_empty()) || !tail.path.is_file() {
                 session=None;
+                signals=Signals::new();
                 discord.clear();
-                publish(&app,None,false);
+                publish(&app,None,Change::Other);
             }
         }
-        if let Some(game)=session.as_mut(){game.tick(&app,&prefs,&mut discord);}
+        if let Some(game)=session.as_mut(){game.tick(&app,&prefs,&mut discord,http.as_ref(),&mut catalog);}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(signals: &mut Signals, second: u32, message: &str) -> Option<Signal> {
+        signals.parse(&format!("2026-01-01T00:00:{second:02}.000Z,0,0,0 {message}"), SystemTime::UNIX_EPOCH)
+    }
+
+    fn join(signals: &mut Signals, second: u32, place: u64, universe: u64) -> Candidate {
+        line(signals, second, &format!("[FLog::Output] ! Joining game '00000000-1111-2222-3333-444444444444' place {place} at 192.0.2.1"));
+        line(signals, second, &format!("[FLog::GameJoinLoadTime] Report game_join_loadtime: placeid:{place}, join_time:13, universeid:{universe}, userid:1,"));
+        assert!(line(signals, second, "[FLog::Network] serverId: 192.0.2.2|3000").is_none());
+        let Some(Signal::Join(game)) = line(signals, second, "[FLog::Network] serverId: 192.0.2.1|3000")
+        else {
+            panic!("expected a confirmed join");
+        };
+        game
+    }
+
+    #[test]
+    fn same_universe_teleport_keeps_time_but_changes_place() {
+        let mut s = Signals::new();
+        let first = join(&mut s, 1, 90184287580174, 10112019404);
+        assert_eq!(first.universe, Some(10112019404));
+        line(&mut s, 15, "[FLog::Network] Time to disconnect replication data:");
+        line(&mut s, 16, "[FLog::SessionTransitionFSM] Teleported");
+        let second = join(&mut s, 18, 105401128498345, 10112019404);
+        assert_ne!(first.place, second.place);
+        assert_eq!(first.started, second.started);
+        line(&mut s, 20, "[FLog::Network] Time to disconnect replication data:");
+        line(&mut s, 20, "[FLog::SessionTransitionFSM] Teleported");
+        assert_ne!(join(&mut s, 21, 33, 22).started, first.started);
+    }
+
+    #[test]
+    fn rejoin_without_a_teleport_starts_a_new_clock() {
+        let mut s = Signals::new();
+        let first = join(&mut s, 1, 21, 30);
+        line(&mut s, 15, "[FLog::Network] Time to disconnect replication data:");
+        let next = join(&mut s, 18, 21, 30);
+        assert_ne!(first.started, next.started);
+    }
+
+    #[test]
+    fn explicit_leave_resets_time_and_restricted_servers_are_detected() {
+        let mut s = Signals::new();
+        line(&mut s, 1, "[FLog::GameJoinUtil] GameJoinUtil::joinGamePostPrivateServer");
+        let first = join(&mut s, 2, 11, 55);
+        assert!(first.restricted);
+        line(&mut s, 3, "[FLog::SingleSurfaceApp] leaveUGCGameInternal");
+        line(&mut s, 4, "[FLog::Network] Time to disconnect replication data:");
+        let next = join(&mut s, 6, 11, 55);
+        assert!(!next.restricted);
+        assert_ne!(next.started, first.started);
     }
 }

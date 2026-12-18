@@ -1,6 +1,10 @@
 mod activity;
 mod deployment;
 mod discord;
+mod game_fonts;
+mod launch_window;
+mod linker;
+mod overlay;
 mod resources;
 use chrono::Utc;
 use deployment::{normalize_channel, check_update_internal, Target};
@@ -59,6 +63,11 @@ impl Phase {
     fn cancel(&mut self)->Result<(),String> {
         if *self!=Self::Preparing {return Err("已提交或没有等待中的启动任务，不能取消".into());}
         *self=Self::Cancelled; Ok(())
+    }
+    fn retry(&mut self) -> Result<(), String> {
+        if *self != Self::Submitted { return Err("启动流程已取消".into()); }
+        *self = Self::Preparing;
+        Ok(())
     }
     fn submit(&mut self)->Result<(),String> {
         if *self!=Self::Preparing {return Err("启动流程已取消".into());}
@@ -132,6 +141,7 @@ pub struct RecentGame {
     pub title: String,
     pub region: String,
     pub time: String,
+    #[serde(default)]
     pub letter: String,
 }
 
@@ -163,12 +173,14 @@ pub struct LaunchRequest {
     pub mode: String,
     pub config: Value,
     pub game_id: Option<String>,
+    pub rejoin_job: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LaunchProgress {
     visible: bool,
+    cancellable: bool,
     pct: u8,
     title: String,
     sub: String,
@@ -222,6 +234,7 @@ async fn load_backend_state(app: AppHandle, legacy_config: Option<Value>) -> Res
                 if let Some(mut legacy)=legacy_config.filter(Value::is_object) {
                     // A web preview must not silently opt the user into running local programs.
                     legacy["customApps"]=json!([]);
+                    legacy["overlay"]=json!(overlay::Preferences::default());
                     legacy["integrations"]=default_config()["integrations"].clone();
                     config=normalize_config(legacy)?;
                     write_config(&app,&config)?;
@@ -236,8 +249,7 @@ async fn load_backend_state(app: AppHandle, legacy_config: Option<Value>) -> Res
         let (player_allowed_flags, player_allowlist_updated_at)=load_cached_allowlist(&app);
         activity::configure(&app,&config);
         refresh_player_allowlist_background(app.clone());
-        let channel=config["deployment"]["channel"].as_str().unwrap_or("LIVE");
-        let capabilities=json!({"platform":std::env::consts::OS,"playerFastFlags":"pass-through", "installed":deployment::installed(&app,Target::Player,channel),"studioInstalled":deployment::installed(&app,Target::Studio,channel),
+        let capabilities=json!({"platform":std::env::consts::OS,"playerFastFlags":"pass-through", "installations":deployment::installations(&app)?,
             "activityTracking":cfg!(windows),"serverLocation":cfg!(windows),"discord":cfg!(windows),"discordJoin":cfg!(windows),"multiInstance":cfg!(windows)});
         Ok(BackendState{config,recent_games,mods,cache_items,fast_flags,capabilities,player_allowed_flags,player_allowlist_updated_at})
     }).await.map_err(|e|e.to_string())?
@@ -254,6 +266,11 @@ fn save_config(app: AppHandle, config: Value) -> Result<(),String> {
     write_config(&app,&config)?;
     activity::configure(&app,&config);
     Ok(())
+}
+
+fn valid_discord_id(id: &str) -> bool {
+    (16..=20).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit())
+        && !id.starts_with('0') && id.parse::<u64>().is_ok()
 }
 
 #[tauri::command]
@@ -286,6 +303,7 @@ fn clear_history(app:AppHandle)->Result<(),String> {
 #[tauri::command]
 fn launch(app:AppHandle,mut request:LaunchRequest)->Result<(),String>{
     launch_argument(&request.mode,request.game_id.as_deref())?;
+    if request.rejoin_job.is_some() && (request.mode!="player" || request.game_id.is_some()) { return Err("重连仅适用于当前 Player".into()); }
     request.config=normalize_config(request.config)?;
     let mode=request.mode.clone();
     let phase=*lock(&app.state::<RuntimeState>().launch);
@@ -328,7 +346,7 @@ fn check_update(app: AppHandle, channel: String) -> Result<(), String> {
                 let _ = app.emit("flowstrap:update-result", update);
             }
             Err(error) => {
-                let _ = app.emit("flowstrap:update-error", json!({ "message": error }));
+                let _ = app.emit("flowstrap:update-error", json!({ "channel": channel, "message": error }));
             }
         }
     });
@@ -393,15 +411,25 @@ fn validate_fast_flags(app: AppHandle, mode: String, flags: Value) -> Result<Fla
 }
 
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
-        .manage(RuntimeState::default())
-        .setup(|app| {
-            let handle=app.handle().clone();
-            thread::spawn(move ||watch_clients(handle));
-            Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![
+    let handlers: Box<tauri::ipc::InvokeHandler<tauri::Wry>> = Box::new(
+        tauri::generate_handler![
+            linker::rb_linker_get_config,
+            linker::rb_linker_save_config,
+            linker::rb_linker_start,
+            linker::rb_linker_stop,
+            linker::rb_linker_status,
+            linker::rb_linker_qr,
+            linker::rb_linker_logout,
+            activity::recent_game_icon,
+            overlay::island_signal,
+            overlay::configure_overlay,
+            overlay::overlay_snapshot,
+            overlay::layout::save_overlay_layout,
+            overlay::overlay_audio,
+            overlay::overlay_action,
+            game_fonts::import_game_font,
+            game_fonts::read_game_font,
+            launch_window::set_launch_region,
             load_backend_state,
             save_config,
             configure_activity,
@@ -417,18 +445,49 @@ pub fn run() {
             import_mod,
             open_mods_folder,
             validate_fast_flags
-        ])
+        ]
+    );
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(RuntimeState::default())
+        .manage(overlay::Overlay::default())
+        .manage(linker::Linker::default())
+        .setup(|app| {
+            overlay::setup(app)?;
+            let handle=app.handle().clone();
+            thread::spawn(move ||watch_clients(handle));
+            Ok(())
+        })
+        .invoke_handler(move |invoke| {
+            let allowed = match invoke.message.webview_ref().label() {
+                "main" => !matches!(invoke.message.command(), "island_signal" | "save_overlay_layout"),
+                "overlay" => matches!(invoke.message.command(), "overlay_snapshot" | "overlay_audio" | "overlay_action" | "save_overlay_layout"),
+                "island" => invoke.message.command() == "island_signal",
+                _ => false,
+            };
+            if !allowed {
+                invoke.resolver.reject("游戏内窗口无权执行该操作");
+                return true;
+            }
+            handlers(invoke)
+        })
         .run(tauri::generate_context!())
         .expect("error while running Flowstrap");
 }
 
-fn watch_clients(app:AppHandle){
+fn watch_clients(app: AppHandle) {
     loop {
-        if let (Ok(player),Ok(studio))=(activity::running(Target::Player.exe()),activity::running(Target::Studio.exe())) {
-            let current=( !player.is_empty(), !studio.is_empty() );
-            let _=app.emit("flowstrap:client-state",json!({"playerRunning":current.0,"studioRunning":current.1}));
+        let mut snapshot = json!({});
+        if let Ok(installations) = deployment::installations(&app) {
+            snapshot["installations"] = installations;
         }
-        thread::sleep(Duration::from_millis(1000));
+        for (target, key) in [(Target::Player, "playerRunning"), (Target::Studio, "studioRunning")] {
+            if let Ok(ids) = activity::running(target.exe()) {
+                snapshot[key] = json!(!ids.is_empty());
+            }
+        }
+        let _ = app.emit("flowstrap:client-state", snapshot);
+        thread::sleep(Duration::from_secs(1));
     }
 }
 
@@ -449,54 +508,48 @@ fn launch_worker(app:&AppHandle,request:LaunchRequest)->Result<LaunchResult,Stri
     let studio=request.mode=="studio";
     let target=if studio {Target::Studio}else{Target::Player};
     let channel=normalize_channel(config["deployment"]["channel"].as_str().unwrap_or("LIVE"))?;
-    let auto=config["deployment"]["autoUpdate"].as_bool()!=Some(false);
-    let arg=launch_argument(&request.mode,request.game_id.as_deref())?;
+    let rejoining=request.rejoin_job.is_some();
+    let auto=!rejoining && config["deployment"]["autoUpdate"].as_bool()!=Some(false);
+    let arg=match request.rejoin_job.as_deref() {
+        Some(job)=>Some(overlay::reconnect(app,job)?),
+        None=>launch_argument(&request.mode,request.game_id.as_deref())?,
+    };
     let mut warnings=Vec::new();
     let running=activity::running(target.exe())?;
-    let multi=!studio && (request.mode=="multi" || enabled(config,"multiInstance"));
+    let multi=!rejoining && !studio && (request.mode=="multi" || enabled(config,"multiInstance"));
     if !running.is_empty() && !multi {return Err(format!("{} 已在运行，请先关闭已有客户端再应用设置",target.exe()));}
     progress(app,4,if auto {"正在检查 Roblox 版本"}else{"正在查找本地客户端"},&format!("{} · {channel}",target.api()))?;
-    let dir=tauri::async_runtime::block_on(deployment::prepare(app,target,&channel,auto,&mut warnings))?;
-    ensure_not_cancelled(app)?;
-    let mut settings_path=None;
-    if running.is_empty() {
-    let (allowed,_)=load_cached_allowlist(app);
-    let validation=validate_flags_for_mode(if studio {"studio"}else{"player"},&config["fastFlags"],&allowed);
-    warnings.extend(validation.warnings.iter().cloned());
-    progress(app,81,"正在准备客户端设置",&format!("{} 项 FastFlags",object_len(&validation.accepted)))?;
-    let data=data_dir(app)?;
-    let backup=data.join("backups").join(target.api()).join(&channel).join(dir.file_name().ok_or("版本目录无效")?);
-    settings_path=resources::flags(&dir,&backup,&validation.accepted)?;
-    if !studio {
+    let mut prepared = tauri::async_runtime::block_on(deployment::prepare(app, target, &channel, auto, &mut warnings))?;
+    let mut retry = running.is_empty() && !prepared.rebuilt;
+    let settings_path = loop {
         ensure_not_cancelled(app)?;
-        progress(app,87,"正在应用资源包与字体",config["font"].as_str().unwrap_or_default())?;
-        warnings.extend(resources::apply(&mods_root(app)?,&dir,&backup,config,&||ensure_not_cancelled(app))?);
-        ensure_not_cancelled(app)?;
-        let fps=config["engine"]["fps"].as_u64().unwrap_or_default();
-        if let Some(root)=roblox_root(){
-            if let Err(error)=resources::fps(&root.join("GlobalBasicSettings_13.xml"),&data.join("original-fps.json"),fps){warnings.push(error);}
+        let prior_warnings = warnings.len();
+        let path = if running.is_empty() {
+            apply_client_settings(app, target, &channel, &prepared.dir, config, &mut warnings)?
+        } else {
+            warnings.push("已有 Player 正在运行，未改写使用中的设置或资源。新窗口由客户端决定是否保留。".into());
+            None
+        };
+        match start_client(app, target, &prepared.dir, arg.as_deref(), &running)? {
+            StartOutcome::Started => break path,
+            StartOutcome::Broken(reason) if retry => {
+                retry = false;
+                // No accepted process survives. Resume cancellable preparation
+                // and rebuild once; never recursively retry settings or apps.
+                deployment::mark_failed_launch(&prepared.dir, target)?;
+                lock(&state.launch).retry()?;
+                progress(app, 4, "客户端未能启动，正在自动修复", &reason)?;
+                warnings.truncate(prior_warnings);
+                prepared = tauri::async_runtime::block_on(deployment::prepare(app, target, &channel, false, &mut warnings))?;
+                warnings.push("已修复客户端并重新启动".into());
+            }
+            StartOutcome::Broken(reason) if prepared.rebuilt => {
+                return Err(format!("已重新安装并验证客户端，但仍无法启动：{reason}"));
+            }
+            StartOutcome::Broken(reason) => return Err(reason),
         }
-    }
-    } else {
-        warnings.push("已有 Player 正在运行，未改写使用中的设置或资源。新窗口由客户端决定是否保留。".into());
-    }
-    progress(app,96,"正在启动客户端",target.exe())?;
-    let mut command=Command::new(dir.join(target.exe()));
-    command.current_dir(&dir);
-    if let Some(arg)=arg {command.arg(arg);}
-    // Cancellation and crossing the process boundary are mutually exclusive.
-    lock(&state.launch).submit()?;
-    let mut child=command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
-        .map_err(|e|format!("无法启动 {}：{e}",target.exe()))?;
-    thread::sleep(Duration::from_millis(if running.is_empty(){1200}else{3000}));
-    if let Some(exit)=child.try_wait().map_err(io_error)? {return Err(format!("客户端已提前退出（{exit}）。请检查版本或已有窗口。"));}
-    if !running.is_empty() {
-        let now=activity::running(target.exe())?;
-        if !now.contains(&child.id()) || !running.iter().any(|pid|now.contains(pid)) {
-            return Err("未检测到两个同时运行的 Player，当前版本可能不支持多开".into());
-        }
-    }
-    for item in config["customApps"].as_array().into_iter().flatten().filter(|i|i["enabled"]==true){
+    };
+    for item in config["customApps"].as_array().into_iter().flatten().filter(|i|!rejoining && i["enabled"]==true){
         let path=PathBuf::from(item["path"].as_str().unwrap_or_default());
         if !local_exe(&path) || !path.is_file() || std::env::current_exe().is_ok_and(|p| p==path) {
             warnings.push(format!("跳过无效的联动程序：{}",path.display()));continue;
@@ -508,13 +561,83 @@ fn launch_worker(app:&AppHandle,request:LaunchRequest)->Result<LaunchResult,Stri
     Ok(LaunchResult{started:true,mode:request.mode,settings_path,warnings})
 }
 
+fn apply_client_settings(app: &AppHandle, target: Target, channel: &str, dir: &Path,
+    config: &Value, warnings: &mut Vec<String>) -> Result<Option<String>, String> {
+    let studio = matches!(target, Target::Studio);
+    let (allowed,_)=load_cached_allowlist(app);
+    let validation=validate_flags_for_mode(if studio {"studio"}else{"player"},&config["fastFlags"],&allowed);
+    warnings.extend(validation.warnings.iter().cloned());
+    progress(app,81,"正在准备客户端设置",&format!("{} 项 FastFlags",object_len(&validation.accepted)))?;
+    let data=data_dir(app)?;
+    let backup=data.join("backups").join(target.api()).join(channel).join(dir.file_name().ok_or("版本目录无效")?);
+    let settings_path=resources::flags(dir,&backup,&validation.accepted)?;
+    if !studio {
+        ensure_not_cancelled(app)?;
+        progress(app,87,"正在应用资源包与字体",game_fonts::display_name(config))?;
+        warnings.extend(resources::apply(&mods_root(app)?,&data.join("fonts"),dir,&backup,config,&||ensure_not_cancelled(app))?);
+        ensure_not_cancelled(app)?;
+        let fps=config["engine"]["fps"].as_u64().unwrap_or_default();
+        if let Some(root)=roblox_root(){
+            if let Err(error)=resources::fps(&root.join("GlobalBasicSettings_13.xml"),&data.join("original-fps.json"),fps){warnings.push(error);}
+        }
+    }
+    Ok(settings_path)
+}
+
+enum StartOutcome { Started, Broken(String) }
+
+fn repairable_spawn(error: &std::io::Error) -> bool {
+    // Missing file/path/module, bad image, missing entry point or DLL init failure.
+    // In particular, never download again for access denied or system policy.
+    matches!(error.raw_os_error(), Some(2 | 3 | 126 | 127 | 193 | 216 | 267 | 1114))
+}
+
+fn repairable_exit(code: Option<i32>) -> bool {
+    // An orderly exit (including a console close) is not evidence of a crash.
+    code.is_some_and(|n| n != 0 && n as u32 != 0xc000013a)
+}
+
+fn start_client(app: &AppHandle, target: Target, dir: &Path, arg: Option<&str>, running: &[u32])
+    -> Result<StartOutcome, String> {
+    progress(app, 96, "正在启动客户端", target.exe())?;
+    let mut command = Command::new(dir.join(target.exe()));
+    command.current_dir(dir);
+    if let Some(arg) = arg { command.arg(arg); }
+    // Cancellation and crossing the process boundary are mutually exclusive.
+    lock(&app.state::<RuntimeState>().launch).submit()?;
+    let mut child = match command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            let reason = format!("无法启动 {}：{error}", target.exe());
+            return if repairable_spawn(&error) { Ok(StartOutcome::Broken(reason)) } else { Err(reason) };
+        }
+    };
+    let _ = progress(app, 98, "正在打开客户端", target.exe());
+    thread::sleep(Duration::from_millis(if running.is_empty() { 1200 } else { 3000 }));
+    if let Some(exit) = child.try_wait().map_err(io_error)? {
+        let reason = format!("客户端已提前退出（{exit}）");
+        return if repairable_exit(exit.code()) { Ok(StartOutcome::Broken(reason)) } else { Err(reason) };
+    }
+    if !running.is_empty() {
+        let now = activity::running(target.exe())?;
+        if !now.contains(&child.id()) || !running.iter().any(|pid| now.contains(pid)) {
+            return Err("未检测到两个同时运行的 Player，当前版本可能不支持多开".into());
+        }
+    }
+    Ok(StartOutcome::Started)
+}
+
 fn local_exe(path:&Path)->bool {
     path.is_absolute() && path.extension().is_some_and(|s|s.eq_ignore_ascii_case("exe"))
         && !path.to_string_lossy().starts_with([ '\\','/' ]) && path.parent().is_some()
 }
 
 pub(crate) fn progress(app:&AppHandle,pct:u8,title:&str,sub:&str)->Result<(),String>{
-    app.emit("flowstrap:launch-progress",LaunchProgress{visible:true,pct,title:title.into(),sub:sub.into(),log_line:format!("{pct}% · {sub}")}).map_err(|e|e.to_string())
+    let cancellable = *lock(&app.state::<RuntimeState>().launch) == Phase::Preparing;
+    app.emit("flowstrap:launch-progress", LaunchProgress {
+        visible: true, cancellable, pct, title: title.into(), sub: sub.into(),
+        log_line: format!("{pct}% · {title} · {sub}"),
+    }).map_err(|e| e.to_string())
 }
 
 fn toast(app:&AppHandle,text:&str){
@@ -531,6 +654,7 @@ pub(crate) fn default_config() -> Value {
             "expressiveMotion": true,
             "splashStyle": "m3e"
         },
+        "overlay": overlay::Preferences::default(),
         "integrations": {
             "activityTracking": false,
             "serverLocation": false,
@@ -551,6 +675,8 @@ pub(crate) fn default_config() -> Value {
         },
         "fastFlags": {},
         "font": "Builder Sans",
+        "fontScope": "all",
+        "customFont": null,
         "mods": [],
         "deployment": { "channel": "LIVE", "autoUpdate": true },
         "recentGames": []
@@ -598,6 +724,10 @@ fn normalize_config(mut cfg:Value)->Result<Value,String>{
         }
         cfg["fastFlags"]=Value::Object(map);
     }
+    // Keep the scope of existing, explicitly configured Builder Sans overrides.
+    if cfg.get("fontScope").is_none() && matches!(cfg["font"].as_str(),Some("Inter"|"Noto Sans SC"|"JetBrains Mono")) {
+        cfg["fontScope"] = json!("builder");
+    }
     let mut cfg=merge_defaults(default_config(),cfg);
     for field in ["theme","engine","integrations","deployment","fastFlags"]{
         if !cfg[field].is_object(){return Err(format!("配置项 {field} 必须是对象"));}
@@ -616,11 +746,14 @@ fn normalize_config(mut cfg:Value)->Result<Value,String>{
     }
     if !enabled(&cfg,"activityTracking"){cfg["integrations"]["serverLocation"]=json!(false);cfg["integrations"]["discordRpc"]=json!(false);}
     if !enabled(&cfg,"discordRpc"){cfg["integrations"]["discordJoin"]=json!(false);}
-    if !matches!(cfg["font"].as_str(),Some("Builder Sans"|"Inter"|"Noto Sans SC"|"JetBrains Mono")){return Err("无效的客户端字体".into());}
+    let overlay:overlay::Preferences=serde_json::from_value(cfg["overlay"].clone()).map_err(|_|"游戏内菜单设置无效")?;
+    overlay.validate()?;
+    cfg["overlay"]=json!(overlay);
+    game_fonts::validate_config(&cfg)?;
     let channel=normalize_channel(cfg["deployment"]["channel"].as_str().unwrap_or_default())?;
     cfg["deployment"]["channel"]=json!(channel);
     let id=cfg["integrations"]["discordAppId"].as_str().unwrap_or_default();
-    if enabled(&cfg,"discordRpc") && (!(16..=20).contains(&id.len()) || !id.bytes().all(|b|b.is_ascii_digit()) || id.starts_with('0') || id.parse::<u64>().is_err()) {
+    if enabled(&cfg,"discordRpc") && !valid_discord_id(id) {
         return Err("请在「集成」中填写 Discord Application ID，或关闭 Discord 状态".into());
     }
     let invalid=validate_flags_for_mode("studio",&cfg["fastFlags"],&[]).rejected;

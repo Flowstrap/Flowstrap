@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title></title>
+  <link rel="icon" href="/brand/flowstrap-dark.svg">
+  <link rel="stylesheet" href="./styles/tokens.css">
+  <link rel="stylesheet" href="./styles/m3e.css">
+  <link rel="stylesheet" href="./styles/overlay.css">
+</head>
+<body>
+  <m3e-theme id="appTheme" color="#00AEC9" scheme="dark" variant="expressive" contrast="standard" motion="expressive" strong-focus>
+    <dialog id="drawer" aria-labelledby="menuTitle">
+      <header>
+        <m3e-icon-button id="layoutBack" aria-label="取消调整并返回" hidden><span class="ico" data-ico="arrowLeft"></span></m3e-icon-button>
+        <span class="game-mark" aria-hidden="true"></span>
+        <h1 id="menuTitle" tabindex="-1" autofocus>Flowstrap</h1>
+        <m3e-button id="openLayout" variant="tonal" aria-controls="layoutEditor" aria-expanded="false"><span slot="icon" class="ico sm" data-ico="position"></span>叠加层位置</m3e-button>
+        <m3e-icon-button id="close" aria-label="返回游戏（Esc）"><span class="ico" data-ico="close"></span></m3e-icon-button>
+      </header>
+      <main class="game-menu" id="gameControls">
+        <section class="room" aria-labelledby="experience">
+          <div class="room-head">
+            <m3e-shape name="12-sided-cookie" aria-hidden="true"><span class="ico" data-ico="gamepad"></span></m3e-shape>
+            <div class="room-caption">
+              <h2 id="experience">Roblox Player</h2>
+              <p class="location" id="region">等待加入服务器</p>
+            </div>
+            <m3e-icon-button id="details" aria-label="房间信息" aria-controls="roomIds" aria-expanded="false" hidden><span class="ico" data-ico="chevronDown"></span></m3e-icon-button>
+          </div>
+          <dl id="roomIds" hidden>
+            <dt>Place ID</dt><dd id="place">—</dd>
+            <dt>Job ID</dt><dd id="job">—</dd>
+          </dl>
+          <m3e-button-group variant="connected" id="roomActions" aria-label="公开服务器操作" hidden>
+            <m3e-button variant="filled" id="copy" disabled><span class="ico sm" slot="icon" data-ico="link"></span>复制直连链接</m3e-button>
+            <m3e-button variant="tonal" id="rejoin" disabled><span class="ico sm" slot="icon" data-ico="refresh"></span>重连原房</m3e-button>
+          </m3e-button-group>
+        </section>
+        <section class="capture" aria-labelledby="videoLabel">
+          <div class="section-head"><h2 id="videoLabel">录制与回放</h2><span id="encoder"></span></div>
+          <div class="tiles">
+            <m3e-button variant="tonal" shape="square" id="record" aria-pressed="false">
+              <span class="tile"><span class="ico lg" data-ico="record"></span><span id="recordLabel">开始录制</span></span>
+            </m3e-button>
+            <m3e-button variant="tonal" shape="square" id="save" aria-describedby="replayStatus saveChord" disabled>
+              <span class="tile"><span class="ico lg" data-ico="replay"></span><span id="saveLabel">保存最近 30 秒</span></span>
+            </m3e-button>
+          </div>
+          <div class="replay-info"><span id="replayStatus"></span><kbd id="saveChord"></kbd></div>
+        </section>
+        <section class="controls" aria-labelledby="controlLabel">
+          <div class="section-head"><h2 id="controlLabel">游戏控制</h2></div>
+          <div class="sound">
+            <div class="level"><h3>游戏音量</h3><span id="percent">—</span></div>
+            <div class="volume-row">
+              <m3e-icon-button id="mute" aria-label="静音 Roblox" aria-pressed="false" disabled><span class="ico" data-ico="volume"></span></m3e-icon-button>
+              <m3e-slider id="volume" aria-label="Roblox 音量" min="0" max="100" step="1" size="small" disabled>
+                <m3e-slider-thumb id="volumeThumb" value="0" aria-label="Roblox 音量"></m3e-slider-thumb>
+              </m3e-slider>
+            </div>
+          </div>
+          <div class="rpc-row">
+            <span class="ico" data-ico="hub"></span>
+            <div><h3 id="rpcLabel">Discord 动态</h3><p id="rpcHint"></p></div>
+            <m3e-switch id="rpc" icons="selected" aria-labelledby="rpcLabel" aria-describedby="rpcHint" disabled></m3e-switch>
+          </div>
+        </section>
+      </main>
+      <main id="layoutEditor" hidden>
+        <m3e-segmented-button id="layoutParts" aria-label="选择要调整的组件">
+          <m3e-button-segment value="island" checked>灵动岛</m3e-button-segment>
+          <m3e-button-segment value="hud">状态胶囊</m3e-button-segment>
+          <m3e-button-segment value="menu">控制面板</m3e-button-segment>
+        </m3e-segmented-button>
+        <section aria-labelledby="positionLabel">
+          <div class="section-head"><h2 id="positionLabel">点选九宫格定位</h2><span id="layoutPosition" role="status"></span></div>
+          <div id="layoutPreview" data-part="island">
+            <svg class="game-scene" viewBox="0 0 340 190" preserveAspectRatio="none" aria-hidden="true">
+              <defs>
+                <g id="pine"><path d="M-2 0v-14h4V0z"/><path d="m0-47 10 18H6l8 13H9l8 10h-34l8-10h-5l8-13h-4z"/></g>
+              </defs>
+              <circle cx="264" cy="47" r="23" fill="var(--sun)"/>
+              <path d="M0 104 61 47 103 83 145 38 205 96 240 72 298 110 340 83V190H0Z" fill="var(--far)"/>
+              <path d="m61 47 42 36 42-45 60 58-26 8-34-66-14 66-66-12Z" fill="var(--peak)"/>
+              <path d="M0 90 44 79 92 103 123 96 175 119 231 102 284 92 340 68V190H0Z" fill="var(--ridge)"/>
+              <path d="M0 121 88 117 171 124 240 116 340 122V190H0Z" fill="var(--water)"/>
+              <path d="M0 123 117 135 54 151 177 175 223 154 200 144 340 121V190H0Z" fill="var(--land)"/>
+              <g fill="var(--ink)">
+                <use href="#pine" transform="translate(24 141) scale(1.48)"/><use href="#pine" transform="translate(61 139) scale(.92)"/>
+                <use href="#pine" transform="translate(299 141) scale(1.24)"/><use href="#pine" transform="translate(274 143) scale(.78)"/>
+                <path d="m0 138 84 7 64 29 60-7 72-26 60-4v53H0Z"/>
+              </g>
+            </svg>
+            <div id="layoutGrid" role="group" aria-label="游戏画面位置" aria-describedby="layoutHelp"></div>
+            <div class="preview-travel" aria-hidden="true">
+              <div id="layoutMarker"><span class="game-mark"></span><i></i><i></i><i></i></div>
+            </div>
+          </div>
+          <p id="layoutHelp"></p>
+        </section>
+        <section aria-label="位置微调">
+          <div class="section-head"><h2>微调</h2><m3e-button id="layoutReset" variant="text" aria-label="恢复当前组件的默认位置">恢复默认</m3e-button></div>
+          <div class="position-axis">
+            <span>水平位置</span>
+            <m3e-icon-button variant="tonal" data-step="ArrowLeft" aria-label="向左移动"><span class="ico sm" data-ico="arrowLeft"></span></m3e-icon-button>
+            <output id="layoutX" aria-label="水平位置"></output>
+            <m3e-icon-button variant="tonal" data-step="ArrowRight" aria-label="向右移动"><span class="ico sm" data-ico="arrowLeft"></span></m3e-icon-button>
+          </div>
+          <div class="position-axis">
+            <span>垂直位置</span>
+            <m3e-icon-button variant="tonal" data-step="ArrowUp" aria-label="向上移动"><span class="ico sm" data-ico="arrowLeft"></span></m3e-icon-button>
+            <output id="layoutY" aria-label="垂直位置"></output>
+            <m3e-icon-button variant="tonal" data-step="ArrowDown" aria-label="向下移动"><span class="ico sm" data-ico="arrowLeft"></span></m3e-icon-button>
+          </div>
+          <p id="layoutKeys">方向键微调 1%，按住 Shift 每次移动 5%。</p>
+        </section>
+      </main>
+      <footer id="layoutActions" hidden>
+        <div id="layoutError" role="alert" hidden></div>
+        <m3e-button variant="tonal" id="layoutCancel">取消</m3e-button>
+        <m3e-button variant="filled" id="layoutSave">保存位置</m3e-button>
+      </footer>
+      <footer id="gameFooter"><span id="feedback" role="status" aria-live="polite"></span></footer>
+    </dialog>
+  </m3e-theme>
+  <script type="module" src="./scripts/overlay.js"></script>
+</body>
+</html>

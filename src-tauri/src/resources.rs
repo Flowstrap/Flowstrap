@@ -152,9 +152,9 @@ fn restore(dir:&Path,backup:&Path,manifest:&Manifest)->Result<(),String>{
     Ok(())
 }
 
-enum Source { File(PathBuf), Font(&'static [u8]), Family(Vec<u8>) }
+enum Source { File(PathBuf), Bytes(std::borrow::Cow<'static, [u8]>) }
 
-pub fn apply(mods:&Path,dir:&Path,backup:&Path,cfg:&Value,check:&impl Fn()->Result<(),String>)->Result<Vec<String>,String>{
+pub fn apply(mods:&Path,fonts:&Path,dir:&Path,backup:&Path,cfg:&Value,check:&impl Fn()->Result<(),String>)->Result<Vec<String>,String>{
     let file=backup.join("overlays.json");
     guard_path(&file)?;
     if file.is_file(){
@@ -175,26 +175,8 @@ pub fn apply(mods:&Path,dir:&Path,backup:&Path,cfg:&Value,check:&impl Fn()->Resu
             if sources.insert(key.to_lowercase(),(key,Source::File(folder.join(&rel)))).is_some(){conflicts+=1;}
         }
     }
-    let font:Option<&'static [u8]>=match cfg["font"].as_str() {
-        Some("Inter")=>Some(include_bytes!("../../public/fonts/inter.ttf")),
-        Some("JetBrains Mono")=>Some(include_bytes!("../../public/fonts/jetbrainsmono.ttf")),
-        Some("Noto Sans SC")=>Some(include_bytes!("../../public/fonts/notosanssc.ttf")),
-        _=>None,
-    };
-    if let Some(font)=font {
-        let path="content/fonts/CustomFont.ttf";
-        if sources.insert(path.to_lowercase(),(path.into(),Source::Font(font))).is_some(){conflicts+=1;}
-        let key="content/fonts/families/BuilderSans.json";
-        let family_path=dir.join(key);
-        guard_path(&family_path)?;
-        let mut family:Value=serde_json::from_slice(&fs::read(family_path).map_err(io_error)?).map_err(|e|e.to_string())?;
-        let faces=family["faces"].as_array_mut().filter(|v|!v.is_empty()).ok_or("无法识别 Builder Sans 字体定义")?;
-        for face in faces {
-            if !face["assetId"].is_string(){return Err("Builder Sans 字体引用无效".into());}
-            face["assetId"]=json!("rbxasset://fonts/CustomFont.ttf");
-        }
-        let bytes=serde_json::to_vec(&family).map_err(|e|e.to_string())?;
-        if sources.insert(key.to_lowercase(),(key.into(),Source::Family(bytes))).is_some(){conflicts+=1;}
+    for (key, bytes) in game_fonts::overlays(fonts, dir, cfg, check)? {
+        if sources.insert(key.to_lowercase(), (key, Source::Bytes(bytes))).is_some() { conflicts += 1; }
     }
     if sources.is_empty(){return Ok(Vec::new());}
     let mut manifest=Manifest::new();
@@ -213,8 +195,7 @@ pub fn apply(mods:&Path,dir:&Path,backup:&Path,cfg:&Value,check:&impl Fn()->Resu
         let dest=dir.join(key);
         match source {
             Source::File(p)=>{guard_path(&p)?; write_bytes(&dest,&fs::read(&p).map_err(io_error)?)},
-            Source::Font(bytes)=>write_bytes(&dest,bytes),
-            Source::Family(bytes)=>write_bytes(&dest,&bytes),
+            Source::Bytes(bytes)=>write_bytes(&dest,&bytes),
         }
     });
     if let Err(error)=result {restore(dir,backup,&manifest)?;fs::remove_file(file).map_err(io_error)?;return Err(error);}

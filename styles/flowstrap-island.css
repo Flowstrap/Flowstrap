@@ -1,0 +1,233 @@
+/* The outer HWND is only large enough for the spring travel. Neither the
+   native popup nor any descendant (including keycaps) handles pointer input. */
+*, *::before, *::after {
+  box-sizing: border-box;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
+}
+/* The M3E theme publishes a later body background rule. Only the pill is opaque. */
+html, html body, body > m3e-theme, #island::backdrop {
+  background: transparent;
+  margin: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+#island {
+  position: fixed;
+  inset: 16px 0 auto;
+  width: 100%;
+  max-width: none;
+  height: 64px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: clip;
+  background: var(--sys-surface-container);
+  color: var(--sys-on-surface);
+  font-family: var(--font-sans);
+  transform-origin: center top;
+  opacity: 0;
+}
+#island[hidden] { display: none; }
+.announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.fs-island-stage {
+  position: absolute;
+  left: 50%;
+  height: 64px;
+  width: min(392px, 100vw - 32px);
+  padding: 8px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.wide .fs-island-stage { width: min(420px, 100vw - 32px); }
+.fs-island-icon-slot, .fs-island-icon { display: block; width: 48px; height: 48px; flex: none; }
+.fs-island-icon { overflow: visible; }
+.fs-island-body {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-rows: 19px 17px 8px;
+  row-gap: 2px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.fs-island-title, .fs-island-sub {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  unicode-bidi: plaintext;
+}
+.fs-island-title { font-size: 14px; font-weight: 680; line-height: 19px; }
+.fs-island-sub { color: var(--sys-on-surface-variant); font-size: 12px; font-weight: 500; line-height: 17px; }
+/* Actual Material wavy indicator: 4dp stroke + 2 × 2dp amplitude. This row
+   can never grow upwards into the subtitle, even while the wave travels. */
+.fs-wavy-progress {
+  --m3e-linear-progress-indicator-thickness: 4px;
+  --m3e-linear-wavy-progress-indicator-amplitude: 2px;
+  --m3e-linear-wavy-progress-indicator-wavelength: 22px;
+  --m3e-progress-indicator-color: var(--sys-primary);
+  --m3e-progress-indicator-track-color: var(--sys-secondary-container);
+  align-self: center;
+  min-width: 0;
+  width: 100%;
+  max-height: 8px;
+  overflow: clip;
+}
+.fs-island-right { display: flex; padding-right: 4px; flex: none; }
+.fs-request-chip {
+  padding: 0 16px;
+  border-radius: 32px;
+  background: var(--sys-primary);
+  color: var(--sys-on-primary);
+  font-size: 13px;
+  line-height: 36px;
+  font-weight: 650;
+}
+[data-type="friend_request_sent"] .fs-request-chip {
+  background: var(--sys-secondary-container);
+  color: var(--sys-on-secondary-container);
+}
+#island[data-type="friend_request_accepted"], [variant="vibrant"] #island {
+  background: var(--sys-primary-container);
+  color: var(--sys-on-primary-container);
+  --sys-on-surface-variant: var(--sys-on-primary-container);
+}
+#island .fs-auto-chip { background: var(--sys-surface); color: var(--sys-on-surface); }
+.revealed .fs-keycap-tile { animation: fs-key-tap 420ms var(--m3e-spring-fast) var(--delay) both; }
+.fs-keycap-tile { font-family: var(--font-sans); }
+.compact.fs-keycap-group { gap: 2px; }
+.compact .fs-keycap-tile { min-width: 20px; padding: 0 3px; font-size: 11.5px; }
+
+.fs-cookie-spin {
+  transform-origin: 0px 0px;
+  animation: fs-cookie-idle 5.2s var(--m3e-spring-spatial) infinite;
+}
+
+.fs-wave-flow {
+  animation: fs-wave-slide 2.4s linear infinite;
+}
+
+@keyframes fs-cookie-idle {
+  0%, 100% { transform: rotate(14deg) scale(1); }
+  45%      { transform: rotate(59deg) scale(1.03); }
+  50%      { transform: rotate(59deg) scale(1); }
+  95%      { transform: rotate(104deg) scale(1.03); }
+}
+
+@keyframes fs-wave-slide {
+  0%   { transform: translateX(0px); }
+  100% { transform: translateX(280px); }
+}
+
+.fs-keycap-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--sys-surface-container-high);
+}
+
+.fs-keycap-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  background: var(--sys-primary-container);
+  color: var(--sys-on-primary-container);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  line-height: 1;
+}
+
+@keyframes fs-key-tap {
+  0%   { transform: translateY(0) scale(1); }
+  34%  { transform: translateY(2px) scale(0.88); }
+  72%  { transform: translateY(-1.5px) scale(1.07); }
+  100% { transform: translateY(0) scale(1); }
+}
+
+.fs-key-plus {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--sys-on-surface-variant);
+  opacity: 0.72;
+  padding: 0 1px;
+}
+
+.fs-auto-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px 0 10px;
+  border-radius: 12px;
+  background: var(--sys-primary-container);
+  color: var(--sys-on-primary-container);
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.fs-auto-ring {
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background: var(--sys-primary);
+  color: var(--sys-on-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 20px;
+  transform: scale(0.5);
+}
+
+.revealed .fs-auto-ring { animation: fs-ring-pop 460ms var(--m3e-spring-fast) 40ms forwards; }
+
+@keyframes fs-ring-pop {
+  0%   { transform: scale(0.45) rotate(-24deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+
+.fs-auto-check {
+  stroke: currentColor;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+  stroke-dasharray: 22;
+  stroke-dashoffset: 22;
+}
+
+.revealed .fs-auto-check { animation: fs-check-draw 380ms var(--m3e-spring-fast) 80ms forwards; }
+
+@keyframes fs-check-draw {
+  0%   { stroke-dashoffset: 22; }
+  100% { stroke-dashoffset: 0; }
+}
+
+@media (width < 400px) {
+  .fs-island-stage { gap: 8px; }
+  .fs-island-right { padding-right: 0; }
+  .fs-keycap-group { gap: 2px; }
+  .fs-keycap-tile { min-width: 20px; padding: 0 4px; }
+  .fs-island-title { font-size: 13px; }
+  .fs-request-chip, .fs-auto-chip { padding-inline: 8px; }
+  .compact .fs-keycap-tile { min-width: 0; padding: 0 2px; font-size: 11px; }
+}
+@media (width < 340px) {
+  .compact .fs-key-plus { display: none; }
+  .fs-auto-chip { font-size: 0; gap: 0; border-radius: 50%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fs-cookie-spin, .fs-wave-flow, .revealed .fs-keycap-tile,
+  .revealed .fs-auto-ring, .revealed .fs-auto-check { animation: none; }
+  .fs-auto-ring { transform: none; }
+  .fs-auto-check { stroke-dashoffset: 0; }
+}

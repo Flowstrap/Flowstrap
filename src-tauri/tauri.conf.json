@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "identifier": "com.flowstrap.launcher",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "node node_modules/vite/bin/vite.js",
     "devUrl": "http://127.0.0.1:1420",
     "beforeBuildCommand": "npm run build",
     "frontendDist": "../dist"
@@ -20,6 +20,9 @@
         "minWidth": 960,
         "minHeight": 680,
         "resizable": true,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
         "center": true
       }
     ],
@@ -30,6 +33,7 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "resources": { "rb-linker-rs/LICENSE": "licenses/rb-linker-rs.txt" },
     "icon": ["icons/icon.ico", "icons/icon.png"],
     "category": "Utility",
     "shortDescription": "A local Roblox bootstrapper and configuration manager",

@@ -1,0 +1,178 @@
+/* One silhouette for the dashboard and the compact launch window. The
+   transparent WebView must stay clear all the way out to the native frame. */
+html.desktop, .desktop body, .launch-mode #appTheme { background: transparent; }
+/* WebView2 otherwise paints an opaque dark canvas underneath transparent corners. */
+html.desktop { color-scheme: normal !important; }
+.desktop #appTheme[scheme="dark"] { color-scheme: dark; }
+.desktop #appTheme[scheme="light"] { color-scheme: light; }
+.desktop:not(.maximized) #appTheme { border-radius: 10px; overflow: clip; }
+/* Opacity hides even M3E slots that explicitly set visibility:visible. Do not
+   use display:none: that restarts page and toolbar entry animations. */
+.launch-mode .app-shell { opacity: 0; pointer-events: none; }
+.launch-mode :is(.mobile-bar, .snackbar) { display: none; }
+.launch-mode.launch-morph #appTheme { background: var(--sys-surface); }
+.desktop .launch-window .launch-block { position: absolute; }
+.desktop .launch-chrome { touch-action: none; }
+.launch-morph .launch-chrome { pointer-events: none; }
+.launch-window[hidden], .launch-window [hidden], .preview-stage [hidden] { display: none !important; }
+.launch-window, .preview-stage {
+  display: grid;
+  place-items: center;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.launch-window {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  overflow: clip;
+  outline: none;
+}
+.launch-mode:not(.desktop) body { background: var(--sys-surface-container-lowest); }
+html:not(.desktop) .launch-window { overflow: auto; scrollbar-width: none; }
+
+/* Keep the settings panel stable when switching styles. Neither native card
+   dimensions nor the scaled card's layout box participate in grid sizing. */
+#page-appearance .two-col > .group-wrap, #splashStyleChips { min-width: 0; }
+.preview-stage {
+  width: 100%;
+  min-width: 0;
+  height: clamp(244px, 36vh, 302px);
+  overflow: clip;
+  border-radius: var(--shape-lg);
+  background: var(--sys-surface-container-lowest);
+}
+.launch-block {
+  --launch-width: 480px;
+  --launch-accent: var(--sys-primary);
+  --launch-muted: var(--sys-on-surface-variant);
+  width: var(--launch-width);
+  border-radius: var(--shape-lg-inc);
+  color: var(--sys-on-surface);
+  background: var(--sys-surface);
+  overflow: clip;
+  font: 500 14px/1.4 var(--font-sans);
+}
+html:not(.desktop) .launch-window .launch-block { max-width: calc(100vw - 32px); }
+.preview-stage .launch-block, html:not(.desktop) .launch-window .launch-block {
+  box-shadow: 0 6px 20px #0002, 0 0 0 1px var(--sys-outline-variant);
+}
+.preview-stage .launch-block { transform: scale(var(--preview-scale, .7)); }
+.launch-chrome, .launch-summary, .launch-actions { display: flex; align-items: center; }
+.launch-chrome { height: 48px; gap: 12px; padding: 0 10px 0 22px; }
+.launch-name { display: none; }
+.launch-client {
+  flex: 1;
+  color: var(--launch-muted);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.launch-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; margin: 4px 14px 0; padding: 20px; border-radius: 26px; background: var(--sys-surface-container); }
+.launch-summary { gap: 16px; min-width: 0; }
+.launch-emblem {
+  --flow-outer: var(--brand-outer, #003640);
+  --flow-inner: var(--brand-inner, #004957);
+  --flow-upper: var(--brand-upper, #5cd5ee);
+  --flow-upper-wave: var(--brand-upper-wave, #25b8d9);
+  --flow-lower: var(--brand-lower, #b5ebff);
+  --flow-lower-wave: var(--brand-lower-wave, #82def8);
+  flex: none;
+  width: 46px;
+  height: 46px;
+}
+.launch-emblem.animating { background-image: none; }
+.launch-emblem svg { display: none; width: 100%; height: 100%; overflow: visible; }
+.launch-emblem.animating svg { display: block; }
+.launch-copy { flex: 1; min-width: 0; }
+.launch-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 19px; font-weight: 720; letter-spacing: -.4px; margin: 0; }
+.launch-sub { color: var(--launch-muted); font-size: 13px; margin-top: 5px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.launch-pct { font: 650 26px/1.15 var(--font-mono); color: var(--launch-accent); letter-spacing: -1.4px; }
+.launch-block m3e-linear-progress-indicator {
+  display: block;
+  width: 100%;
+  --m3e-progress-indicator-color: var(--launch-accent);
+  --m3e-progress-indicator-track-color: var(--sys-surface-container-highest);
+}
+.launch-actions { height: 70px; justify-content: space-between; padding: 0 18px 0 12px; }
+.launch-log {
+  height: 152px;
+  margin: 0 16px 16px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font: 500 12px/1.7 var(--font-mono);
+  background: var(--sys-surface-container-low);
+  color: var(--sys-on-surface-variant);
+}
+.launch-log > div + div { margin-top: 4px; }
+.launch-block[data-result="error"] :is(.launch-pct, m3e-linear-progress-indicator) { display: none; }
+.launch-block[data-result="error"] .launch-title { color: var(--sys-error); }
+.launch-block[data-result="error"] .launch-sub { white-space: normal; overflow-wrap: anywhere; max-height: 54px; }
+
+/* The brand pack's full splash composition, with live progress and controls. */
+.launch-block[data-style="m3e"] { --launch-width: 416px; border-radius: var(--shape-xl); }
+[data-style="m3e"] .launch-chrome { height: 44px; padding: 4px 12px 0 24px; }
+[data-style="m3e"] .launch-body {
+  padding: 0 30px 10px;
+  margin: 0;
+  background: none;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+[data-style="m3e"] .launch-summary { display: contents; }
+[data-style="m3e"] .launch-emblem { grid-column: 1 / -1; justify-self: center; width: 120px; height: 120px; }
+[data-style="m3e"] .launch-copy { grid-column: 1 / -1; text-align: center; }
+[data-style="m3e"] .launch-name { display: block; font-size: 23px; font-weight: 800; letter-spacing: -.02em; }
+[data-style="m3e"] .launch-title { font-size: 15px; font-weight: 600; letter-spacing: 0; margin-top: 5px; }
+[data-style="m3e"] .launch-sub { margin-top: 3px; }
+[data-style="m3e"] .launch-pct {
+  grid-area: 3 / 2;
+  min-width: 58px;
+  text-align: center;
+  padding: 4px 10px;
+  border-radius: var(--shape-full);
+  color: var(--sys-on-primary-container);
+  background: var(--sys-primary-container);
+  font: 650 13px/1.4 var(--font-mono);
+  letter-spacing: 0;
+}
+[data-style="m3e"] m3e-linear-progress-indicator { grid-area: 3 / 1; --m3e-progress-indicator-track-color: var(--sys-outline-variant); }
+
+/* Fluent: centered mark and message, hairline progress and a separate command strip. */
+.launch-block[data-style="fluent"] { --launch-width: 460px; font-family: 'Segoe UI', 'Microsoft YaHei UI', sans-serif; }
+[data-style="fluent"] .launch-body { margin: 0; padding: 2px 32px 22px; background: none; }
+[data-style="fluent"] .launch-summary { flex-direction: column; gap: 10px; text-align: center; }
+[data-style="fluent"] .launch-emblem { width: 72px; height: 72px; }
+[data-style="fluent"] .launch-copy { width: 100%; }
+[data-style="fluent"] .launch-title { font-size: 18px; font-weight: 600; }
+[data-style="fluent"] .launch-pct { position: absolute; top: 16px; right: 60px; font: 600 13px/1.4 var(--font-mono); letter-spacing: 0; }
+.launch-block[data-style="fluent"] { position: relative; }
+[data-style="fluent"] .launch-actions { background: var(--sys-surface-container-low); border-top: 1px solid var(--sys-outline-variant); height: 64px; }
+[data-style="fluent"] .launch-log { margin: 0; border-radius: 0; padding-inline: 24px; }
+
+/* Vista: blue glass title band and a green, inset progress rail. */
+.launch-block[data-style="vista"] { --launch-width: 452px; --launch-accent: #1d7844; font-family: 'Segoe UI', 'Microsoft YaHei UI', sans-serif; }
+[data-style="vista"] .launch-chrome { background: linear-gradient(#335f82, #214565 50%, #183b59 51%, #1d4968); color: white; height: 42px; }
+[data-style="vista"] .launch-client { color: #e2f4ff; }
+[data-style="vista"] .launch-chrome m3e-icon-button { --md-sys-color-on-surface-variant: white; --md-sys-color-on-surface: white; }
+[data-style="vista"] .launch-body { margin: 0; padding: 24px 26px; background: none; gap: 16px; }
+[data-style="vista"] .launch-title { font-size: 18px; font-weight: 550; color: var(--sys-primary); }
+[data-style="vista"] .launch-pct { color: inherit; font: 500 15px/1.2 var(--font-mono); letter-spacing: 0; }
+[data-style="vista"] m3e-linear-progress-indicator { --m3e-linear-progress-indicator-thickness: 13px; --m3e-linear-progress-indicator-shape: 2px; --m3e-progress-indicator-color: #28934c; border-radius: 3px; box-shadow: 0 0 0 1px #788994; }
+[data-style="vista"] .launch-actions { height: 62px; border-top: 1px solid var(--sys-outline-variant); background: var(--sys-surface-container); }
+[data-style="vista"] .launch-log { border-radius: 0; margin: 0; padding-inline: 24px; }
+
+/* Minimal: only two lines of copy and a flat progress rail. */
+.launch-block[data-style="minimal"] { --launch-width: 390px; }
+[data-style="minimal"] .launch-chrome { height: 40px; gap: 8px; padding-left: 18px; }
+[data-style="minimal"] .launch-emblem { width: 36px; height: 36px; }
+[data-style="minimal"] .launch-body { padding: 6px 18px 0; margin: 0; background: none; gap: 12px; }
+[data-style="minimal"] .launch-title { font-size: 16px; }
+[data-style="minimal"] .launch-sub { font-size: 12px; margin-top: 2px; }
+[data-style="minimal"] .launch-pct { font-size: 20px; }
+[data-style="minimal"] .launch-actions { height: 58px; padding-inline: 5px 12px; }
+[data-style="minimal"] .launch-log { font-size: 11px; }

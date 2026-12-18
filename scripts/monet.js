@@ -1,3 +1,7 @@
+import { Image as TauriImage } from '@tauri-apps/api/image';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import markSvg from '../src-tauri/flowstrap.svg?raw';
+
 window.FlowstrapMonet = (function () {
   function hexToHsl(hex) {
     let h = String(hex || '#00AEC9').replace('#', '').trim();
@@ -21,13 +25,72 @@ window.FlowstrapMonet = (function () {
   function rgbToHex(color) {
     if (!color) return '';
     if (color.startsWith('#')) return color.toUpperCase();
+    // CSSOM serializes color-mix(in srgb, ...) as fractional sRGB channels.
+    const srgb = color.match(/^color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)\)$/);
+    if (srgb) return '#' + srgb.slice(1).map(n => Math.round(Number(n) * 255).toString(16).padStart(2, '0')).join('').toUpperCase();
     const match = color.match(/rgba?\((\d+)[,\s]+(\d+)[,\s]+(\d+)/i);
     if (!match) return color;
     const hex = n => Number(n).toString(16).padStart(2, '0').toUpperCase();
     return `#${hex(match[1])}${hex(match[2])}${hex(match[3])}`;
   }
 
-  function apply(seedHex, scheme, variant) {
+  // Shift the six colours of the supplied artwork together, retaining the
+  // contrast between the crests, the two bands and the two outer layers.
+  const brandTones = {
+    dark: ['#003640', '#004957', '#5cd5ee', '#25b8d9', '#b5ebff', '#82def8'],
+    light: ['#b5ebff', '#d9f5ff', '#00687b', '#0089a3', '#009cb8', '#2fc0de']
+  };
+  const layers = ['outer', 'inner', 'upper', 'upper-wave', 'lower', 'lower-wave'];
+  let currentMark, iconTimer;
+
+  async function updateWindowIcon(uri) {
+    const source = new Image();
+    source.src = uri;
+    await source.decode();
+    if (currentMark !== uri) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(source, 0, 0, 64, 64);
+    const pixels = ctx.getImageData(0, 0, 64, 64).data;
+    const image = await TauriImage.new(new Uint8Array(pixels.buffer), 64, 64);
+    try {
+      if (currentMark === uri) await getCurrentWindow().setIcon(image);
+    } finally {
+      await image.close();
+    }
+  }
+
+  function applyBrand(seed, scheme, variant, nativeIcon) {
+    if (!/^#[a-f\d]{6}$/i.test(seed)) seed = '#00aec9';
+    const [h, s, l] = hexToHsl(seed);
+    const tones = brandTones[scheme] || brandTones.dark;
+    const palette = {};
+    for (const [index, layer] of layers.entries()) {
+      const [baseHue, saturation, tone] = hexToHsl(tones[index]);
+      const chroma = variant === 'monochrome' ? 0 : saturation * s / 100;
+      const shift = (l - 39) * .1;
+      palette[layer] = seed.toLowerCase() === '#00aec9' && variant !== 'monochrome' ? tones[index]
+        : `hsl(${h + baseHue - 188} ${chroma}% ${Math.min(98, tone + shift)}%)`;
+    }
+    // External SVGs don't inherit the document's custom properties. Bake the
+    // same palette into a local vector URL; only Windows needs RGBA pixels.
+    const svg = markSvg.replace(/var\(--flow-([a-z-]+), #[a-fA-F0-9]+\)/g, (_, role) => palette[role]);
+    const uri = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    if (currentMark === uri) return;
+    currentMark = uri;
+    const style = document.getElementById('appTheme').style;
+    for (const [role, color] of Object.entries(palette)) style.setProperty('--brand-' + role, color);
+    style.setProperty('--flow-mark', `url("${uri}")`);
+    document.querySelector('link[rel="icon"]').href = uri;
+    if (nativeIcon && window.__TAURI_INTERNALS__) {
+      clearTimeout(iconTimer);
+      iconTimer = setTimeout(() => updateWindowIcon(uri).catch(console.warn), 80);
+    }
+  }
+
+  function apply(seedHex, scheme, variant, nativeIcon = true) {
+    applyBrand(seedHex, scheme, variant, nativeIcon);
     const isDark = scheme !== 'light';
     document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
 
@@ -113,7 +176,8 @@ window.FlowstrapMonet = (function () {
 
   function readComputedHex(el, prop) {
     if (!el) return '';
-    return rgbToHex(getComputedStyle(el).getPropertyValue(prop).trim());
+    const style = getComputedStyle(el);
+    return rgbToHex(prop ? style.getPropertyValue(prop).trim() : style.backgroundColor);
   }
 
   return { apply, readComputedHex };

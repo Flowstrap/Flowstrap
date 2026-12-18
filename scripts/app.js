@@ -1,9 +1,14 @@
 import './components.js';
+import { bindLinker } from './linker.js';
+import { createOverlaySettings, overlayDefaults } from './overlay-settings.js';
 import './icons.js';
 import './monet.js';
+import { createGameFonts, fontLabel, fontMetadata } from './game-fonts.js';
+import { createLaunchWindow } from './launch-window.js';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open, confirm } from '@tauri-apps/plugin-dialog';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 
 (function () {
   const { svg: svgIcon, hydrate: hydrateIcons } = window.FlowstrapIcons;
@@ -58,6 +63,7 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
       splashStyle: 'm3e'
     },
     contrast: 'standard',
+    overlay: overlayDefaults,
     integrations: {
       activityTracking: false,
       serverLocation: false,
@@ -81,6 +87,8 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     ffCategory: 'all',
     modsSearch: '',
     font: 'Builder Sans',
+    customFont: null,
+    fontScope: 'all',
     mods: [],
     deployment: {
       channel: 'LIVE',
@@ -102,10 +110,47 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
   let clientStatus = { playerRunning: false, studioRunning: false };
   let launching = false;
   let demoTimer = null;
+  let launchReady = false;
+  let cancelRequested = false;
+  let joinStatus = null;
+  const splash = createLaunchWindow({
+    desktop: isTauri,
+    report: error => showSnackbar(`窗口操作失败：${error?.message || error}`, 'alert'),
+    onCancel(demo) {
+      if (demo) return finishLaunch({ error: '启动流程已取消' });
+      cancelRequested = true;
+      if (launchReady) void runOperation('stopLaunch');
+    }
+  });
+  const gameFonts = createGameFonts({
+    desktop: isTauri,
+    getState: () => state,
+    changed() { updateKPIs(); markDirty(true); }
+  });
   let revision = 0;
   let snackTimer = null;
   let activitySync = Promise.resolve();
   let activitySyncRevision = 0;
+  const overlay = createOverlaySettings({
+    desktop: isTauri, state: () => state, dirty: markDirty,
+    error: text => showSnackbar(text, 'alert'),
+    rpc(active) {
+      state.integrations.discordRpc = active;
+      if (!active) state.integrations.discordJoin = false;
+      syncControls();
+      updateKPIs();
+      markDirty();
+      void configureActivityRuntime();
+    },
+    async rejoin(rejoinJob) {
+      if (!rejoinJob || launching || splash.active) return;
+      try {
+        const main = getCurrentWindow();
+        if (await main.isMinimized()) await main.unminimize();
+      } catch (error) { showSnackbar(String(error), 'alert'); }
+      await triggerLaunch('player', { rejoinJob });
+    }
+  });
 
   // Load local-only UI preferences (contrast & pinned places) safely
   try {
@@ -126,6 +171,12 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     onImportMod: null
   };
 
+  // Keep the title bar usable even while the backend is loading.
+  function setAppLoading(loading) {
+    document.querySelectorAll('.nav-rail, .top-bar-right, .scroll-area, .floating-toolbar-dock, .mobile-bar')
+      .forEach(element => { element.inert = loading; });
+  }
+
   const tauri = {
     async call(command, args) {
       if (!isTauri) return null;
@@ -144,15 +195,21 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
       } catch (error) {
         showStartupError(error);
       } finally {
-        document.querySelector('.app-shell').inert = false;
+        setAppLoading(false);
       }
     },
     async bindEvents() {
       if (!isTauri) return;
+      await overlay.events();
       await listen('flowstrap:launch-progress', event => setLaunchProgress(event.payload || {}));
       await listen('flowstrap:client-state', event => {
-        clientStatus = event.payload || { playerRunning: false, studioRunning: false };
-        updateKPIs();
+        const before = selectedInstallation();
+        const previous = clientStatus;
+        clientStatus = { ...clientStatus, ...event.payload };
+        const current = selectedInstallation();
+        if (current?.player !== before?.player) clearUpdateInfo();
+        if (previous.playerRunning !== clientStatus.playerRunning || previous.studioRunning !== clientStatus.studioRunning ||
+            current?.player !== before?.player || current?.studio !== before?.studio) updateKPIs();
       });
       await listen('flowstrap:toast', event => {
         const payload = event.payload || {};
@@ -162,15 +219,18 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
       await listen('flowstrap:update-result', event => {
         setUpdateButtonsDisabled(false);
         const payload = event.payload || {};
+        if (payload.channel !== state.deployment.channel) return;
+        if (Boolean(payload.localVersion) !== (selectedInstallation()?.player === 'installed')) return;
         state.lastUpdateInfo = payload;
         renderDeploymentStatus();
         showSnackbar(payload.message || '已完成版本检查', payload.updateAvailable ? 'cloud' : 'checkCircle');
       });
       await listen('flowstrap:update-error', event => {
         setUpdateButtonsDisabled(false);
+        if (event.payload?.channel !== state.deployment.channel) return;
         const msg = event.payload?.message || '更新检查失败';
-        const line = document.getElementById('updateStatusLine');
-        if (line) line.textContent = msg;
+        state.lastUpdateInfo = { channel: event.payload.channel, message: msg };
+        renderDeploymentStatus();
         showSnackbar(msg, 'alert');
       });
       await listen('flowstrap:allowlist-updated', event => {
@@ -186,6 +246,10 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
         const payload = event.payload || {};
         state.recentGames = Array.isArray(payload.games) ? payload.games : state.recentGames;
         renderRecentGames();
+      });
+      await listen('flowstrap:discord-join', event => {
+        joinStatus = state.integrations.discordJoin ? event.payload : null;
+        renderJoinStatus();
       });
       await listen('flowstrap:activity', event => {
         const activity = event.payload || {};
@@ -207,7 +271,7 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
 
   function showStartupError(error) {
     state.desktopReady = false;
-    document.querySelector('.app-shell').inert = false;
+    setAppLoading(false);
     document.getElementById('heroTitle').textContent = '无法读取本地配置';
     document.getElementById('heroSubLine').textContent = String(error?.message || error);
     document.getElementById('topChannelText').textContent = '后端未就绪';
@@ -251,6 +315,8 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
         if (event === 'launch') {
           await tauri.call('begin_launch');
           launchReserved = true;
+          launchReady = true;
+          if (cancelRequested) throw new Error('启动流程已取消');
         }
         await tauri.call('save_config', { config });
         if (snapshot === revision) markDirty(false);
@@ -264,11 +330,6 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
       }
       if (event === 'stopLaunch') {
         await tauri.call('stop_launch');
-        if (launching) {
-          document.getElementById('launchStepLabel').textContent = '正在取消，等待当前文件操作结束…';
-          document.getElementById('stopLaunchBtn').textContent = '正在取消…';
-          document.getElementById('stopLaunchBtn').disabled = true;
-        }
         return true;
       }
       if (event === 'checkUpdate') {
@@ -315,11 +376,8 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
       throw new Error(`未知操作：${event}`);
     } catch (error) {
       if (event === 'checkUpdate') setUpdateButtonsDisabled(false);
-      if (event === 'stopLaunch' && String(error?.message || error).includes('已提交')) {
-        document.getElementById('launchStepLabel').textContent = '启动已提交';
-        document.getElementById('launchSubStatus').textContent = '客户端已进入启动流程，无法撤回。';
-        document.getElementById('stopLaunchBtn').textContent = '已提交';
-        document.getElementById('stopLaunchBtn').disabled = true;
+      if (event === 'stopLaunch') {
+        splash.cancelFailed(error?.message || error);
         return null;
       }
       if (event === 'launch') {
@@ -391,12 +449,14 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
   function hydrateState(config) {
     const next = clone(DEFAULT_STATE);
     for (const [key, value] of Object.entries(config || {})) {
-      if (key in next && value && typeof value === 'object' && !Array.isArray(value)) {
-        next[key] = Object.assign(next[key], value);
-      } else if (key in next) {
-        next[key] = value;
-      }
+      if (!Object.hasOwn(next, key) || value === undefined) continue;
+      if (key === 'customFont') next.customFont = fontMetadata(value);
+      else if (next[key] && typeof next[key] === 'object' && value && typeof value === 'object' && !Array.isArray(value)) {
+        next[key] = { ...next[key], ...value };
+      } else next[key] = value;
     }
+    if (!config?.fontScope && ['Inter', 'Noto Sans SC', 'JetBrains Mono'].includes(next.font)) next.fontScope = 'builder';
+    if (!['all', 'builder'].includes(next.fontScope) || (next.font === 'Custom' && !next.customFont)) throw new Error('游戏字体设置不完整');
     next.fastFlags = flagsToRows(config?.fastFlags || {});
     return next;
   }
@@ -455,10 +515,8 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
 
   function updateMonetHexes() {
     requestAnimationFrame(() => {
-      const themeEl = document.getElementById('appTheme');
       document.querySelectorAll('#monetStrip .monet-cell').forEach(cell => {
-        const token = cell.dataset.token;
-        const hex = window.FlowstrapMonet.readComputedHex(themeEl, token);
+        const hex = window.FlowstrapMonet.readComputedHex(cell);
         const out = cell.querySelector('.monet-hex');
         if (out && hex) out.textContent = hex;
       });
@@ -474,9 +532,13 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     themeEl.setAttribute('motion', state.theme.expressiveMotion ? 'expressive' : 'standard');
 
     window.FlowstrapMonet.apply(state.theme.color, state.theme.scheme, state.theme.variant);
+    overlay.sync();
 
     const isLight = state.theme.scheme === 'light';
-    document.getElementById('quickThemeIcon').innerHTML = svgIcon(isLight ? 'moon' : 'sun');
+    const quickIcon = document.getElementById('quickThemeIcon');
+    quickIcon.dataset.ico = isLight ? 'moon' : 'sun';
+    quickIcon.innerHTML = svgIcon(quickIcon.dataset.ico);
+    document.getElementById('quickThemeBtn').setAttribute('aria-label', isLight ? '切换到深色' : '切换到浅色');
     document.getElementById('customSeedPicker').value = state.theme.color;
     document.getElementById('selThemeVariant').value = state.theme.variant;
     setSwitchState(document.getElementById('swExpressiveMotion'), state.theme.expressiveMotion);
@@ -489,11 +551,7 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
       btn.innerHTML = match ? `<span class="ico sm">${svgIcon('check')}</span>` : '';
     });
 
-    for (const id of ['splashPreviewBox', 'launchBlock']) {
-      const block = document.getElementById(id);
-      block.classList.remove('style-fluent', 'style-vista', 'style-minimal');
-      if (state.theme.splashStyle !== 'm3e') block.classList.add('style-' + state.theme.splashStyle);
-    }
+    splash.style(state.theme.splashStyle);
     selectSegment('splashStyleChips', segment => segment.dataset.style === state.theme.splashStyle);
     updateMonetHexes();
   }
@@ -708,6 +766,18 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     });
   }
 
+  function clearUpdateInfo() {
+    if (state.lastUpdateInfo?.message === document.getElementById('snackbarText').textContent) {
+      document.getElementById('snackbar').classList.remove('show');
+    }
+    state.lastUpdateInfo = null;
+  }
+
+  function selectedInstallation() {
+    const installations = clientStatus.installations ?? state.capabilities?.installations;
+    return installations?.[state.deployment.channel];
+  }
+
   function renderDeploymentStatus() {
     const channel = state.deployment.channel;
     const desc = document.getElementById('channelDescText');
@@ -718,21 +788,21 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     const heroChannel = document.getElementById('heroChannelBadge');
     if (heroChannel) heroChannel.textContent = `${channel} 分支`;
 
-    if (state.capabilities) {
-      const installedText = state.capabilities.installed ? 'Player 已安装' : '首次启动自动安装';
-      const studioText = state.capabilities.studioInstalled ? ' · Studio 已安装' : '';
-      if (pill) pill.textContent = installedText;
-      if (heroBadge) heroBadge.textContent = `${installedText}${studioText}`;
-    } else {
-      const text = isTauri ? '正在检测客户端' : '网页预览模式';
-      if (pill) pill.textContent = text;
-      if (heroBadge) heroBadge.textContent = text;
-    }
+    const installation = selectedInstallation();
+    const status = { installed: 'Player 已安装', missing: 'Player 未安装', damaged: 'Player 文件损坏' };
+    const player = status[installation?.player] || (isTauri ? '正在检测客户端' : '网页预览模式');
+    const action = installation?.player === 'missing' ? ' · 启动时安装' :
+      installation?.player === 'damaged' ? ' · 启动时修复' : '';
+    const studio = installation?.studio === 'installed' ? ' · Studio 已安装' :
+      installation?.studio === 'damaged' ? ' · Studio 待修复' : '';
+    if (pill) pill.textContent = player + action;
+    if (heroBadge) heroBadge.textContent = player + action + studio;
 
     const updateLine = document.getElementById('updateStatusLine');
-    if (updateLine && state.lastUpdateInfo) {
-      updateLine.textContent = state.lastUpdateInfo.message || '已完成版本检查';
-    }
+    const last = state.lastUpdateInfo?.channel === channel ? state.lastUpdateInfo.message : null;
+    if (updateLine) updateLine.textContent = last || (installation?.player === 'damaged'
+      ? '下次启动会自动修复客户端并重新验证数字签名。'
+      : '尚未检查更新，点击右上角按钮获取最新版本信息');
   }
 
   function validateDiscordAppIdUI() {
@@ -740,21 +810,39 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     const hint = document.getElementById('discordAppIdHint');
     if (!input || !hint) return;
     const val = input.value.trim();
-    hint.classList.remove('is-error', 'is-ok');
+    input.required = state.integrations.discordRpc;
+    const valid = /^[1-9][0-9]{15,19}$/.test(val) && BigInt(val) <= 18446744073709551615n;
+    const invalid = val ? !valid : input.required;
+    input.setAttribute('aria-invalid', String(invalid));
+    hint.classList.toggle('is-error', invalid);
+    hint.classList.toggle('is-ok', valid);
     if (!val) {
-      hint.textContent = state.integrations.discordRpc
-        ? '已开启 Discord Rich Presence，请填写 16–20 位纯数字 Application ID'
+      hint.textContent = input.required
+        ? '已开启 Discord Rich Presence，请填写 16–20 位纯数字 Application ID。'
         : '填写自己应用的 16–20 位纯数字 ID，不需要令牌或密钥。';
-      if (state.integrations.discordRpc) hint.classList.add('is-error');
-      return;
-    }
-    if (/^[1-9][0-9]{15,19}$/.test(val)) {
-      hint.textContent = 'Application ID 格式有效。';
-      hint.classList.add('is-ok');
     } else {
-      hint.textContent = '格式无效：需为 16–20 位纯数字，且不能以 0 开头。';
-      hint.classList.add('is-error');
+      hint.textContent = valid
+        ? 'ID 格式有效。若 Discord 仍显示原应用名，请使用专门为启动器创建的应用 ID。'
+        : '请输入有效的 16–20 位 Discord 应用 ID，不能以 0 开头。';
     }
+  }
+
+  function renderJoinStatus() {
+    const enabled = state.integrations.discordJoin && state.integrations.discordRpc && state.integrations.activityTracking;
+    document.getElementById('discordJoinStatus').hidden = !enabled;
+    if (!enabled) joinStatus = null;
+    const status = joinStatus?.status;
+    const messages = {
+      restricted: '已识别为私人或预留服务器，不分享加入链接。',
+      offline: 'Discord 未连接，仍可手动复制当前服务器链接。',
+      pending: '已获取加入链接，等待 Discord 接收活动。',
+      accepted: 'Discord 已接收带加入链接的活动。请让好友在你的完整资料卡中查看。',
+      rejected: 'Discord 未接受加入按钮，可手动复制当前服务器链接。'
+    };
+    document.getElementById('discordJoinMessage').textContent = messages[status] ||
+      (document.getElementById('discordAppId').getAttribute('aria-invalid') === 'true'
+        ? '请先填写有效的 Discord Application ID。' : '等待加入公开服务器');
+    document.getElementById('copyJoinLinkBtn').hidden = !enabled || !joinStatus?.url;
   }
 
   function updateKPIs() {
@@ -773,7 +861,8 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     const enabledMods = state.mods.filter(m => m.enabled).length;
     document.getElementById('kpiMods').textContent = String(enabledMods);
     document.getElementById('badgeMods').textContent = String(enabledMods);
-    document.getElementById('kpiFont').textContent = state.font;
+    const font = document.getElementById('kpiFont');
+    font.textContent = font.title = fontLabel(state);
 
     document.getElementById('badgeIntegrations').textContent = String(Object.values(state.integrations).filter(v => v === true).length);
 
@@ -790,12 +879,44 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
       pill.title = pill.textContent;
       document.getElementById('heroTitle').textContent = launching ? '正在启动' : activityLabel ? '正在游玩' : clientStatus.studioRunning ? 'Roblox Studio 运行中' : clientStatus.playerRunning ? 'Roblox 正在运行' : state.desktopReady ? 'Flowstrap 已就绪' : 'Flowstrap';
     }
-    document.getElementById('splashPreviewSub').textContent = `当前已配置 ${state.fastFlags.length} 项 FastFlags`;
+    document.querySelector('#splashPreviewBox .launch-sub').textContent = `更新渠道 · ${state.deployment.channel}`;
     renderDeploymentStatus();
   }
 
+  // Only fetch visible history rows. A title/region update can rebuild the list
+  // while a request is pending, so share it by place ID, never by row index.
+  const recentIcons = new Map();
+  const recentIconObserver = isTauri && new IntersectionObserver(entries => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting || !target.isConnected) continue;
+      recentIconObserver.unobserve(target);
+      const placeId = target.dataset.place;
+      if (!recentIcons.has(placeId)) {
+        recentIcons.set(placeId, invoke('recent_game_icon', { placeId }).catch(() => null));
+      }
+      const request = recentIcons.get(placeId);
+      request.then(src => {
+        if (!target.isConnected || recentIcons.get(placeId) !== request) return;
+        if (!src?.startsWith('data:image/png;base64,')) {
+          recentIcons.delete(placeId);
+          return;
+        }
+        const img = new Image(48, 48);
+        img.alt = '';
+        img.draggable = false;
+        img.decoding = 'async';
+        img.onload = () => target.replaceChildren(img);
+        img.onerror = () => { if (recentIcons.get(placeId) === request) recentIcons.delete(placeId); };
+        img.src = src;
+      });
+    }
+  });
+
   function renderRecentGames() {
     const el = document.getElementById('recentGamesList');
+    if (isTauri) recentIconObserver.disconnect();
+    const places = new Set(state.recentGames.map(g => String(g.id)));
+    for (const id of recentIcons.keys()) if (!places.has(id)) recentIcons.delete(id);
     if (!state.recentGames.length) {
       el.innerHTML = `<div class="empty-block"><div class="item-title">暂无游玩记录</div><div class="item-desc">在「集成」中开启活动追踪后，新加入的体验会自动记录在这里，随时一键重进。</div></div>`;
       return;
@@ -803,15 +924,18 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     el.innerHTML = state.recentGames.map(g => `
       <div class="m3e-list-item">
         <div style="display: flex; align-items: center; gap: 16px; min-width: 0;">
-          <div class="game-avatar">${escapeHTML(g.letter || (g.title || '?')[0])}</div>
+          <div class="game-avatar" aria-hidden="true" data-place="${escapeHTML(g.id || '')}"><span class="ico">${svgIcon('gamepad')}</span></div>
           <div class="item-copy">
             <div class="item-title">${escapeHTML(g.title)}</div>
             <div class="item-desc">${escapeHTML([g.region, Number.isNaN(Date.parse(g.time)) ? g.time : new Date(g.time).toLocaleString()].filter(Boolean).join(' · '))}</div>
           </div>
         </div>
-        <m3e-button variant="tonal" data-join-game="${escapeHTML(g.id || g.title)}">加入</m3e-button>
+        <m3e-button variant="tonal" data-join-game="${escapeHTML(g.id || g.title)}" aria-label="加入 ${escapeHTML(g.title)}">加入</m3e-button>
       </div>
     `).join('');
+    if (isTauri) el.querySelectorAll('.game-avatar').forEach(avatar => {
+      if (/^[1-9]\d{0,19}$/.test(avatar.dataset.place)) recentIconObserver.observe(avatar);
+    });
     el.querySelectorAll('[data-join-game]').forEach(btn => {
       btn.addEventListener('click', () => triggerLaunch('player', { gameId: btn.dataset.joinGame }));
     });
@@ -963,15 +1087,6 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
         });
       });
     }
-
-    const fontMap = {
-      'Builder Sans': "'Inter', 'Noto Sans SC', sans-serif",
-      'Inter': "'Inter', 'Noto Sans SC', sans-serif",
-      'Noto Sans SC': "'Noto Sans SC', sans-serif",
-      'JetBrains Mono': "'JetBrains Mono', monospace"
-    };
-    document.getElementById('selFont').value = state.font;
-    document.getElementById('fontPreviewSample').style.fontFamily = fontMap[state.font] || 'inherit';
   }
 
   function renderCacheItems() {
@@ -1016,6 +1131,7 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     setSwitchState(document.getElementById('swDiscordJoin'), state.integrations.discordJoin);
     setSwitchState(document.getElementById('swMultiInstance'), state.integrations.multiInstance);
     validateDiscordAppIdUI();
+    renderJoinStatus();
 
     syncFpsSlider(state.engine.fps);
     document.getElementById('selRenderer').value = state.engine.renderer;
@@ -1030,122 +1146,79 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     renderDeploymentStatus();
   }
 
-  function setLaunchLogCollapsed(collapsed) {
-    const block = document.getElementById('launchBlock');
-    const button = document.getElementById('toggleLaunchLogBtn');
-    block.classList.toggle('logs-collapsed', collapsed);
-    button.setAttribute('aria-expanded', String(!collapsed));
-    button.setAttribute('aria-label', collapsed ? '展开启动日志' : '收起启动日志');
-    document.getElementById('launchLogToggleIcon').innerHTML = svgIcon(collapsed ? 'chevronDown' : 'chevronUp');
-    document.getElementById('launchLogBox').hidden = collapsed;
-  }
-
-  function setLaunchProgress({ visible = true, pct = 0, title = '正在启动...', sub = '', logLine = '' }) {
-    const block = document.getElementById('launchBlock');
-    const bar = document.getElementById('launchProgressBar');
-    block.classList.toggle('visible', visible);
-    const reopen = document.getElementById('showLaunchLogBtn');
-    reopen.classList.toggle('visible', !visible);
-    reopen.setAttribute('aria-expanded', String(visible));
-    document.getElementById('launchStepLabel').textContent = title;
-    document.getElementById('launchSubStatus').textContent = sub;
-    document.getElementById('launchPctLabel').textContent = `${pct}%`;
-    bar.setAttribute('value', String(pct));
-    bar.style.setProperty('--fallback-pct', `${pct}%`);
-    try { bar.value = pct; } catch (_) {}
-    if (logLine) {
-      const logBox = document.getElementById('launchLogBox');
-      const div = document.createElement('div');
-      div.textContent = logLine;
-      logBox.appendChild(div);
-      logBox.scrollTop = logBox.scrollHeight;
-    }
+  function setLaunchProgress(data) {
+    if (data.visible === false) return finishLaunch({ started: true });
+    splash.progress(data);
   }
 
   function setLaunching(value) {
     launching = value;
+    launchReady = false;
+    cancelRequested = false;
     for (const id of ['heroLaunchBtn', 'heroSplitToggle', 'saveAndLaunchBtn', 'resetConfigBtn']) {
-      const el = document.getElementById(id);
-      if (el) el.disabled = value;
+      document.getElementById(id).disabled = value;
     }
-    const button = document.getElementById('stopLaunchBtn');
-    button.textContent = value ? '取消启动' : '收起';
-    button.setAttribute('aria-label', value ? '取消启动' : '收起启动信息');
-    button.disabled = false;
-    document.getElementById('launchBlock').classList.toggle('finished', !value);
     updateKPIs();
   }
 
-  function finishLaunch({ started, error, warnings = [], mode }) {
+  function finishLaunch({ started, error, warnings = [], mode, demo = false }) {
+    if (!launching) return;
     clearInterval(demoTimer);
     demoTimer = null;
+    if (!demo && mode !== 'studio') clearUpdateInfo();
     setLaunching(false);
     const client = mode === 'studio' ? 'Roblox Studio' : 'Roblox Player';
     const cancelled = error === '启动流程已取消';
-    const title = started ? `${client} 已启动` : cancelled ? '启动已取消' : '启动失败';
-    const sub = started ? warnings.join('；') || '已检测到客户端进程' : error || '未能启动客户端';
-    document.getElementById('launchBlock').classList.toggle('success', Boolean(started));
-    setLaunchProgress({ title, sub, pct: started ? 100 : 0, logLine: `${title} · ${sub}` });
-    if (!started) document.getElementById('launchPctLabel').textContent = '';
-    if (state.activePage !== 'home') showSnackbar(`${title} · ${sub}`, started && !warnings.length ? 'checkCircle' : 'alert');
-    if (started && isTauri) void tauri.call('scan_cache').then(items => {
+    const title = demo ? '预览完成' : started ? `${client} 已启动` : cancelled ? '启动已取消' : '启动失败';
+    const sub = demo ? '未启动客户端' : started ? warnings.join('；') || '已检测到客户端进程' : error || '未能启动客户端';
+    splash.finish({ started, cancelled, title, sub });
+    if (started && !demo && isTauri) void tauri.call('scan_cache').then(items => {
       if (items) window.FlowstrapAPI.setCacheItems(items);
     }).catch(() => {});
   }
 
-  function runDemoLaunchPreview() {
-    if (launching) return;
-    switchPage('home');
-    document.querySelector('.scroll-area').scrollTop = 0;
+  async function runDemoLaunchPreview() {
+    if (launching || splash.active) return;
     setLaunching(true);
-    document.getElementById('launchBlock').classList.remove('success');
-    setLaunchLogCollapsed(false);
-    document.getElementById('launchLogBox').replaceChildren();
+    const opening = splash.begin('player', true);
     const steps = [
-      { pct: 10, title: '正在检查 Roblox 版本', sub: `WindowsPlayer · ${state.deployment.channel}`, logLine: `[预览] 检查 ${state.deployment.channel} 渠道最新版本` },
-      { pct: 42, title: '正在校验客户端组件', sub: '核对清单与数字签名', logLine: '[预览] Authenticode 数字签名校验通过' },
-      { pct: 74, title: '正在应用 FastFlags 与字体', sub: `${state.fastFlags.length} 项 FastFlags · ${state.font}`, logLine: `[预览] 写入 ClientAppSettings.json (${state.fastFlags.length} 项)` },
-      { pct: 100, title: '启动预览完成', sub: '正式启动请在 Windows 桌面版中运行', logLine: '[预览] 动画演示结束，未启动真实进程' }
+      [10, '正在检查 Roblox 版本', `更新渠道 · ${state.deployment.channel}`],
+      [42, '正在校验客户端组件', '核对清单与数字签名'],
+      [74, '正在应用 FastFlags 与字体', `${state.fastFlags.length} 项 FastFlags · ${fontLabel(state)}`],
+      [96, '正在启动客户端', '预览不会启动游戏']
     ];
-    let idx = 0;
-    setLaunchProgress({ visible: true, ...steps[0] });
-    demoTimer = setInterval(() => {
-      idx++;
-      if (idx >= steps.length) {
-        clearInterval(demoTimer);
-        demoTimer = null;
-        setLaunching(false);
-        document.getElementById('launchBlock').classList.add('success');
-        return;
-      }
-      setLaunchProgress({ visible: true, ...steps[idx] });
-    }, 650);
+    let index = 0;
+    const next = () => {
+      if (index === steps.length) return finishLaunch({ started: true, demo: true });
+      const [pct, title, sub] = steps[index++];
+      splash.progress({ pct, title, sub, logLine: `[预览] ${pct}% · ${title} · ${sub}` });
+    };
+    next();
+    await opening;
+    if (launching) demoTimer = setInterval(next, 1600);
   }
 
   async function triggerLaunch(mode = 'player', extra = {}) {
-    if (launching || state.desktopReady === false) return;
+    if (launching || splash.active || state.desktopReady === false) return;
     if (!isTauri && !handlers.onLaunch) {
-      showSnackbar('网页仅供预览，可在启动菜单点击「预览启动动画」体验效果', 'alert');
+      showSnackbar('网页仅供预览，可在启动菜单点击「预览启动窗口」体验效果', 'alert');
       return;
     }
-    if ((mode === 'multi' || (mode === 'player' && state.integrations.multiInstance)) &&
+    if (!extra.rejoinJob && (mode === 'multi' || (mode === 'player' && state.integrations.multiInstance)) &&
         !await confirmAction('客户端可能拒绝新实例或关闭已有窗口。仍尝试启动吗？')) return;
-    if (launching) return;
-    switchPage('home');
-    document.querySelector('.scroll-area').scrollTop = 0;
+    if (launching || splash.active) return;
+    const config = getConfig();
     setLaunching(true);
-    document.getElementById('launchBlock').classList.remove('success');
-    setLaunchLogCollapsed(false);
-    document.getElementById('launchLogBox').replaceChildren();
-    setLaunchProgress({
-      visible: true,
-      pct: 2,
-      title: `正在准备启动 (${mode})`,
-      sub: isTauri ? '正在检查本地客户端与启动设置' : '桌面后端未连接',
+    const opening = splash.begin(mode);
+    splash.progress({
+      pct: 2, title: '正在准备启动', sub: '正在检查本地客户端与启动设置',
       logLine: `[Flowstrap] launch ${mode} · ${state.deployment.channel}`
     });
-    await runOperation('launch', { mode, config: getConfig(), ...extra });
-    if (handlers.onLaunch && launching) setLaunching(false);
+    await opening;
+    if (cancelRequested) return finishLaunch({ mode, error: '启动流程已取消' });
+    if (handlers.onLaunch) launchReady = true;
+    await runOperation('launch', { mode, config, ...extra });
+    if (handlers.onLaunch && launching) finishLaunch({ mode, started: true });
   }
 
   function buildFlagsJson() {
@@ -1164,12 +1237,15 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     return {
       theme: clone(state.theme),
       integrations: clone(state.integrations),
+      overlay: clone(state.overlay),
       customApps: clone(state.customApps),
       engine: clone(state.engine),
       fastFlags: buildFlagsJson(),
       mods: clone(state.mods),
       recentGames: clone(state.recentGames),
       font: state.font,
+      customFont: clone(state.customFont),
+      fontScope: state.fontScope,
       deployment: clone(state.deployment)
     };
   }
@@ -1219,7 +1295,37 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     showSnackbar(`已导入 ${entries.length} 项${rejected ? `，其中 ${rejected} 项格式无效` : ''}`);
   }
 
+  function bindWindowChrome() {
+    if (!isTauri) return;
+    const appWindow = getCurrentWindow();
+    const maximize = document.getElementById('windowMaximizeBtn');
+    const icon = maximize.querySelector('[data-ico]');
+    const reportError = error => showSnackbar(`窗口操作失败：${error?.message || error}`, 'alert');
+
+    async function syncMaximizeButton() {
+      const maximized = await appWindow.isMaximized();
+      document.documentElement.classList.toggle('maximized', maximized);
+      const name = maximized ? 'windowRestore' : 'windowMaximize';
+      if (icon.dataset.ico === name) return;
+      icon.dataset.ico = name;
+      icon.innerHTML = svgIcon(name);
+      maximize.setAttribute('aria-label', maximized ? '还原' : '最大化');
+    }
+
+    document.getElementById('windowMinimizeBtn').addEventListener('click', () => appWindow.minimize().catch(reportError));
+    maximize.addEventListener('click', () => appWindow.toggleMaximize().catch(reportError));
+    document.getElementById('windowCloseBtn').addEventListener('click', () => appWindow.close().catch(reportError));
+    document.getElementById('windowControls').hidden = false;
+
+    // Also cover double-clicks on the drag region and OS window shortcuts.
+    window.addEventListener('resize', () => syncMaximizeButton().catch(reportError));
+    void syncMaximizeButton().catch(reportError);
+  }
+
   function bindEvents() {
+    bindWindowChrome();
+    overlay.bind();
+    void bindLinker(isTauri);
     document.querySelectorAll('#desktopNav .rail-item, #mobileNav .mobile-btn').forEach(btn => {
       btn.addEventListener('click', () => switchPage(btn.dataset.page));
     });
@@ -1245,7 +1351,7 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     document.addEventListener('keydown', e => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        void runOperation('saveConfig', getConfig());
+        if (!splash.active) void runOperation('saveConfig', getConfig());
       }
     });
 
@@ -1282,33 +1388,6 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
       showSnackbar(`已收藏 ${parsed.label}`);
     });
 
-    // Launch Progress Block controls
-    document.getElementById('stopLaunchBtn').addEventListener('click', () => {
-      if (demoTimer) {
-        finishLaunch({ started: false, error: '启动流程已取消', mode: 'player' });
-        return;
-      }
-      if (launching) void runOperation('stopLaunch');
-      else {
-        document.getElementById('launchBlock').classList.remove('visible');
-        document.getElementById('showLaunchLogBtn').classList.add('visible');
-        document.getElementById('showLaunchLogBtn').setAttribute('aria-expanded', 'false');
-      }
-    });
-    document.getElementById('showLaunchLogBtn').addEventListener('click', () => {
-      switchPage('home');
-      const block = document.getElementById('launchBlock');
-      block.classList.add('visible');
-      const reopen = document.getElementById('showLaunchLogBtn');
-      reopen.classList.remove('visible');
-      reopen.setAttribute('aria-expanded', 'true');
-      setLaunchLogCollapsed(false);
-      block.scrollIntoView({ block: 'nearest' });
-    });
-    document.getElementById('toggleLaunchLogBtn').addEventListener('click', () => {
-      setLaunchLogCollapsed(!document.getElementById('launchBlock').classList.contains('logs-collapsed'));
-    });
-
     document.getElementById('clearHistoryBtn').addEventListener('click', async () => {
       if (state.recentGames.length && await confirmAction('清空所有本地游玩记录？')) await runOperation('clearHistory');
     });
@@ -1335,9 +1414,20 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
         });
       });
 
+    document.getElementById('copyJoinLinkBtn').addEventListener('click', async () => {
+      if (!joinStatus?.url || !state.integrations.discordJoin) return;
+      try {
+        await navigator.clipboard.writeText(joinStatus.url);
+        showSnackbar('已复制当前服务器的加入链接');
+      } catch {
+        showSnackbar('无法写入剪贴板，请重试', 'alert');
+      }
+    });
     document.getElementById('discordAppId').addEventListener('input', e => {
       state.integrations.discordAppId = e.target.value.trim();
       validateDiscordAppIdUI();
+      joinStatus = null;
+      renderJoinStatus();
       markDirty(true);
     });
     document.getElementById('discordAppId').addEventListener('change', () => void configureActivityRuntime());
@@ -1507,12 +1597,6 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     });
 
     // Mods
-    document.getElementById('selFont').addEventListener('change', e => {
-      state.font = e.target.value;
-      renderMods();
-      updateKPIs();
-      markDirty(true);
-    });
     document.getElementById('modsSearchInput').addEventListener('input', e => {
       state.modsSearch = e.target.value;
       renderMods();
@@ -1559,6 +1643,7 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     // Deployment & Cache
     document.getElementById('selChannel').addEventListener('change', e => {
       state.deployment.channel = e.target.value;
+      clearUpdateInfo();
       updateKPIs();
       markDirty(true);
       showSnackbar(`已切换渠道至 ${state.deployment.channel}`);
@@ -1595,13 +1680,18 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
           engine: parsed.engine,
           fastFlags: parsed.fastFlags,
           font: parsed.font,
+          fontScope: parsed.fontScope,
+          customFont: parsed.customFont,
           deployment: parsed.deployment
         });
         state.theme = next.theme;
         state.engine = next.engine;
         state.fastFlags = next.fastFlags;
         state.font = next.font;
+        state.fontScope = next.fontScope;
+        state.customFont = next.customFont;
         state.deployment = next.deployment;
+        clearUpdateInfo();
         initRender();
         markDirty(true);
         showSnackbar('已导入配置备份，点击「保存配置」生效');
@@ -1694,6 +1784,7 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
     renderCustomApps();
     renderFastFlags();
     renderMods();
+    void gameFonts.render();
     renderCacheItems();
     updateKPIs();
     switchPage(state.activePage);
@@ -1734,7 +1825,7 @@ import { open, confirm } from '@tauri-apps/plugin-dialog';
   });
   initRender();
   if (isTauri) {
-    document.querySelector('.app-shell').inert = true;
+    setAppLoading(true);
     void tauri.bindEvents().then(() => tauri.hydrate()).catch(showStartupError);
   } else {
     document.getElementById('engineAllowlistStatus').textContent = '网页预览模式。所有界面与配置逻辑均可交互体验，完整安装与启动请在 Windows 桌面版使用。';

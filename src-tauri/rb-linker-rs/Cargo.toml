@@ -1,0 +1,31 @@
+[package]
+name = "rb-linker-rs"
+version = "0.2.0"
+edition = "2021"
+publish = false
+license-file = "LICENSE"
+
+[lib]
+name = "rb_linker"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+brotli = "9"
+chrono = "0.4"
+flate2 = "1"
+futures-util = { version = "0.3", features = ["sink"] }
+md-5 = "0.10"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "gzip", "deflate", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "sync", "time"] }
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
+url = "2"
+urlencoding = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
