@@ -1,0 +1,24 @@
+{
+  "name": "flowstrap-website",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "node --test tests/release.test.js",
+    "test:ui": "node tests/browser.js",
+    "capture": "node tools/capture.mjs",
+    "fonts": "node tools/fonts.mjs"
+  },
+  "dependencies": {
+    "@m3e/web": "2.14.1"
+  },
+  "devDependencies": {
+    "axe-core": "4.11.1",
+    "playwright-core": "1.66.1",
+    "sharp": "0.35.6",
+    "subset-font": "2.10.0",
+    "vite": "8.4.4"
+  }
+}

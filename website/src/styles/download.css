@@ -1,0 +1,42 @@
+.download-hero { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.05fr); gap:2rem; align-items:center; padding-block:clamp(3.5rem,7.2vw,7rem) }
+.release h1 { letter-spacing:-.04em; font-optical-sizing:none; font-size:clamp(3rem,4.5vw,4.45rem); line-height:1.1; font-weight:795; text-wrap:balance }
+.system { display:flex; align-items:center; gap:.6rem; font-weight:550; color:var(--dim); margin:1.35rem 0 2.65rem }
+.system .ico { width:1.15rem; height:1.15rem }
+#release-panel { min-height:12rem }
+#release-title { font-size:clamp(1.42rem,1.97vw,1.94rem); letter-spacing:-.03em; font-weight:665; overflow-wrap:anywhere }
+#release-description { font-weight:460; color:var(--dim); margin-top:.95rem; line-height:1.75; max-width:32rem; text-wrap:pretty }
+#release-panel .actions { margin-top:1.7rem; gap:.7rem }
+#release-panel .button { padding:.84rem 1.45rem; font-size:1rem; min-height:3.4rem }
+#release-notes { margin-top:1rem }
+.hash { margin-top:1.5rem; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:.32rem .65rem; padding:1rem 1.25rem; background:var(--secondary); border-radius:1.5rem; max-width:33rem }
+.hash b { font-size:.9rem; grid-column:1/-1 }
+.hash code { overflow-wrap:anywhere; font:500 .94rem/1.45 var(--mono); user-select:all }
+.hash span { grid-column:1/-1; font-size:.89rem; color:var(--primary) }
+.hash span:empty { display:none }
+.setup-illustration { position:relative; display:grid; place-items:center; aspect-ratio:760/546; isolation:isolate }
+.setup-illustration .shot { width:78%; border-radius:2.1cqi; box-shadow:0 1.5cqi 5cqi -.5cqi #00304035,0 .35cqi 1cqi -.25cqi #00242b1c; border:1px solid var(--line) }
+.install { max-width:61rem; padding-top:1rem }
+.install ol { margin:2.1rem 0 1.4rem; list-style:none; counter-reset:step; display:grid; gap:.44rem }
+.install li { display:flex; align-items:start; gap:1.5rem; background:var(--secondary); padding:1.85rem 2rem; border-radius:.75rem; counter-increment:step }
+.install li:first-child { border-radius:2rem 2rem .75rem .75rem }
+.install li:last-child { border-radius:.75rem .75rem 2rem 2rem }
+.install li::before { content:counter(step); display:grid; place-items:center; background:var(--primary); color:var(--on-primary); font:700 1.2rem var(--font); width:2.6rem; height:2.6rem; flex:none; border-radius:50% }
+.install li h3 { font-size:1.35rem; font-weight:665; margin-bottom:.42rem }
+.install li p { font-size:1rem }
+@media(max-width:60rem) {
+  .download-hero { grid-template-columns:100%; gap:2rem; max-width:40rem; margin-inline:auto; padding-block:4rem 3.2rem }
+  .install { max-width:40rem }
+  .system { margin-bottom:2.15rem }
+  #release-panel { min-height:0 }
+}
+@media(max-width:42rem) {
+  .download-hero { padding-top:3.05rem }
+  .release h1 { font-size:clamp(2.23rem,9.7vw,3.1rem) }
+  .install ol { margin:1.6rem 0 .8rem }
+  .install li { padding:1.4rem 1.15rem; gap:1rem }
+  .install li::before { width:2rem; height:2rem; font-size:1.03rem }
+  .install li h3 { font-size:1.18rem }
+  .install li p { font-size:.955rem }
+  #release-panel .button { padding:.72rem .98rem; font-size:.915rem; min-height:3rem }
+  .setup-illustration { margin-inline:-.4rem }
+}

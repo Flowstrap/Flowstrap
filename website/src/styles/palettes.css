@@ -1,0 +1,300 @@
+/* Generated from the launcher by npm run capture. */
+.shot-m3e { aspect-ratio:832/764; background-image:var(--shot-windows); background-size:110.576923% auto; background-position:0 0% }
+.shot-fluent { aspect-ratio:920/580; background-image:var(--shot-windows); background-size:100% auto; background-position:0 49.16986% }
+.shot-vista { aspect-ratio:904/460; background-image:var(--shot-windows); background-size:101.769912% auto; background-position:0 80.427046% }
+.shot-minimal { aspect-ratio:780/324; background-image:var(--shot-windows); background-size:117.948718% auto; background-position:0 100% }
+.shot-join { aspect-ratio:1190/236; background-image:var(--shot-controls); background-size:100% auto; background-position:0 0% }
+.shot-fonts { aspect-ratio:1190/687; background-image:var(--shot-controls); background-size:100% auto; background-position:0 9.637595% }
+.shot-flags { aspect-ratio:1190/294; background-image:var(--shot-controls); background-size:100% auto; background-position:0 32.19697% }
+.shot-linker { aspect-ratio:1190/189; background-image:var(--shot-controls); background-size:100% auto; background-position:0 41.043536% }
+.shot-discord { aspect-ratio:1190/182; background-image:var(--shot-controls); background-size:100% auto; background-position:0 47.413793% }
+.shot-overlay { aspect-ratio:824/1580; background-image:var(--shot-controls); background-size:144.417476% auto; background-position:0 100% }
+.shot-installer { aspect-ratio:1600/1031; background-image:var(--shot-setup); background-size:100% auto; background-position:0 0% }
+:root {
+  --shot-windows:url('/screenshots/00aec9-light/windows.webp');
+  --shot-controls:url('/screenshots/00aec9-light/controls.webp');
+  --shot-setup:url('/screenshots/00aec9-light/setup.webp');
+  --shot-icon:url('/screenshots/00aec9-light/icon.svg');
+  --app-primary:#00697a;
+  --app-on-primary:#effbff;
+  --app-secondary:#6a587a;
+  --app-tertiary:#7b4a99;
+  --app-surface:#f3faff;
+  --app-surface-container-low:#e5f6ff;
+  --app-surface-container-high:#c9eeff;
+  --app-on-surface:#003747;
+  --app-on-surface-variant:#316579;
+  --app-tertiary-container:color-mix(in srgb, #dba3fa 76%, #f3faff);
+}
+:root[data-seed="#00AEC9"][data-mode="light"] {
+  --shot-windows:url('/screenshots/00aec9-light/windows.webp');
+  --shot-controls:url('/screenshots/00aec9-light/controls.webp');
+  --shot-setup:url('/screenshots/00aec9-light/setup.webp');
+  --shot-icon:url('/screenshots/00aec9-light/icon.svg');
+  --app-primary:#00697a;
+  --app-on-primary:#effbff;
+  --app-secondary:#6a587a;
+  --app-tertiary:#7b4a99;
+  --app-surface:#f3faff;
+  --app-surface-container-low:#e5f6ff;
+  --app-surface-container-high:#c9eeff;
+  --app-on-surface:#003747;
+  --app-on-surface-variant:#316579;
+  --app-tertiary-container:color-mix(in srgb, #dba3fa 76%, #f3faff);
+}
+@media (prefers-color-scheme:dark) { :root:not([data-mode]) {
+  --shot-windows:url('/screenshots/00aec9-dark/windows.webp');
+  --shot-controls:url('/screenshots/00aec9-dark/controls.webp');
+  --shot-setup:url('/screenshots/00aec9-dark/setup.webp');
+  --shot-icon:url('/screenshots/00aec9-dark/icon.svg');
+  --app-primary:#c5f3ff;
+  --app-on-primary:#00606f;
+  --app-secondary:#d1c1d9;
+  --app-tertiary:#e5b4ff;
+  --app-surface:#011017;
+  --app-surface-container-low:#00161e;
+  --app-surface-container-high:#00232e;
+  --app-on-surface:#c7ebfc;
+  --app-on-surface-variant:#8db0c0;
+  --app-tertiary-container:color-mix(in srgb, #e5b4ff 25%, #011017);
+} }
+:root[data-seed="#00AEC9"][data-mode="dark"] {
+  --shot-windows:url('/screenshots/00aec9-dark/windows.webp');
+  --shot-controls:url('/screenshots/00aec9-dark/controls.webp');
+  --shot-setup:url('/screenshots/00aec9-dark/setup.webp');
+  --shot-icon:url('/screenshots/00aec9-dark/icon.svg');
+  --app-primary:#c5f3ff;
+  --app-on-primary:#00606f;
+  --app-secondary:#d1c1d9;
+  --app-tertiary:#e5b4ff;
+  --app-surface:#011017;
+  --app-surface-container-low:#00161e;
+  --app-surface-container-high:#00232e;
+  --app-on-surface:#c7ebfc;
+  --app-on-surface-variant:#8db0c0;
+  --app-tertiary-container:color-mix(in srgb, #e5b4ff 25%, #011017);
+}
+:root[data-seed="#6750A4"][data-mode="light"] {
+  --shot-windows:url('/screenshots/6750a4-light/windows.webp');
+  --shot-controls:url('/screenshots/6750a4-light/controls.webp');
+  --shot-setup:url('/screenshots/6750a4-light/setup.webp');
+  --shot-icon:url('/screenshots/6750a4-light/icon.svg');
+  --app-primary:#6850a5;
+  --app-on-primary:#fdf7ff;
+  --app-secondary:#4d6645;
+  --app-tertiary:#376b21;
+  --app-surface:#fff7ff;
+  --app-surface-container-low:#fbf0ff;
+  --app-surface-container-high:#f3e2ff;
+  --app-on-surface:#3d2a51;
+  --app-on-surface-variant:#6b5681;
+  --app-tertiary-container:color-mix(in srgb, #c2ffa2 76%, #fff7ff);
+}
+:root[data-seed="#6750A4"][data-mode="dark"] {
+  --shot-windows:url('/screenshots/6750a4-dark/windows.webp');
+  --shot-controls:url('/screenshots/6750a4-dark/controls.webp');
+  --shot-setup:url('/screenshots/6750a4-dark/setup.webp');
+  --shot-icon:url('/screenshots/6750a4-dark/icon.svg');
+  --app-primary:#d4c3ff;
+  --app-on-primary:#4a3a72;
+  --app-secondary:#bbcbb2;
+  --app-tertiary:#edffdf;
+  --app-surface:#120b1a;
+  --app-surface-container-low:#181021;
+  --app-surface-container-high:#261a33;
+  --app-on-surface:#f1dfff;
+  --app-on-surface-variant:#b7a4c7;
+  --app-tertiary-container:color-mix(in srgb, #edffdf 25%, #120b1a);
+}
+:root[data-seed="#2563EB"][data-mode="light"] {
+  --shot-windows:url('/screenshots/2563eb-light/windows.webp');
+  --shot-controls:url('/screenshots/2563eb-light/controls.webp');
+  --shot-setup:url('/screenshots/2563eb-light/setup.webp');
+  --shot-icon:url('/screenshots/2563eb-light/icon.svg');
+  --app-primary:#3f5baa;
+  --app-on-primary:#faf8ff;
+  --app-secondary:#3c675a;
+  --app-tertiary:#006c52;
+  --app-surface:#faf8ff;
+  --app-surface-container-low:#f2f3ff;
+  --app-surface-container-high:#e3e7ff;
+  --app-on-surface:#243156;
+  --app-on-surface-variant:#515e86;
+  --app-tertiary-container:color-mix(in srgb, #7df2c9 76%, #faf8ff);
+}
+:root[data-seed="#2563EB"][data-mode="dark"] {
+  --shot-windows:url('/screenshots/2563eb-dark/windows.webp');
+  --shot-controls:url('/screenshots/2563eb-dark/controls.webp');
+  --shot-setup:url('/screenshots/2563eb-dark/setup.webp');
+  --shot-icon:url('/screenshots/2563eb-dark/icon.svg');
+  --app-primary:#b8c8ff;
+  --app-on-primary:#2d4073;
+  --app-secondary:#b2ccc2;
+  --app-tertiary:#96ffd8;
+  --app-surface:#090e1b;
+  --app-surface-container-low:#0d1323;
+  --app-surface-container-high:#171f36;
+  --app-on-surface:#dfe4ff;
+  --app-on-surface-variant:#a1aacb;
+  --app-tertiary-container:color-mix(in srgb, #96ffd8 25%, #090e1b);
+}
+:root[data-seed="#15803D"][data-mode="light"] {
+  --shot-windows:url('/screenshots/15803d-light/windows.webp');
+  --shot-controls:url('/screenshots/15803d-light/controls.webp');
+  --shot-setup:url('/screenshots/15803d-light/setup.webp');
+  --shot-icon:url('/screenshots/15803d-light/icon.svg');
+  --app-primary:#146d34;
+  --app-on-primary:#e9ffe7;
+  --app-secondary:#80553a;
+  --app-tertiary:#984814;
+  --app-surface:#e8ffee;
+  --app-surface-container-low:#dafce4;
+  --app-surface-container-high:#c5f3d5;
+  --app-on-surface:#053a24;
+  --app-on-surface-variant:#39684e;
+  --app-tertiary-container:color-mix(in srgb, #ffa26f 76%, #e8ffee);
+}
+:root[data-seed="#15803D"][data-mode="dark"] {
+  --shot-windows:url('/screenshots/15803d-dark/windows.webp');
+  --shot-controls:url('/screenshots/15803d-dark/controls.webp');
+  --shot-setup:url('/screenshots/15803d-dark/setup.webp');
+  --shot-icon:url('/screenshots/15803d-dark/icon.svg');
+  --app-primary:#dfffde;
+  --app-on-primary:#33683e;
+  --app-secondary:#e5bfa9;
+  --app-tertiary:#ffb690;
+  --app-surface:#031109;
+  --app-surface-container-low:#04170d;
+  --app-surface-container-high:#072516;
+  --app-on-surface:#c9eed5;
+  --app-on-surface-variant:#8fb39c;
+  --app-tertiary-container:color-mix(in srgb, #ffb690 25%, #031109);
+}
+:root[data-seed="#BE123C"][data-mode="light"] {
+  --shot-windows:url('/screenshots/be123c-light/windows.webp');
+  --shot-controls:url('/screenshots/be123c-light/controls.webp');
+  --shot-setup:url('/screenshots/be123c-light/setup.webp');
+  --shot-icon:url('/screenshots/be123c-light/icon.svg');
+  --app-primary:#9d414b;
+  --app-on-primary:#fff7f6;
+  --app-secondary:#3b656f;
+  --app-tertiary:#006975;
+  --app-surface:#fff8f7;
+  --app-surface-container-low:#fff0ee;
+  --app-surface-container-high:#ffe2de;
+  --app-on-surface:#532420;
+  --app-on-surface-variant:#88504a;
+  --app-tertiary-container:color-mix(in srgb, #56ddf1 76%, #fff8f7);
+}
+:root[data-seed="#BE123C"][data-mode="dark"] {
+  --shot-windows:url('/screenshots/be123c-dark/windows.webp');
+  --shot-controls:url('/screenshots/be123c-dark/controls.webp');
+  --shot-setup:url('/screenshots/be123c-dark/setup.webp');
+  --shot-icon:url('/screenshots/be123c-dark/icon.svg');
+  --app-primary:#ffbabe;
+  --app-on-primary:#6f3036;
+  --app-secondary:#b2cbd2;
+  --app-tertiary:#68ecff;
+  --app-surface:#1b0907;
+  --app-surface-container-low:#230d0b;
+  --app-surface-container-high:#351714;
+  --app-on-surface:#ffdeda;
+  --app-on-surface-variant:#d59e97;
+  --app-tertiary-container:color-mix(in srgb, #68ecff 25%, #1b0907);
+}
+:root[data-seed="#D97706"][data-mode="light"] {
+  --shot-windows:url('/screenshots/d97706-light/windows.webp');
+  --shot-controls:url('/screenshots/d97706-light/controls.webp');
+  --shot-setup:url('/screenshots/d97706-light/setup.webp');
+  --shot-icon:url('/screenshots/d97706-light/icon.svg');
+  --app-primary:#914d00;
+  --app-on-primary:#fff7f4;
+  --app-secondary:#4d607d;
+  --app-tertiary:#0062a3;
+  --app-surface:#fff8f4;
+  --app-surface-container-low:#fff1e6;
+  --app-surface-container-high:#ffe4c9;
+  --app-on-surface:#4b2b00;
+  --app-on-surface-variant:#7e5728;
+  --app-tertiary-container:color-mix(in srgb, #81bdff 76%, #fff8f4);
+}
+:root[data-seed="#D97706"][data-mode="dark"] {
+  --shot-windows:url('/screenshots/d97706-dark/windows.webp');
+  --shot-controls:url('/screenshots/d97706-dark/controls.webp');
+  --shot-setup:url('/screenshots/d97706-dark/setup.webp');
+  --shot-icon:url('/screenshots/d97706-dark/icon.svg');
+  --app-primary:#ffc69a;
+  --app-on-primary:#6d3b07;
+  --app-secondary:#bcc7db;
+  --app-tertiary:#9dcaff;
+  --app-surface:#180b01;
+  --app-surface-container-low:#1f1001;
+  --app-surface-container-high:#2f1b02;
+  --app-on-surface:#ffe0c2;
+  --app-on-surface-variant:#cba47a;
+  --app-tertiary-container:color-mix(in srgb, #9dcaff 25%, #180b01);
+}
+:root[data-seed="#0F766E"][data-mode="light"] {
+  --shot-windows:url('/screenshots/0f766e-light/windows.webp');
+  --shot-controls:url('/screenshots/0f766e-light/controls.webp');
+  --shot-setup:url('/screenshots/0f766e-light/setup.webp');
+  --shot-icon:url('/screenshots/0f766e-light/icon.svg');
+  --app-primary:#006b63;
+  --app-on-primary:#e2fffa;
+  --app-secondary:#705d2f;
+  --app-tertiary:#7c5900;
+  --app-surface:#e2ffff;
+  --app-surface-container-low:#d4fbfb;
+  --app-surface-container-high:#bcf2f3;
+  --app-on-surface:#00393a;
+  --app-on-surface-variant:#2a6869;
+  --app-tertiary-container:color-mix(in srgb, #ffc64f 76%, #e2ffff);
+}
+:root[data-seed="#0F766E"][data-mode="dark"] {
+  --shot-windows:url('/screenshots/0f766e-dark/windows.webp');
+  --shot-controls:url('/screenshots/0f766e-dark/controls.webp');
+  --shot-setup:url('/screenshots/0f766e-dark/setup.webp');
+  --shot-icon:url('/screenshots/0f766e-dark/icon.svg');
+  --app-primary:#e4fffa;
+  --app-on-primary:#006b63;
+  --app-secondary:#d6c5a0;
+  --app-tertiary:#ffd78e;
+  --app-surface:#001111;
+  --app-surface-container-low:#001717;
+  --app-surface-container-high:#002425;
+  --app-on-surface:#c2eeee;
+  --app-on-surface-variant:#88b3b3;
+  --app-tertiary-container:color-mix(in srgb, #ffd78e 25%, #001111);
+}
+:root[data-seed="#7C3AED"][data-mode="light"] {
+  --shot-windows:url('/screenshots/7c3aed-light/windows.webp');
+  --shot-controls:url('/screenshots/7c3aed-light/controls.webp');
+  --shot-setup:url('/screenshots/7c3aed-light/setup.webp');
+  --shot-icon:url('/screenshots/7c3aed-light/icon.svg');
+  --app-primary:#6b4fa3;
+  --app-on-primary:#fdf7ff;
+  --app-secondary:#506542;
+  --app-tertiary:#446914;
+  --app-surface:#fef7ff;
+  --app-surface-container-low:#f9f1ff;
+  --app-surface-container-high:#efe3ff;
+  --app-on-surface:#382b53;
+  --app-on-surface-variant:#665883;
+  --app-tertiary-container:color-mix(in srgb, #c9f791 76%, #fef7ff);
+}
+:root[data-seed="#7C3AED"][data-mode="dark"] {
+  --shot-windows:url('/screenshots/7c3aed-dark/windows.webp');
+  --shot-controls:url('/screenshots/7c3aed-dark/controls.webp');
+  --shot-setup:url('/screenshots/7c3aed-dark/setup.webp');
+  --shot-icon:url('/screenshots/7c3aed-dark/icon.svg');
+  --app-primary:#dac5ff;
+  --app-on-primary:#4e3c73;
+  --app-secondary:#bdcbaf;
+  --app-tertiary:#e7ffc5;
+  --app-surface:#100c1a;
+  --app-surface-container-low:#161022;
+  --app-surface-container-high:#231b34;
+  --app-on-surface:#ede0ff;
+  --app-on-surface-variant:#b2a5c9;
+  --app-tertiary-container:color-mix(in srgb, #e7ffc5 25%, #100c1a);
+}
