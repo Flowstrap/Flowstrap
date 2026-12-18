@@ -62,13 +62,22 @@ function findFileRecursive(dir, targetNameLower) {
 
 function extractArchive(zipPath, destDir) {
   if (process.platform === "win32") {
+    // Prefer built-in bsdtar (fast and avoids PS 5.1 loading PS 7's Archive module on GitHub runners).
+    const tar = spawnSync("tar.exe", ["-xf", zipPath, "-C", destDir], {
+      stdio: "inherit",
+      windowsHide: true,
+    });
+    if (!tar.error && tar.status === 0) return;
+
+    const z = zipPath.replace(/'/g, "''");
+    const d = destDir.replace(/'/g, "''");
     const ps = spawnSync(
       "powershell.exe",
       [
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        `Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`,
+        `Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('${z}', '${d}')`,
       ],
       { stdio: "inherit", windowsHide: true },
     );
