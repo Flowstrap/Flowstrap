@@ -458,7 +458,15 @@ async fn install_app_update(
 }
 
 pub fn run() {
-    let context = tauri::generate_context!();
+    #[cfg(not(debug_assertions))]
+    {
+        std::env::remove_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS");
+    }
+    let mut context = tauri::generate_context!();
+    #[cfg(not(debug_assertions))]
+    for window in &mut context.config_mut().app.windows {
+        window.devtools = Some(false);
+    }
     #[cfg(windows)]
     match std::env::args_os().nth(1).as_deref().and_then(|s| s.to_str()) {
         Some("--flowstrap-setup") => return installer::run(context, false),

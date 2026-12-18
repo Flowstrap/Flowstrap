@@ -1,3 +1,4 @@
+import "../../scripts/release-guard.js";
 import '@m3e/web/theme';
 import '@m3e/web/icon-button';
 import '@m3e/web/switch';

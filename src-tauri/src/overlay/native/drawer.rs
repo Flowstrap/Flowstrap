@@ -41,6 +41,7 @@ fn build(app: AppHandle) {
         .always_on_top(true)
         .skip_taskbar(true)
         .disable_drag_drop_handler()
+        .devtools(cfg!(debug_assertions))
         .build();
         let window = match result {
             Ok(window) => window,

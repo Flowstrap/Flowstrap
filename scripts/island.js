@@ -1,3 +1,4 @@
+import "./release-guard.js";
 import '@m3e/web/theme';
 import '@m3e/web/progress-indicator';
 import './monet.js';

@@ -1,3 +1,4 @@
+import "./release-guard.js";
 import './components.js';
 import { bindLinker } from './linker.js';
 import { createOverlaySettings, overlayDefaults } from './overlay-settings.js';

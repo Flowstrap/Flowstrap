@@ -354,6 +354,7 @@ pub(super) fn run(mut context: tauri::Context<tauri::Wry>, uninstall_only: bool)
     window.shadow = true;
     window.maximizable = false;
     window.background_color = Some(tauri::window::Color(23, 29, 30, 255));
+    window.devtools = Some(cfg!(debug_assertions));
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(setup)
