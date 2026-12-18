@@ -43,9 +43,11 @@ impl Fixture {
         fs::create_dir_all(base.join("licenses")).unwrap();
         for name in [
             "FlowstrapInstaller.exe",
+            "ffmpeg.exe",
             "WebView2Loader.dll",
             "uninstall.exe",
             "licenses/rb-linker-rs.txt",
+            "licenses/ffmpeg.txt",
         ] {
             fs::write(base.join(name), name).unwrap();
         }
@@ -132,7 +134,9 @@ fn install_repair_and_uninstall_restore_original_handler_and_preserve_user_files
         fs::read(dir.join("flowstrap.exe")).unwrap(),
         b"FlowstrapInstaller.exe"
     );
+    assert!(dir.join("ffmpeg.exe").is_file());
     assert!(dir.join("licenses/rb-linker-rs.txt").is_file());
+    assert!(dir.join("licenses/ffmpeg.txt").is_file());
     assert!(f.setup.paths.desktop.is_file() && f.setup.paths.menu.is_file());
     fs::write(dir.join("notes.txt"), "mine").unwrap();
     fs::create_dir_all(&f.setup.paths.config).unwrap();
@@ -149,6 +153,7 @@ fn install_repair_and_uninstall_restore_original_handler_and_preserve_user_files
     );
     assert!(!f.setup.paths.menu.exists());
     assert!(!dir.join("flowstrap.exe").exists());
+    assert!(!dir.join("ffmpeg.exe").exists());
     assert!(!dir.join("uninstall.exe").exists());
     assert_eq!(fs::read(config).unwrap(), b"my config");
     assert_eq!(fs::read(dir.join("notes.txt")).unwrap(), b"mine");
@@ -204,7 +209,8 @@ fn cancellation_rolls_back_files_shortcuts_and_registry() {
         assert!(registry::protocol(&f.root).unwrap().is_none());
     }
     let dir = f.run(f.install(), None).unwrap();
-    assert_eq!(f.run(f.remove(true), Some(57)).unwrap_err(), "操作已取消");
+    let uninstall_cancel = 45 + (45 / if cfg!(target_env = "gnu") { 6 } else { 5 }) as u8;
+    assert_eq!(f.run(f.remove(true), Some(uninstall_cancel)).unwrap_err(), "操作已取消");
     assert_eq!(f.setup.original.as_ref(), Some(&dir));
     assert!(f.setup.paths.desktop.exists() && dir.join("flowstrap.exe").exists());
     assert_eq!(

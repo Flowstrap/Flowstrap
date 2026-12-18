@@ -163,6 +163,22 @@ function main() {
   }
 
   const { env, mingwBin } = withProjectBuildTools(rustBin);
+
+  const needsResources = args[0] === "build" || args[0] === "dev";
+  const noBundle = args[0] === "build" && args.includes("--no-bundle");
+  if (needsResources && !noBundle) {
+    const prep = spawnSync(process.execPath, [path.join(scriptDir, "prepare-ffmpeg.js")], {
+      cwd: projectRoot,
+      env,
+      stdio: "inherit",
+      windowsHide: true,
+    });
+    if (prep.error || prep.status !== 0) {
+      process.exitCode = prep.status ?? 1;
+      return;
+    }
+  }
+
   console.log(`[flowstrap] Rust toolchain: ${rustBin}`);
   if (mingwBin) console.log(`[flowstrap] Windows GNU tools: ${mingwBin}`);
 

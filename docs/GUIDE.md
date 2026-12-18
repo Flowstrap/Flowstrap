@@ -18,7 +18,7 @@
 
 - **自动缓冲**：保持 Flowstrap 与游戏内菜单开启，Player 首次进入前台即自动在内存缓冲最近 30 秒 H.264/AAC 分组（上限 96 MiB），按 `Alt + Shift + S` 输出 MP4 至 `视频\Flowstrap`。
 - **系统要求**：Windows Build `20348` 及以上、支持硬件编码（按 `NVENC → AMF → QSV` 依次尝试）的显卡驱动。
-- **FFmpeg 准备**：安装包不捆绑也不自动下载 FFmpeg。请将可信的 `ffmpeg.exe` 放到 `flowstrap.exe` 同目录或 `%ProgramFiles%\ffmpeg\bin`（亦识别 `Windows` / `System32` 中的版本），并用以下命令确认支持 `hwnd`、`hmonitor` 和 `display_border`：
+- **内置 FFmpeg**：Windows 安装包已自带 LGPL 版 `ffmpeg.exe`（安装到 `flowstrap.exe` 同目录，许可见 `licenses/ffmpeg.txt`），安装完即可使用回放与录屏。若是从源码自行构建，`npm run tauri:build` 会自动运行 `npm run prepare:ffmpeg` 下载并校验；如需改用本地版本，可设置环境变量 `FLOWSTRAP_FFMPEG_BIN` 指向你的 `ffmpeg.exe`（须支持 `hwnd`、`hmonitor`、`display_border`）：
   ```powershell
   ffmpeg -hide_banner -h filter=gfxcapture
   ```

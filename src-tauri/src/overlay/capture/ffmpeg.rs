@@ -41,7 +41,7 @@ pub fn executable() -> Result<PathBuf, String> {
     ]
     .into_iter()
     .find(|p| p.is_file() && crate::guard_path(p).is_ok())
-    .ok_or("未找到 FFmpeg，请在 Flowstrap 旁安装带 gfxcapture 的 ffmpeg.exe".into())
+    .ok_or("未找到内置 FFmpeg（ffmpeg.exe），请重新运行安装包修复，或在 Flowstrap 目录放入带 gfxcapture 的 ffmpeg.exe".into())
 }
 fn command(exe: &Path) -> Command {
     let mut c = Command::new(exe);

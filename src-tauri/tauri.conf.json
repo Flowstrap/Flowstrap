@@ -32,7 +32,9 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "windows": {
       "nsis": {
         "template": "installer/bootstrap.nsi",
@@ -40,8 +42,15 @@
         "installMode": "currentUser"
       }
     },
-    "resources": { "rb-linker-rs/LICENSE": "licenses/rb-linker-rs.txt" },
-    "icon": ["icons/icon.ico", "icons/icon.png"],
+    "resources": {
+      "rb-linker-rs/LICENSE": "licenses/rb-linker-rs.txt",
+      "resources/ffmpeg.exe": "ffmpeg.exe",
+      "resources/ffmpeg-license.txt": "licenses/ffmpeg.txt"
+    },
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
     "category": "Utility",
     "shortDescription": "A local Roblox bootstrapper and configuration manager",
     "longDescription": "Flowstrap manages Roblox client startup, settings, FastFlags, mods, and local caches.",

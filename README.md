@@ -30,7 +30,7 @@
 - **启动与自愈**：独立管理 Roblox Player / Studio 安装、更新与签名校验修复，支持 Place ID 启动与实验性多开。
 - **FastFlags / 字体 / Mods**：支持独立 FastFlags、免安装换字体与 Mods 导入，随时可还原。
 - **游戏内叠加层 & 灵动岛**：按 `Alt + F` 呼出 M3E 菜单，支持九宫格改位、单进程音量、重连原房与顶部灵动岛提示。
-- **即时回放 & 录屏**：默认自动缓冲最近 30 秒（`Alt + Shift + S` 保存）并支持手动持续录屏（需自备 FFmpeg）。
+- **即时回放 & 录屏**：默认自动缓冲最近 30 秒（`Alt + Shift + S` 保存）并支持手动持续录屏（安装包已内置 FFmpeg，开箱即用）。
 - **B 站直播联动 & 集成**：内置加密存储的 RB-Linker 弹幕加好友助手，另带活动追踪、Discord RPC 与缓存清理。
 
 ## 快捷键
@@ -57,3 +57,4 @@ npm run tauri:build  # 打包 NSIS 安装包
 
 - 内置 `src-tauri/rb-linker-rs` 遵循 **PolyForm Noncommercial 1.0.0**（[LICENSE](src-tauri/rb-linker-rs/LICENSE)）— `Copyright (c) 2026 RB-Linker contributors`。
 - `public/fonts/` 内置字体（Inter / Noto Sans SC / JetBrains Mono）遵循各自目录中的 SIL OFL 授权。
+- Windows 安装包内置的 `ffmpeg.exe` 采用 **FFmpeg-Builds LGPL** 构建，遵循 **GNU LGPL v2.1+**（安装后位于 `licenses/ffmpeg.txt`）。

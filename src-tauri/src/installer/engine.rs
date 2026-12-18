@@ -11,8 +11,10 @@ use tempfile::TempDir;
 use winreg::RegKey;
 
 const PROGRAM: &str = "flowstrap.exe";
+const FFMPEG: &str = "ffmpeg.exe";
 const UNINSTALLER: &str = "uninstall.exe";
 const LICENSE: &str = r"licenses\rb-linker-rs.txt";
+const FFMPEG_LICENSE: &str = r"licenses\ffmpeg.txt";
 const LOADER: &str = "WebView2Loader.dll";
 
 pub(super) fn check_directory(dir: &Path) -> Result<(), String> {
@@ -210,14 +212,15 @@ impl Setup {
         let com = Apartment::enter()?;
         let mut files = Changes::default();
         let mut registry = registry::Changes::new(root);
-        let mut payload = vec![PROGRAM, UNINSTALLER, LICENSE];
+        let mut payload = vec![PROGRAM, FFMPEG, UNINSTALLER, LICENSE, FFMPEG_LICENSE];
         if cfg!(target_env = "gnu") {
             payload.push(LOADER);
         }
         let uninstall = matches!(request, Request::Uninstall { .. });
         match request {
             Request::Install { options } => {
-                let mut size = 0;
+                let mut staged = Vec::with_capacity(payload.len());
+                let mut size = 0u64;
                 for name in payload {
                     let src = if name == PROGRAM {
                         self.source.clone()
@@ -233,6 +236,11 @@ impl Setup {
                         return Err(format!("安装包中的 {name} 为空"));
                     }
                     size += len;
+                    staged.push((name, src, len));
+                }
+                let mut copied_total = 0u64;
+                for (name, src, len) in staged {
+                    let base = copied_total;
                     files.change(
                         &dir.join(name),
                         Some(&|pending| {
@@ -248,13 +256,12 @@ impl Setup {
                                 }
                                 output.write_all(&buf[..n]).map_err(io_error)?;
                                 copied += n as u64;
-                                if name == PROGRAM {
-                                    report(5 + (copied * 70 / len) as u8, 1)?;
-                                }
+                                report(5 + ((base + copied) * 70 / size) as u8, 1)?;
                             }
                             output.sync_all().map_err(io_error)
                         }),
                     )?;
+                    copied_total += len;
                 }
                 report(80, 2)?;
                 files.shortcut(&com, &self.paths.desktop, &exe, options.desktop_shortcut)?;
@@ -277,7 +284,7 @@ impl Setup {
                     .uninstall(&dir, uninstall_options.restore_protocol)
                     .map_err(|e| format!("无法移除安装记录：{e}"))?;
                 for (n, name) in payload.iter().enumerate() {
-                    report(45 + 12 * n as u8, 2)?;
+                    report(45 + (n * 45 / payload.len()) as u8, 2)?;
                     files.change(&dir.join(name), None)?;
                 }
                 if !uninstall_options.keep_config {
