@@ -83,8 +83,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.release-please.outputs.tag_name }}
+          VERSION: ${{ needs.release-please.outputs.version }}
         run: |
           $dir = "src-tauri/target/release/bundle/nsis"
           $assets = @(Get-ChildItem -Path $dir -Filter "*.exe" | ForEach-Object { $_.FullName })
           $assets += (Resolve-Path "$dir/SHA256SUMS.txt").Path
           gh release upload $env:TAG @assets --clobber
+          if ($env:VERSION -match '^0\.' -or $env:VERSION -match '-') {
+            gh release edit $env:TAG --prerelease
+          }

@@ -12,7 +12,8 @@ use std::{
 };
 
 pub const GITHUB_REPO: &str = "Flowstrap/Flowstrap";
-const LATEST_API_URL: &str = "https://api.github.com/repos/Flowstrap/Flowstrap/releases/latest";
+const RELEASES_API_URL: &str =
+    "https://api.github.com/repos/Flowstrap/Flowstrap/releases?per_page=20";
 const MAX_INSTALLER_BYTES: u64 = 512 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
@@ -82,11 +83,11 @@ pub fn is_allowed_github_url(url: &str) -> bool {
 
 fn parse_version(raw: &str) -> Option<([u64; 3], bool, String)> {
     let trimmed = raw.trim().trim_start_matches(['v', 'V']);
-    let (core, pre) = match trimmed.split_once('-') {
+    let without_build = trimmed.split('+').next().unwrap_or(trimmed);
+    let (core, pre) = match without_build.split_once('-') {
         Some((c, p)) => (c, p.to_string()),
-        None => (trimmed, String::new()),
+        None => (without_build, String::new()),
     };
-    let core = core.split('+').next().unwrap_or(core);
     let mut parts = [0u64; 3];
     let mut count = 0usize;
     for seg in core.split('.') {
@@ -102,22 +103,78 @@ fn parse_version(raw: &str) -> Option<([u64; 3], bool, String)> {
     Some((parts, pre.is_empty(), pre))
 }
 
-pub fn is_newer(latest: &str, current: &str) -> bool {
-    match (parse_version(latest), parse_version(current)) {
-        (Some((l_num, l_stable, l_pre)), Some((c_num, c_stable, c_pre))) => {
-            match l_num.cmp(&c_num) {
-                Ordering::Greater => true,
-                Ordering::Less => false,
-                Ordering::Equal => match (l_stable, c_stable) {
-                    (true, false) => true,
-                    (false, true) => false,
-                    (true, true) => false,
-                    (false, false) => l_pre > c_pre,
-                },
+fn compare_prerelease(left: &str, right: &str) -> Ordering {
+    let mut l_iter = left.split('.');
+    let mut r_iter = right.split('.');
+    loop {
+        match (l_iter.next(), r_iter.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(l), Some(r)) => {
+                if l == r {
+                    continue;
+                }
+                let ord = match (l.parse::<u64>(), r.parse::<u64>()) {
+                    (Ok(ln), Ok(rn)) => ln.cmp(&rn),
+                    (Ok(_), Err(_)) => Ordering::Less,
+                    (Err(_), Ok(_)) => Ordering::Greater,
+                    (Err(_), Err(_)) => l.cmp(r),
+                };
+                if ord != Ordering::Equal {
+                    return ord;
+                }
             }
         }
-        _ => false,
     }
+}
+
+fn compare_versions(left: &str, right: &str) -> Option<Ordering> {
+    let (l_num, l_stable, l_pre) = parse_version(left)?;
+    let (r_num, r_stable, r_pre) = parse_version(right)?;
+    let ord = match l_num.cmp(&r_num) {
+        Ordering::Equal => match (l_stable, r_stable) {
+            (true, true) => Ordering::Equal,
+            (true, false) => Ordering::Greater,
+            (false, true) => Ordering::Less,
+            (false, false) => compare_prerelease(&l_pre, &r_pre),
+        },
+        other => other,
+    };
+    Some(ord)
+}
+
+pub fn is_newer(latest: &str, current: &str) -> bool {
+    matches!(compare_versions(latest, current), Some(Ordering::Greater))
+}
+
+fn allows_prerelease_updates(current_version: &str) -> bool {
+    match parse_version(current_version) {
+        Some((parts, stable, _)) => parts[0] == 0 || !stable,
+        None => true,
+    }
+}
+
+fn pick_latest_release<'a>(
+    releases: &'a [GithubRelease],
+    current_version: &str,
+) -> Option<&'a GithubRelease> {
+    let include_prereleases = allows_prerelease_updates(current_version);
+    releases
+        .iter()
+        .filter(|r| !r.draft)
+        .filter(|r| {
+            if include_prereleases {
+                true
+            } else {
+                !r.prerelease
+                    && parse_version(&r.tag_name).is_some_and(|(_, stable, _)| stable)
+            }
+        })
+        .filter(|r| parse_version(&r.tag_name).is_some())
+        .max_by(|a, b| {
+            compare_versions(&a.tag_name, &b.tag_name).unwrap_or(Ordering::Equal)
+        })
 }
 
 fn pick_installer_asset(assets: &[GithubAsset]) -> Option<&GithubAsset> {
@@ -149,7 +206,7 @@ fn pick_installer_asset(assets: &[GithubAsset]) -> Option<&GithubAsset> {
 pub fn check_latest(current_version: &str) -> Result<UpdateInfo, String> {
     let client = http_client(current_version, Duration::from_secs(12))?;
     let resp = client
-        .get(LATEST_API_URL)
+        .get(RELEASES_API_URL)
         .header("Accept", "application/vnd.github+json")
         .send()
         .map_err(|e| format!("无法连接 GitHub 检查更新：{e}"))?;
@@ -171,11 +228,11 @@ pub fn check_latest(current_version: &str) -> Result<UpdateInfo, String> {
         return Err(format!("GitHub 返回异常状态：HTTP {}", resp.status().as_u16()));
     }
 
-    let release: GithubRelease = resp
+    let releases: Vec<GithubRelease> = resp
         .json()
         .map_err(|e| format!("解析 GitHub 版本信息失败：{e}"))?;
 
-    if release.draft || release.prerelease {
+    let Some(release) = pick_latest_release(&releases, current_version) else {
         return Ok(UpdateInfo {
             current_version: current_version.to_string(),
             latest_version: current_version.to_string(),
@@ -187,13 +244,13 @@ pub fn check_latest(current_version: &str) -> Result<UpdateInfo, String> {
             published_at: None,
             notes: String::new(),
         });
-    }
+    };
 
     let latest_clean = release.tag_name.trim().trim_start_matches(['v', 'V']).to_string();
     let update_available = is_newer(&latest_clean, current_version);
     let asset = pick_installer_asset(&release.assets);
     let release_url = if is_allowed_github_url(&release.html_url) {
-        release.html_url
+        release.html_url.clone()
     } else {
         format!("https://github.com/{GITHUB_REPO}/releases")
     };
@@ -206,8 +263,8 @@ pub fn check_latest(current_version: &str) -> Result<UpdateInfo, String> {
         asset_name: asset.map(|a| a.name.clone()),
         download_url: asset.map(|a| a.browser_download_url.clone()),
         asset_size: asset.map(|a| a.size),
-        published_at: release.published_at,
-        notes: release.body.unwrap_or_default(),
+        published_at: release.published_at.clone(),
+        notes: release.body.clone().unwrap_or_default(),
     })
 }
 
@@ -314,16 +371,49 @@ pub fn spawn_installer(installer_exe: &Path, args: &[String]) -> Result<(), Stri
 mod tests {
     use super::*;
 
+    fn sample_release(tag: &str, prerelease: bool, draft: bool) -> GithubRelease {
+        GithubRelease {
+            tag_name: tag.into(),
+            html_url: format!("https://github.com/Flowstrap/Flowstrap/releases/tag/{tag}"),
+            draft,
+            prerelease,
+            published_at: None,
+            body: None,
+            assets: vec![],
+        }
+    }
+
     #[test]
     fn semver_comparison_handles_tags_and_prereleases() {
         assert!(is_newer("0.2.0", "0.1.0"));
         assert!(is_newer("v1.0.0", "0.9.9"));
         assert!(is_newer("0.1.1", "0.1.0"));
+        assert!(is_newer("0.1.1-alpha.1", "0.1.0"));
+        assert!(is_newer("0.1.1-alpha.10", "0.1.1-alpha.2"));
         assert!(is_newer("0.2.0", "0.2.0-rc.1"));
         assert!(!is_newer("0.1.0", "0.1.0"));
         assert!(!is_newer("v0.1.0", "0.1.0"));
         assert!(!is_newer("0.1.0-beta.1", "0.1.0"));
+        assert!(!is_newer("0.1.1-alpha.2", "0.1.1-alpha.10"));
         assert!(!is_newer("0.0.9", "0.1.0"));
+    }
+
+    #[test]
+    fn release_picker_includes_prereleases_before_1_0_and_skips_after() {
+        let releases = vec![
+            sample_release("v0.1.1-alpha.1", true, false),
+            sample_release("v0.1.1-alpha.2", true, false),
+            sample_release("v0.2.0-alpha.1", true, true),
+        ];
+        let picked = pick_latest_release(&releases, "0.1.0").unwrap();
+        assert_eq!(picked.tag_name, "v0.1.1-alpha.2");
+
+        let stable_releases = vec![
+            sample_release("v1.0.0", false, false),
+            sample_release("v1.1.0-alpha.1", true, false),
+        ];
+        let picked_stable = pick_latest_release(&stable_releases, "1.0.0").unwrap();
+        assert_eq!(picked_stable.tag_name, "v1.0.0");
     }
 
     #[test]
