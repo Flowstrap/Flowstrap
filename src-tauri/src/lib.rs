@@ -462,6 +462,7 @@ pub fn run() {
     {
         std::env::remove_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS");
     }
+    #[allow(unused_mut)]
     let mut context = tauri::generate_context!();
     #[cfg(not(debug_assertions))]
     for window in &mut context.config_mut().app.windows {

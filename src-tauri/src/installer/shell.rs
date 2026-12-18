@@ -123,7 +123,8 @@ impl Apartment {
             let mut path = [0u16; 1024];
             link.GetPath(&mut path, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32)?;
             let n = path.iter().position(|n| *n == 0).unwrap_or(path.len());
-            Ok(String::from_utf16_lossy(&path[..n]).eq_ignore_ascii_case(&exe.to_string_lossy()))
+            let target = String::from_utf16_lossy(&path[..n]);
+            Ok(same_target(Path::new(&target), exe))
         }
     }
     pub fn create(&self, file: &Path, exe: &Path) -> windows::core::Result<()> {
@@ -140,4 +141,20 @@ impl Drop for Apartment {
     fn drop(&mut self) {
         unsafe { CoUninitialize() }
     }
+}
+
+fn normalize_target(path: &Path) -> String {
+    if let Ok(canon) = fs::canonicalize(path) {
+        return canon.to_string_lossy().to_ascii_lowercase();
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+        if let Ok(canon_parent) = fs::canonicalize(parent) {
+            return canon_parent.join(name).to_string_lossy().to_ascii_lowercase();
+        }
+    }
+    path.to_string_lossy().replace('/', "\\").to_ascii_lowercase()
+}
+
+fn same_target(left: &Path, right: &Path) -> bool {
+    normalize_target(left) == normalize_target(right)
 }
