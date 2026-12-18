@@ -1,0 +1,49 @@
+# Flowstrap 详细说明与开发指南
+
+本文件承接主页精简后的细则说明，涵盖游戏内叠加层、即时回放、RB-Linker、本地数据与测试命令。
+
+## 游戏内叠加层与布局
+
+- 进入 Roblox Player 后按 `Alt + F` 呼出菜单，按同键或 `Esc` 返回游戏；若热键被占用会自动尝试 `Alt + Shift + F`，可在「集成 → 游戏内叠加层」修改。
+- **位置调整**：点击控制面板顶部「叠加层位置」，分别选择灵动岛、状态胶囊或控制面板，用九宫格初定位，再用方向键微调（默认 1%，按住 `Shift` 为 5%），保存至独立的 `overlay-layout.json`。
+- **音量与重连**：通过 WASAPI 仅控制匹配 Roblox Player PID 的音频会话；「重连原房」会先向原窗口发送正常关闭请求（最多等待 12 秒，不强杀），再复用本地已校验版本重连。
+
+## 顶部灵动岛与 B 站直播联动（RB-Linker）
+
+- 在「集成 → B 站直播联动 → 配置」填写直播间号与 Roblox 凭据，开启后在页面内扫码登录 B 站即可监听 `#好友 用户名或 ID` 弹幕排队发送好友申请。
+- 自动同意与直播间公开反馈默认关闭；**开启自动同意会处理所有待处理申请（含历史申请）**。待处理申请按轮询获取（默认 60 秒）。
+- `src-tauri/rb-linker-rs` 作为本地库运行（无 HTTP 服务和终端），配置与 B 站登录缓存位于本地数据目录 `rb-linker/`，使用当前 Windows 账户的 DPAPI 加密，二维码仅驻留内存。
+
+## 即时回放与持续录制（FFmpeg）
+
+- **自动缓冲**：保持 Flowstrap 与游戏内菜单开启，Player 首次进入前台即自动在内存缓冲最近 30 秒 H.264/AAC 分组（上限 96 MiB），按 `Alt + Shift + S` 输出 MP4 至 `视频\Flowstrap`。
+- **系统要求**：Windows Build `20348` 及以上、支持硬件编码（按 `NVENC → AMF → QSV` 依次尝试）的显卡驱动。
+- **FFmpeg 准备**：安装包不捆绑也不自动下载 FFmpeg。请将可信的 `ffmpeg.exe` 放到 `flowstrap.exe` 同目录或 `%ProgramFiles%\ffmpeg\bin`（亦识别 `Windows` / `System32` 中的版本），并用以下命令确认支持 `hwnd`、`hmonitor` 和 `display_border`：
+  ```powershell
+  ffmpeg -hide_banner -h filter=gfxcapture
+  ```
+- 默认仅按 HWND 采集游戏窗口（建议无边框窗口模式）及 Player 进程树音频；全屏黑屏时可在设置中显式授权「显示器后备」（注意可能录入其他顶层窗口或通知）。
+
+## 本地数据、字体与 Mods
+
+- **应用配置目录**：保存 `config.json`、`overlay-layout.json` 与 Player FastFlags 允许列表缓存。
+- **应用本地数据目录**：保存独立 Player/Studio 版本、下载包缓存、导入字体、Mods、恢复备份与加密后的 `rb-linker/`。
+- **字体与 Mods**：支持内置 OFL 字体或导入外部 `TTF / OTF / TTC`（≤ 64 MiB）；Mods 仅允许 `content` / `shaders` 下受支持的普通文件，拒绝符号链接。
+- **共享设置提示**：FPS 上限会写入 Roblox 共享的 `GlobalBasicSettings_13.xml`；可选的服务器大致地区查询会将服务器 IP 发往 `ipwho.is`。
+
+## 开发与测试命令
+
+```powershell
+# 若 Rust 安装在非标准位置
+$env:FLOWSTRAP_RUST_BIN = "D:\Rust\bin"
+npm run tauri:dev
+```
+
+```powershell
+# 原生叠加层 / 音频 / 回放路径测试（不启动游戏）
+cargo test --release --locked --manifest-path src-tauri/Cargo.toml --lib overlay:: -- --include-ignored --test-threads=1
+
+# 灵动岛与抽屉真实 WebView 生命周期测试
+npm run build
+cargo test --release --locked --features custom-protocol --manifest-path src-tauri/Cargo.toml --lib real_webview_lifetime -- --ignored --nocapture
+```
