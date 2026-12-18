@@ -1,6 +1,6 @@
 [package]
 name = "flowstrap"
-version = "0.1.0"
+version = "0.1.1-alpha"
 description = "Flowstrap Roblox bootstrapper"
 authors = ["Flowstrap contributors"]
 edition = "2021"

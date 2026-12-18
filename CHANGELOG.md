@@ -1,0 +1,30 @@
+# Changelog
+
+## [0.1.1-alpha](https://github.com/Flowstrap/Flowstrap/compare/v0.1.0...v0.1.1-alpha) (2026-12-18)
+
+
+### 新功能
+
+* add native Roblox overlay, automatic replay and RB-Linker ([bd9b3e7](https://github.com/Flowstrap/Flowstrap/commit/bd9b3e75a8def93f3740e42c06596099f6906a26))
+* **installer:** add Flowstrap installer UI ([9412f76](https://github.com/Flowstrap/Flowstrap/commit/9412f76e6a1e28e77fdcdf4fb0695603ec30707d))
+* **installer:** bundle LGPL ffmpeg.exe inside Windows setup package ([82f400b](https://github.com/Flowstrap/Flowstrap/commit/82f400b870eb46c9a98ed274f6dfd51399c3b3e2))
+* **installer:** run the Flowstrap wizard for Windows setup and removal ([22653a4](https://github.com/Flowstrap/Flowstrap/commit/22653a4edb4ab4989d221a024596317d77ab18f2))
+* **release:** use alpha prereleases before 1.0 ([a696ba8](https://github.com/Flowstrap/Flowstrap/commit/a696ba800eae427a3acd243a83e3f56e1e44fbbf))
+* **ui:** upgrade to official M3E components and add beginner-friendly launcher features ([4385821](https://github.com/Flowstrap/Flowstrap/commit/438582186e3e137bba581262ddc28ded30d460dc))
+* **update:** add GitHub Releases update check to launcher and installer ([d4310e0](https://github.com/Flowstrap/Flowstrap/commit/d4310e0f7ec2a0c4780132ca371e759fc10a7ae5))
+
+
+### 问题修复
+
+* **app:** disable DevTools in release builds ([2d56b93](https://github.com/Flowstrap/Flowstrap/commit/2d56b93cacf680fc4246174849ac04e8c5bc5b3b))
+* **build:** use tar.exe to extract FFmpeg archive on Windows ([98c5a9c](https://github.com/Flowstrap/Flowstrap/commit/98c5a9c83d706018c5a321a0fee95c400ff17af3))
+* **installer:** canonicalize shortcut target paths for 8.3 short names ([fee6b55](https://github.com/Flowstrap/Flowstrap/commit/fee6b554304c6b62a610a0345adadef6f89b25cc))
+
+
+### 文档更新
+
+* **installer:** polish README ([488b741](https://github.com/Flowstrap/Flowstrap/commit/488b741801cd33ad0b31a60ac241d3f20bfbf03c))
+* remove emojis from README ([2b8def5](https://github.com/Flowstrap/Flowstrap/commit/2b8def5a18495c49135064feca69158b0c67ec83))
+* restore hero badges and split guide to docs/GUIDE.md ([f9fa76d](https://github.com/Flowstrap/Flowstrap/commit/f9fa76d0285abdec227dc673654dd168fcf19f53))
+* rewrite README ([1f21a8d](https://github.com/Flowstrap/Flowstrap/commit/1f21a8d9206399dc960b3772656da1d405e31c71))
+* simplify README ([438d309](https://github.com/Flowstrap/Flowstrap/commit/438d3095e850bf94192ff6d6de71be0e5e48e72b))
