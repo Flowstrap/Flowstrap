@@ -35,7 +35,9 @@ export const zh = {
     ['如何配置即时回放？', 'Windows 安装包已内置 FFmpeg，无需另行安装。保持启动器和游戏内叠加层开启，启用自动回放。回放就绪后按 {save}，视频会保存在「视频 / Flowstrap」。详见{guide}。'],
     ['遇到问题该怎么办？', '可以先查阅{guide}。如果问题依旧，请前往 {issues}，附上系统版本、Flowstrap 版本和复现步骤。请先移除账号信息、凭据和其他隐私数据。'],
   ],
-  downloadLink: '下载页', report: '反馈问题', versions: '版本记录', license: '许可说明',
+  downloadLink: '下载页', report: '反馈问题', discussionsLabel: '讨论区', prLabel: '提交 PR', versions: '版本记录', license: '许可说明',
+  projectNoteTitle: '关于这个项目',
+  projectNoteBody: 'Flowstrap 纯属开发者个人审美的产物，初衷只是想做一款 Material 3 Expressive 风格的 Roblox 启动器。项目不保证稳定或定期更新，大多数功能也可能长期处于实验性状态。如果有想要的新功能，欢迎去 {discussions} 交流（我会定期查看并收录），也可以直接提交 {issues} 或发起 {pulls}。',
   disclaimer: 'Flowstrap 是独立的第三方项目，与 Roblox Corporation 无隶属关系。',
   downloads: {
     title: '下载 Flowstrap', subtitle: 'Windows 10 / 11 · x64', installerAlt: 'Flowstrap 安装向导的开始页面',

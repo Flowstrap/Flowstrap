@@ -26,7 +26,7 @@
 ---
 
 > [!NOTE]
-> 本启动器纯属开发者个人审美的产物，不保证稳定或定期更新，大多数功能也可能长期处于实验性状态。
+> 本启动器纯属开发者个人审美的产物，初衷只是想做一款 Material 3 Expressive 风格的 Roblox 启动器。项目不保证稳定或定期更新，大多数功能也可能长期处于实验性状态。如果你有想要的新功能，欢迎到 [GitHub Discussions](https://github.com/Flowstrap/Flowstrap/discussions) 交流（会定期查看并收录），也可以直接提交 [Issue](https://github.com/Flowstrap/Flowstrap/issues) 或 [Pull Request](https://github.com/Flowstrap/Flowstrap/pulls)。
 
 ## 概览
 

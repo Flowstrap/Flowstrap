@@ -8,6 +8,8 @@ const repo = 'https://github.com/Flowstrap/Flowstrap';
 const releases = `${repo}/releases`;
 const guide = `${repo}/blob/main/docs/GUIDE.md`;
 const issues = `${repo}/issues`;
+const discussions = `${repo}/discussions`;
+const pulls = `${repo}/pulls`;
 const hrefs = { zh: '/', en: '/en/' };
 const link = (url, label, cls = '') => `<a href="${url}" class="${cls}">${label}${icon('external')}</a>`;
 const downloadLink = (home, t) => `<a class="button primary" href="${home}download/">${icon('windows')}${t.get}</a>`;
@@ -19,6 +21,7 @@ function inline(text, t, home) {
   const values = {
     overlay: keys('Alt','F'), save: keys('Alt','Shift','S'), fallback: keys('Alt','Shift','F'),
     guide: `<a href="${guide}">${t.guide}</a>`, issues: `<a href="${issues}">GitHub Issues</a>`,
+    discussions: `<a href="${discussions}">GitHub Discussions</a>`, pulls: `<a href="${pulls}">Pull Request</a>`,
     download: `<a href="${home}download/">${t.downloadLink}</a>`,
   };
   return text.replace(/\{(\w+)\}/g, (_, key) => values[key]);
@@ -45,7 +48,7 @@ function header(t, home, alternate, isDownload) {
 
 function footer(t, home) {
   return `<footer><div class="wrap">
-    <div class="foot-row">${brand(home)}<nav aria-label="${t.footer}">${link(repo,'GitHub')}${link(guide,t.guide)}${link(issues,t.report)}${link(releases,t.versions)}${link(`${repo}#许可`,t.license)}</nav></div>
+    <div class="foot-row">${brand(home)}<nav aria-label="${t.footer}">${link(repo,'GitHub')}${link(guide,t.guide)}${link(discussions,t.discussionsLabel)}${link(issues,t.report)}${link(releases,t.versions)}${link(`${repo}#许可`,t.license)}</nav></div>
     <div class="smallprint"><span>© ${new Date().getUTCFullYear()} Flowstrap</span><span>${t.disclaimer}</span></div>
   </div></footer>`;
 }
@@ -90,6 +93,17 @@ function landing(t, home) {
     ${features(t,home)}
     <section class="faq wrap" id="faq" aria-labelledby="questions"><div><h2 id="questions">${t.faq}</h2>${link(issues,t.report,'text-link')}</div>
       <div class="questions">${t.questions.map(([q,a],i)=>`<details ${!i?'open':''}><summary>${icon('chevronDown')}${q}</summary><p>${inline(a,t,home)}</p></details>`).join('')}</div>
+    </section>
+    <section class="project-note wrap" aria-labelledby="project-note-title">
+      <div class="project-note-copy">
+        <h2 id="project-note-title">${t.projectNoteTitle}</h2>
+        <p>${inline(t.projectNoteBody,t,home)}</p>
+      </div>
+      <div class="actions">
+        ${link(discussions,t.discussionsLabel,'button tonal')}
+        ${link(issues,t.report,'button tonal')}
+        ${link(pulls,t.prLabel,'button tonal')}
+      </div>
     </section>
     <div class="endcap wrap">${logo()}<b>Flowstrap</b>${downloadLink(home,t)}</div>`;
 }

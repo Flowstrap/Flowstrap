@@ -35,7 +35,9 @@ export const en = {
     ['How do I set up instant replay?', 'The Windows installer includes FFmpeg. Keep Flowstrap running with the overlay and automatic replay enabled. Once ready, press {save} to save a clip to Videos / Flowstrap. See the {guide} for details.'],
     ['How can I report a problem?', 'Check the {guide} first. If you still need help, open a ticket on {issues} with your Windows and Flowstrap versions and steps to reproduce. Remove personal information and credentials before posting.'],
   ],
-  downloadLink: 'download page', report: 'Report an issue', versions: 'Release history', license: 'Licenses',
+  downloadLink: 'download page', report: 'Report an issue', discussionsLabel: 'Discussions', prLabel: 'Submit a PR', versions: 'Release history', license: 'Licenses',
+  projectNoteTitle: 'About this project',
+  projectNoteBody: 'Flowstrap is a personal aesthetic project that started simply because I wanted a Material 3 Expressive Roblox launcher. Regular or stable updates aren’t guaranteed, and most features may remain experimental long-term. Have an idea for a feature? Share it in {discussions} (I review and collect ideas there), or open {issues} or a {pulls}.',
   disclaimer: 'Flowstrap is an independent third-party project, not affiliated with Roblox Corporation.',
   downloads: {
     title: 'Download Flowstrap', subtitle: 'Windows 10 / 11 · x64', installerAlt: 'Welcome screen of the Flowstrap setup wizard',
