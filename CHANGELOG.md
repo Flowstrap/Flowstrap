@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.2](https://github.com/Flowstrap/Flowstrap/compare/v0.1.1-alpha...v0.1.2) (2026-12-19)
+
+
+### 新功能
+
+* **overlay:** 重构游戏内状态胶囊、控制面板与灵动岛通知 ([9275ec5](https://github.com/Flowstrap/Flowstrap/commit/9275ec5393b28d90acebf3e63b278dd7404fe8fa))
+
+
+### 文档更新
+
+* add project status notice to README ([374bd99](https://github.com/Flowstrap/Flowstrap/commit/374bd995bf9b7995c9568157adf7b081b0889419))
+* **website:** add project origin note and Discussions/Issues/PR links ([a15cb2f](https://github.com/Flowstrap/Flowstrap/commit/a15cb2f015597688a3d7dbc25ff05164f618a49d))
+
 ## [0.1.1-alpha](https://github.com/Flowstrap/Flowstrap/compare/v0.1.0...v0.1.1-alpha) (2026-12-18)
 
 
