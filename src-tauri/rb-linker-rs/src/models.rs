@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use tokio::sync::{watch, RwLock};
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct BiliCredential {
     #[serde(rename = "SESSDATA")]
     pub sessdata: String,
@@ -14,8 +14,6 @@ pub struct BiliCredential {
     pub buvid4: String,
     #[serde(rename = "DedeUserID", default)]
     pub dedeuserid: String,
-    #[serde(default)]
-    pub ac_time_value: String,
 }
 
 impl BiliCredential {
@@ -131,6 +129,7 @@ pub struct LogEntry {
 
 #[derive(Debug, Clone)]
 pub struct DashboardSnapshot {
+    pub login_verified: bool,
     pub bilibili_status: (String, StatusTone),
     pub roblox_status: (String, StatusTone),
     pub sent_count: u64,
@@ -154,6 +153,7 @@ impl SharedDashboard {
             qr: watch::channel(None).0,
             changes: watch::channel(()).0,
             inner: Arc::new(RwLock::new(DashboardSnapshot {
+                login_verified: false,
                 bilibili_status: ("等待连接".into(), StatusTone::Warn),
                 roblox_status: ("等待连接".into(), StatusTone::Warn),
                 sent_count: 0,
@@ -184,6 +184,7 @@ impl SharedDashboard {
     pub async fn status(&self) -> serde_json::Value {
         let s = self.inner.read().await;
         serde_json::json!({
+            "biliVerified": s.login_verified, "biliError": s.bilibili_status.1 == StatusTone::Error,
             "bilibili": s.bilibili_status.0, "roblox": s.roblox_status.0,
             "sent": s.sent_count, "accepted": s.accepted_count, "queued": s.queue_size,
             "hasQr": self.qr.borrow().is_some()
@@ -213,6 +214,13 @@ impl SharedDashboard {
 
     pub async fn error(&self, msg: impl Into<String>) {
         self.push_log(LogKind::Error, "ERROR", msg).await;
+    }
+
+    pub(crate) async fn login_verified(&self) {
+        let mut state = self.inner.write().await;
+        state.login_verified = true;
+        state.bilibili_status = ("正在准备直播间".into(), StatusTone::Info);
+        self.changes.send_replace(());
     }
 
     pub async fn set_bili_status(&self, text: impl Into<String>, tone: StatusTone) {

@@ -122,6 +122,8 @@ struct Candidate {
     universe: Option<u64>,
     job: String,
     ip: Ipv4Addr,
+    relay: Option<(u16, i64)>, // port and Player's UDMUX timestamp in milliseconds
+    metrics: overlay::Metrics,
     seen: Instant,
     started: i64,
     restricted: bool,
@@ -136,6 +138,7 @@ struct PlayTime {
 struct Signals {
     joining: Regex,
     relay: Regex,
+    accepted: Regex,
     joined: Regex,
     pending: Option<Candidate>,
     clock: Option<PlayTime>,
@@ -149,9 +152,10 @@ enum Signal {
 impl Signals {
     fn new() -> Self {
         Self {
-            joining:Regex::new(r"\[FLog::Output\] ! Joining game '([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})' place ([1-9][0-9]{0,19}) at ([0-9.]+)").unwrap(),
-            relay:Regex::new(r"^[^\[]*\[FLog::Network\] UDMUX Address = ([0-9.]+), Port = [0-9]+ \| RCC Server Address = ([0-9.]+),").unwrap(),
-            joined:Regex::new(r"^[^\[]*\[FLog::Network\] serverId: ([0-9.]+)\|[0-9]+").unwrap(),
+            joining:Regex::new(r"^[^\[]*\[FLog::Output\] ! Joining game '([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})' place ([1-9][0-9]{0,19}) at ([0-9.]+)").unwrap(),
+            relay:Regex::new(r"^[^\[]*\[FLog::Network\] UDMUX Address = ([0-9.]+), Port = ([0-9]+) \| RCC Server Address = ([0-9.]+),").unwrap(),
+            accepted:Regex::new(r"^[^\[]*\[D?FLog::NetworkClient\] Connection accepted from ([0-9.]+)\|([0-9]+)\b").unwrap(),
+            joined:Regex::new(r"^[^\[]*\[FLog::Network\] serverId: ([0-9.]+)\|([0-9]+)\b").unwrap(),
             pending:None,
             clock:None,
             restricted:false,
@@ -159,7 +163,7 @@ impl Signals {
     }
 
     fn parse(&mut self, line: &str, since: SystemTime) -> Option<Signal> {
-        if !line.contains("[FLog::") {
+        if !line.contains("[FLog::") && !line.contains("[DFLog::NetworkClient]") {
             return None;
         }
         let (stamp, _) = line.split_once(',')?;
@@ -203,6 +207,8 @@ impl Signals {
                 universe: None,
                 job: c[1].to_owned(),
                 ip: c[3].parse().ok()?,
+                relay: None,
+                metrics: overlay::Metrics::default(),
                 seen: Instant::now(),
                 started: time,
                 restricted: std::mem::take(&mut self.restricted),
@@ -219,11 +225,26 @@ impl Signals {
                 pending.universe = field("universeid:").filter(|&id| id != 0);
             }
         } else if let Some(c) = self.relay.captures(line) {
-            if c[2].parse::<Ipv4Addr>().ok()? == pending.ip {
+            let port = c[2].parse::<u16>().ok()?;
+            if port != 0 && c[3].parse::<Ipv4Addr>().ok()? == pending.ip && time >= pending.started {
                 pending.ip = c[1].parse().ok()?;
+                pending.relay = Some((port, stamp.timestamp_millis()));
+                pending.metrics.connect_ms = None;
+            }
+        } else if let Some(c) = self.accepted.captures(line) {
+            // This measures connection setup, not an RTT. Require the exact
+            // same relay on all three records; never time log tail polling.
+            let (port, since) = pending.relay?;
+            let elapsed = stamp.timestamp_millis() - since;
+            if c[1].parse::<Ipv4Addr>().ok()? == pending.ip && c[2].parse::<u16>().ok()? == port
+                && (1..=60_000).contains(&elapsed) && pending.metrics.connect_ms.is_none()
+            {
+                pending.metrics.connect_ms = Some(elapsed as u16);
             }
         } else if let Some(c) = self.joined.captures(line) {
+            let port = c[2].parse::<u16>().ok()?;
             if c[1].parse::<Ipv4Addr>().ok()? == pending.ip
+                && port != 0 && pending.relay.is_none_or(|(p, _)| p == port)
                 && pending.seen.elapsed() < Duration::from_secs(120)
                 && (0..=120).contains(&(time - pending.started))
             {
@@ -357,7 +378,7 @@ impl Session {
         prefs: &Preferences,
         catalog: &Catalog,
     ) -> Self {
-        let Candidate { place, universe, job, ip, started, restricted, .. } = joined;
+        let Candidate { place, universe, job, ip, started, restricted, metrics, .. } = joined;
         let experience = catalog.start(place, universe);
         let entry = RecentGame {
             id: place.to_string(),
@@ -390,7 +411,7 @@ impl Session {
         let player=running(Target::Player.exe()).ok().and_then(|ids|match ids.as_slice(){ [pid]=>Some(*pid), _=>None });
         Self {
             player, job, announced: false, entry, public_link, join_status: None,
-            started, experience, location, metrics: Default::default(),
+            started, experience, location, metrics,
             #[cfg(windows)]
             ping: overlay::ServerPing::new(ip),
             notice_pending: player.map(|_| Instant::now()),
@@ -523,22 +544,16 @@ fn watch(app:AppHandle){
             if let Some(path)=Tail::newest(root,Some(started)) {
                 if let Ok((_,bytes))=tail.read(path,8*1024*1024) {
                     let mut active=None;
-                    let mut metrics = overlay::Metrics::default();
                     let now = Utc::now().timestamp_millis();
                     for line in String::from_utf8_lossy(&bytes).lines() {
                         match signals.parse(line,started) {
-                            Some(Signal::Join(candidate))=>{
-                                active=Some(candidate);
-                                metrics=overlay::Metrics::default();
-                            }
+                            Some(Signal::Join(candidate))=>active=Some(candidate),
                             Some(Signal::Leave)=>active=None,
-                            None=>if let Some(game) = &active { metrics.observe(line, game.started, now); }
+                            None=>if let Some(game) = &mut active { game.metrics.observe(line, game.started, now); }
                         }
                     }
                     if let Some(candidate)=active {
-                        let mut game=Session::begin(&app,candidate,http.as_ref(),&prefs,&catalog);
-                        game.metrics=metrics;
-                        session=Some(game);
+                        session=Some(Session::begin(&app,candidate,http.as_ref(),&prefs,&catalog));
                     }
                 }
             }
@@ -592,6 +607,32 @@ mod tests {
             panic!("expected a confirmed join");
         };
         game
+    }
+
+    #[test]
+    fn setup_time_belongs_only_to_the_confirmed_relay_and_is_not_live_ping() {
+        let mut s = Signals::new();
+        let start = "[FLog::Output] ! Joining game '00000000-1111-2222-3333-444444444444' place 1 at 10.1.2.3";
+        let relay = "2026-01-01T00:00:02.812Z,0,0,7 [FLog::Network] UDMUX Address = 192.0.2.2, Port = 3000 | RCC Server Address = 10.1.2.3, Port = 3000";
+        let accepted = "2026-01-01T00:00:02.985Z,0,0,6,Info [DFLog::NetworkClient] Connection accepted from 192.0.2.2|3000";
+        for (event, expected) in [
+            (accepted.to_owned(), Some(173)),
+            (accepted.replace("3000", "3001"), None),
+            (accepted.replace("192.0.2.2", "192.0.2.3"), None),
+            (accepted.replace("[DFLog", "[FLog::Output] [DFLog"), None),
+            (accepted.replace(".985Z", ".810Z"), None),
+        ] {
+            line(&mut s, 1, start);
+            s.parse(relay, SystemTime::UNIX_EPOCH);
+            s.parse(&event, SystemTime::UNIX_EPOCH);
+            assert!(line(&mut s, 3, "[FLog::Network] serverId: 192.0.2.2|3010").is_none());
+            let Some(Signal::Join(game)) = line(&mut s, 3, "[FLog::Network] serverId: 192.0.2.2|3000")
+            else { panic!("expected a confirmed relay"); };
+            assert_eq!(game.metrics.connect_ms, expected);
+            assert!(game.metrics.values(3_000).1.is_none());
+            line(&mut s, 4, "[FLog::Network] Time to disconnect replication data:");
+            assert_eq!(join(&mut s, 5, 2, 30).metrics.connect_ms, None);
+        }
     }
 
     #[test]

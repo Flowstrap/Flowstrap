@@ -54,11 +54,20 @@ export async function bindLinker(desktop) {
     running = status.running;
     controls();
     if (changed) hint(running ? '停止联动后可更改配置。' : '配置已保留。');
-    $('Status').classList.toggle('is-error', Boolean(status.error));
-    $('Status').classList.toggle('is-ok', running && status.bilibili === '已连接');
-    $('Status').textContent = status.error || (running ?
-      `B 站：${status.bilibili} · Roblox：${status.roblox} · 已发送 ${status.sent} · 已同意 ${status.accepted} · 排队 ${status.queued}` :
-      saved?.hasAccount ? `未启动 · 直播间 ${saved.config.biliRoomId}` : '未启动 · 请先配置账号');
+    // Login, room and Roblox checks are independent. In particular, a bad
+    // room number shouldn't tell the user to scan the same account again.
+    $('Verified').hidden = !status.biliVerified;
+    const connected = running && status.bilibili === '已连接';
+    const label = $('Status');
+    label.classList.toggle('is-error', Boolean(status.error || status.biliError));
+    label.classList.toggle('is-ok', connected && status.roblox === '已连接');
+    let message = status.error;
+    if (!message && !running) message = saved?.hasAccount ? `未启动 · 直播间 ${saved.config.biliRoomId}` : '未启动 · 请先配置账号';
+    if (!message && !status.biliVerified) message = `B 站：${status.bilibili}`;
+    if (!message) message = `直播间：${status.bilibili} · Roblox：${status.roblox}`;
+    if (label.textContent !== message) label.textContent = message;
+    $('Counts').hidden = !connected;
+    if (connected) $('Counts').textContent = `已发送 ${status.sent} · 已同意 ${status.accepted} · 排队 ${status.queued}`;
     if (!status.hasQr) return resetQr();
     const url = await invoke('rb_linker_qr');
     if (request !== revision) return;
@@ -68,6 +77,8 @@ export async function bindLinker(desktop) {
   }
   function failure(error) {
     resetQr();
+    $('Verified').hidden = $('Counts').hidden = true;
+    $('Status').classList.remove('is-ok');
     $('Status').classList.add('is-error');
     $('Status').textContent = String(error);
   }

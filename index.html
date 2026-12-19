@@ -297,7 +297,7 @@
                       <label for="hudClock"><m3e-checkbox id="hudClock"></m3e-checkbox>本地时间</label>
                       <label for="hudCapture"><m3e-checkbox id="hudCapture"></m3e-checkbox>录制与回放</label>
                     </div>
-                    <div id="hudHelp" class="item-desc">FPS 来自 Player 的画面提交计数。游玩时长和 Ping 需要活动追踪，地区需要服务器位置提示。日志没有 Ping 时测量到游戏服务器的往返时间，无数据时隐藏。</div>
+                    <div id="hudHelp" class="item-desc">游玩时长和 Ping 需要活动追踪，地区需要服务器位置提示。测不到实时 Ping 时，「建连」显示本次进服的连接耗时。</div>
                     <m3e-button variant="text" id="hudTrackingGuide" aria-controls="swActivityTracking">前往活动追踪</m3e-button>
                   </div>
                   <div class="m3e-list-item hud-style">
@@ -320,13 +320,17 @@
                 <div class="m3e-list">
                   <div class="m3e-list-item">
                     <div class="item-copy">
-                      <div class="item-title">RB-Linker 好友助手</div>
+                      <div class="item-title" id="rbTitle">RB-Linker 好友助手</div>
                       <div class="item-desc" id="rbHelp">观众发「#好友 用户名或 ID」时，用你的 Roblox 账号发送好友申请。</div>
-                      <div class="item-desc" id="rbStatus" role="status">未启动</div>
+                      <div id="rbState" role="status">
+                        <div class="item-desc is-ok" id="rbVerified" hidden>B 站登录检查通过</div>
+                        <div class="item-desc" id="rbStatus">未启动</div>
+                      </div>
+                      <div class="item-desc" id="rbCounts" hidden></div>
                       <div class="item-desc" id="rbLast" aria-live="polite" hidden></div>
                     </div>
                     <m3e-button variant="tonal" id="rbEdit" aria-controls="rbSettings" aria-expanded="false">配置</m3e-button>
-                    <m3e-switch id="rbEnabled" aria-describedby="rbHelp rbStatus" icons="selected" disabled></m3e-switch>
+                    <m3e-switch id="rbEnabled" aria-labelledby="rbTitle" aria-describedby="rbHelp rbState" icons="selected" disabled></m3e-switch>
                   </div>
                   <div class="m3e-list-item" id="rbLogin" hidden>
                     <div class="item-copy">

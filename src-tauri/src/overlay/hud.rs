@@ -92,6 +92,10 @@ fn items(
         }
         if let Some(ping) = ping {
             items.push((Ping, format!("{ping} ms")));
+        } else if let Some(ms) = room.and_then(|r| r.metrics.connect_ms) {
+            // A relay may drop ICMP entirely. Label this one-off value so
+            // it cannot be mistaken for a frozen real-time Ping reading.
+            items.push((Ping, format!("建连 {ms} ms")));
         }
     }
     if capture {
@@ -357,16 +361,31 @@ mod tests {
             items(&status, Some(&room), &prefs, now, None),
             vec![(World, "东京".into()), (Play, "01:24".into())]
         );
+        room.metrics.connect_ms = Some(173);
+        prefs.hud_region = false;
+        assert_eq!(
+            items(&status, Some(&room), &prefs, now, Some(144)),
+            vec![(Fps, "144 FPS".into()), (Ping, "建连 173 ms".into())]
+        );
         let stamp = now.to_rfc3339();
         assert!(room.metrics.observe(
             &format!("{stamp},0,6 [FLog::Stats] FPS: 119.9, Ping: 33 ms"),
             room.started,
             now.timestamp_millis()
         ));
-        prefs.hud_region = false;
         assert_eq!(
             items(&status, Some(&room), &prefs, now, None),
             vec![(Fps, "120 FPS".into()), (Ping, "33 ms".into())]
+        );
+        assert_eq!(
+            items(
+                &status,
+                Some(&room),
+                &prefs,
+                now + chrono::Duration::seconds(6),
+                None
+            ),
+            vec![(Ping, "建连 173 ms".into())]
         );
         prefs.hud_performance = false;
         assert!(items(&status, Some(&room), &prefs, now, None).is_empty());

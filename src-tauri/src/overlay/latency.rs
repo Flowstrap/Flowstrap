@@ -43,7 +43,7 @@ fn echo(ip: Ipv4Addr) -> Option<u16> {
             std::ptr::null(),
             buffer.as_mut_ptr().cast(),
             size_of_val(&buffer) as u32,
-            900,
+            1_500,
         );
         IcmpCloseHandle(handle);
         if count == 0 {
@@ -53,7 +53,8 @@ fn echo(ip: Ipv4Addr) -> Option<u16> {
         if reply.Status != IP_SUCCESS || reply.Address != address {
             return None;
         }
-        reply.RoundTripTime.try_into().ok()
+        // A sub-millisecond response is still a reply, not a timeout.
+        reply.RoundTripTime.max(1).try_into().ok()
     }
 }
 
@@ -62,6 +63,7 @@ pub(crate) struct ServerPing {
     sent: Option<Instant>,
     pending: Option<Receiver<Option<(i64, u16)>>>,
     last: Option<(i64, u16)>,
+    misses: u8,
 }
 
 impl ServerPing {
@@ -71,6 +73,7 @@ impl ServerPing {
             sent: None,
             pending: None,
             last: None,
+            misses: 0,
         }
     }
 
@@ -91,27 +94,37 @@ impl ServerPing {
             && activity::running(Target::Player.exe()).is_ok_and(|ids| ids == [player.pid])
     }
 
-    pub fn sample(&mut self, app: &AppHandle, pid: Option<u32>, mut logs: Metrics) -> Metrics {
-        if logs.ping.is_some() || !public(self.ip) || !Self::enabled(app, pid) {
-            self.pending = None;
-            self.last = None;
-            return logs;
-        }
+    fn collect(&mut self) {
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
-                Ok(reading) => {
-                    self.last = reading;
+                Ok(Some(reading)) => {
+                    self.last = Some(reading);
+                    self.misses = 0;
                     self.pending = None;
                 }
-                Err(TryRecvError::Disconnected) => self.pending = None,
+                Ok(None) | Err(TryRecvError::Disconnected) => {
+                    // A single lost reply must not erase a still-fresh sample.
+                    self.misses = self.misses.saturating_add(1);
+                    self.pending = None;
+                }
                 Err(TryRecvError::Empty) => (),
             }
         }
-        if self.pending.is_none()
-            && self
-                .sent
-                .is_none_or(|t| t.elapsed() >= Duration::from_secs(2))
-        {
+    }
+
+    pub fn sample(&mut self, app: &AppHandle, pid: Option<u32>, mut logs: Metrics) -> Metrics {
+        if logs.ping.is_some() || !public(self.ip) || !Self::enabled(app, pid) {
+            *self = Self::new(self.ip);
+            return logs;
+        }
+        self.collect();
+        // Two 900 ms log ticks normally. Back off when the relay drops ICMP.
+        let interval = if self.misses >= 3 {
+            Duration::from_secs(15)
+        } else {
+            Duration::from_millis(1_800)
+        };
+        if self.pending.is_none() && self.sent.is_none_or(|t| t.elapsed() >= interval) {
             self.sent = Some(Instant::now());
             let ip = self.ip;
             let (tx, rx) = mpsc::channel();
@@ -134,6 +147,22 @@ impl ServerPing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropped_echo_does_not_clear_a_fresh_sample_or_extend_its_lifetime() {
+        let mut ping = ServerPing::new(Ipv4Addr::LOCALHOST);
+        for reply in [Some((1000, 57)), None] {
+            let (tx, rx) = mpsc::channel();
+            ping.pending = Some(rx);
+            tx.send(reply).unwrap();
+            ping.collect();
+        }
+        let mut logs = Metrics::default();
+        logs.ping = ping.last;
+        assert_eq!(logs.values(5000).1, Some(57));
+        assert_eq!(logs.values(6001).1, None);
+        assert_eq!(ping.misses, 1);
+    }
 
     #[test]
     fn no_probes_to_local_reserved_or_multicast_targets() {

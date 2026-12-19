@@ -440,6 +440,7 @@ mod tests {
                 (Play, "01:24"),
                 (Fps, "143 FPS"),
                 (Ping, "36 ms"),
+                (Ping, "建连 173 ms"),
                 (Clock, "18:26"),
                 (Screen, "屏幕采集"),
                 (Saved, "回放已保存"),
@@ -497,6 +498,19 @@ mod tests {
                     (World, "Singapore"),
                     (Play, "12:38"),
                     (Clock, "21:06"),
+                ],
+            ),
+            (
+                "connection",
+                &dark,
+                120,
+                true,
+                90,
+                vec![
+                    (Fps, "143 FPS"),
+                    (Ping, "建连 173 ms"),
+                    (World, "东京"),
+                    (Play, "00:32"),
                 ],
             ),
             (

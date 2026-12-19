@@ -10,10 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     path::PathBuf,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
+    sync::{Arc, OnceLock},
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::{
@@ -75,12 +72,27 @@ pub(crate) struct Linker(Mutex<Option<Run>>);
 struct Run {
     task: JoinHandle<()>,
     dashboard: SharedDashboard,
-    failed: Arc<AtomicBool>,
+    failure: Arc<OnceLock<&'static str>>,
 }
 
 impl Run {
     fn running(&self) -> bool {
-        !self.failed.load(Ordering::Acquire) && !self.task.is_finished()
+        self.failure.get().is_none() && !self.task.is_finished()
+    }
+
+    async fn status(&self) -> Value {
+        let mut status = self.dashboard.status().await;
+        let running = self.running();
+        status["running"] = json!(running);
+        if !running {
+            status["hasQr"] = json!(false);
+            status["error"] = json!(self
+                .failure
+                .get()
+                .copied()
+                .unwrap_or("联动已意外停止，请重新启动。"));
+        }
+        status
     }
 }
 
@@ -93,15 +105,15 @@ async fn serve(
     app: AppHandle,
     config: AppConfig,
     dashboard: SharedDashboard,
-    failed: Arc<AtomicBool>,
+    failure: Arc<OnceLock<&'static str>>,
 ) {
     let (tx, mut rx) = broadcast::channel::<LinkerEvent>(256);
     let mut changes = dashboard.subscribe();
     let engine = run_engine(Arc::new(config), dashboard.clone(), Some(tx));
     tokio::pin!(engine);
-    loop {
+    let result = loop {
         tokio::select! {
-            _ = &mut engine => break,
+            result = &mut engine => break result,
             _ = changes.changed() => changed(&app),
             message = rx.recv() => match message {
                 Ok(event) => {
@@ -109,13 +121,13 @@ async fn serve(
                     crate::overlay::linker_event(&app, &event);
                 }
                 Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(broadcast::error::RecvError::Closed) => break,
+                Err(broadcast::error::RecvError::Closed) => break Ok(()),
             }
         }
-    }
-    // Do not forward raw HTTP errors: they can contain QR polling URLs.
+    };
+    // The engine only returns static UI messages, never raw HTTP errors or QR URLs.
+    let _ = failure.set(result.err().unwrap_or("联动已停止，请重新启动。"));
     dashboard.set_qr(None);
-    failed.store(true, Ordering::Release);
     changed(&app);
 }
 
@@ -135,7 +147,7 @@ pub(crate) async fn rb_linker_save_config(
     config: AppConfig,
     account: Option<String>,
 ) -> Result<Value, String> {
-    let guard = state.0.lock().await;
+    let mut guard = state.0.lock().await;
     if guard.as_ref().is_some_and(Run::running) {
         return Err("请先停止 RB-Linker 再更改配置".into());
     }
@@ -143,6 +155,7 @@ pub(crate) async fn rb_linker_save_config(
     let mut saved = load(&dir)?;
     saved.update(config, account)?;
     vault::write(&dir.join("settings.dat"), &saved).map_err(|_| "无法安全保存 RB-Linker 配置")?;
+    *guard = None;
     Ok(saved.public())
 }
 
@@ -164,17 +177,17 @@ pub(crate) async fn rb_linker_start(
     config.bili_credential_cache_file = dir.join("bilibili.dat");
     config.validate().map_err(|e| e.to_string())?;
     let dashboard = SharedDashboard::new(64);
-    let failed = Arc::new(AtomicBool::new(false));
+    let failure = Arc::new(OnceLock::new());
     let task = tokio::spawn(serve(
         app.clone(),
         config,
         dashboard.clone(),
-        failed.clone(),
+        failure.clone(),
     ));
     *guard = Some(Run {
         task,
         dashboard,
-        failed,
+        failure,
     });
     changed(&app);
     Ok(())
@@ -205,14 +218,7 @@ pub(crate) async fn rb_linker_status(state: State<'_, Linker>) -> Result<Value, 
     let Some(run) = guard.as_ref() else {
         return Ok(json!({"running":false}));
     };
-    if !run.running() {
-        return Ok(
-            json!({"running":false,"error":"连接失败，请检查网络、B 站登录状态和直播间号后重试。"}),
-        );
-    }
-    let mut status = run.dashboard.status().await;
-    status["running"] = json!(true);
-    Ok(status)
+    Ok(run.status().await)
 }
 
 #[tauri::command]
@@ -231,7 +237,7 @@ pub(crate) async fn rb_linker_logout(
     app: AppHandle,
     state: State<'_, Linker>,
 ) -> Result<(), String> {
-    let guard = state.0.lock().await;
+    let mut guard = state.0.lock().await;
     if guard.as_ref().is_some_and(Run::running) {
         return Err("请先停止 RB-Linker".into());
     }
@@ -239,6 +245,7 @@ pub(crate) async fn rb_linker_logout(
     let mut saved = load(&dir)?;
     saved.account.clear();
     vault::write(&dir.join("settings.dat"), &saved).map_err(|_| "无法清除 Roblox 凭据")?;
+    *guard = None;
     match std::fs::remove_file(dir.join("bilibili.dat")) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err("无法清除 B 站登录缓存".into()),
         _ => Ok(()),
@@ -248,6 +255,26 @@ pub(crate) async fn rb_linker_logout(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn startup_failure_reports_only_its_stage_and_clears_the_qr() {
+        let dashboard = SharedDashboard::new(8);
+        dashboard.set_qr(Some("test-only-qr".into()));
+        dashboard.error("private diagnostics".to_owned()).await;
+        let run = Run {
+            task: tokio::spawn(std::future::pending()),
+            dashboard,
+            failure: Arc::default(),
+        };
+        run.failure.set("未找到直播间，请检查直播间号。").unwrap();
+        let status = run.status().await;
+        assert_eq!(status["error"], "未找到直播间，请检查直播间号。");
+        assert_eq!(status["hasQr"], false);
+        assert_eq!(status["running"], false);
+        assert!(!status.to_string().contains("test-only-qr"));
+        assert!(!status.to_string().contains("private diagnostics"));
+        run.task.abort();
+    }
+
     #[tokio::test]
     async fn stop_cancels_the_run_and_releases_the_qr() {
         let state = Linker::default();
@@ -265,7 +292,7 @@ mod tests {
         *state.0.lock().await = Some(Run {
             task,
             dashboard,
-            failed: Arc::default(),
+            failure: Arc::default(),
         });
         stop(&state).await;
         assert!(sender.is_closed());

@@ -8,6 +8,8 @@ const MAX_AGE_MS: i64 = 5_000;
 pub(crate) struct Metrics {
     fps: Option<(i64, u16)>,
     pub(super) ping: Option<(i64, u16)>,
+    // Historical per-join measurement. Never returned as a live ping by values().
+    pub(crate) connect_ms: Option<u16>,
 }
 
 fn fresh(now: i64, stamp: i64) -> bool {
@@ -27,8 +29,9 @@ impl Metrics {
         });
         static PING: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(concat!(
-                r"(?i)(?:^|[,;|\s])(?:ping|rtt)(?:\s*[:=]\s*([0-9]{1,4}(?:\.[0-9]+)?)\s*ms\b",
-                r"|ms\s*[:=]\s*([0-9]{1,4}(?:\.[0-9]+)?)(?:\s|[,;|]|$))"
+                r#"(?i)(?:^|[,;|{])\s*"?(?:(?:network|data)[ _]?)?(?:ping|rtt)"#,
+                r#"(?:"?\s*[:=]\s*([0-9]{1,4}(?:\.[0-9]+)?)\s*ms\b"#,
+                r#"|(?:[ _]?ms|\s*\(ms\))"?\s*[:=]\s*([0-9]{1,4}(?:\.[0-9]+)?)(?:\s|[,;|}]|$))"#
             ))
             .unwrap()
         });
@@ -51,7 +54,11 @@ impl Metrics {
         };
         let performance = matches!(name, "PerformanceStats" | "Performance" | "Stats");
         let render = performance || matches!(name, "Render" | "Graphics");
-        let network = performance || matches!(name, "Network" | "NetworkStats" | "RakNet");
+        let network = performance
+            || matches!(
+                name,
+                "Network" | "NetworkStats" | "NetworkClient" | "RakNet" | "RbxTransport"
+            );
         if !render && !network {
             return false;
         }
@@ -94,7 +101,7 @@ impl Metrics {
         }
         old != *self
     }
-    pub(super) fn values(mut self, now: i64) -> (Option<u16>, Option<u16>) {
+    pub(crate) fn values(mut self, now: i64) -> (Option<u16>, Option<u16>) {
         self.expire(now);
         (self.fps.map(|v| v.1), self.ping.map(|v| v.1))
     }
@@ -103,6 +110,25 @@ impl Metrics {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn client_network_channels_require_units_and_reject_voice_and_script_output() {
+        let at = 1_735_689_600_000;
+        for (msg, expected) in [
+            ("NetworkClient] Network Ping: 68.3 ms", Some(68)),
+            ("NetworkClient] {\"rttMs\":81.7}", Some(82)),
+            ("RbxTransport] rtt_ms: 43.1", Some(43)),
+            ("NetworkStats] Ping (ms) = 51", Some(51)),
+            ("RealtimeMedia] rttMs: 54", None),
+            ("Output] [DFLog::NetworkClient] Ping: 30 ms", None),
+            ("Network] HTTP ping: 38 ms", None),
+            ("NetworkClient] RTT=55", None),
+        ] {
+            let mut m = Metrics::default();
+            m.observe(&format!("2025-01-01T00:00:00Z,0,6 [DFLog::{msg}"), 0, at);
+            assert_eq!(m.values(at).1, expected, "{msg}");
+        }
+    }
+
     #[test]
     fn readings_are_independent_fresh_and_not_configuration_or_game_output() {
         let at = 1_735_689_600_000;

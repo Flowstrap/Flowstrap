@@ -6,7 +6,6 @@ use crate::models::{
     BiliCredential, FriendRequestItem, LinkerEvent, LogKind, SharedDashboard, StatusTone,
 };
 use crate::roblox::{FriendRequestOutcome, RobloxFriendClient, ROBLOX_USER_AGENT};
-use anyhow::Result;
 use chrono::Local;
 use regex::Regex;
 use reqwest::Client;
@@ -69,13 +68,15 @@ pub async fn run_engine(
     cfg: Arc<AppConfig>,
     dashboard: SharedDashboard,
     event_tx: Option<broadcast::Sender<LinkerEvent>>,
-) -> Result<()> {
-    cfg.validate()?;
+) -> Result<(), &'static str> {
+    cfg.validate().map_err(|_| "请检查联动配置。")?;
 
     let http_client = Client::builder()
         .user_agent(ROBLOX_USER_AGENT)
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(cfg.request_timeout_secs))
-        .build()?;
+        .build()
+        .map_err(|_| "无法初始化 B 站网络连接。")?;
 
     dashboard
         .info("正在初始化 RB-Linker (Rust 异步引擎)...")
@@ -106,26 +107,23 @@ pub async fn run_engine(
         .await;
 
     let credential = get_or_login_credential(&http_client, &cfg, &dashboard).await?;
-    let room_info = get_room_info(&http_client, cfg.bili_room_id).await?;
-    let bot_uid = if credential.uid() > 0 {
-        credential.uid()
-    } else {
-        room_info.room_owner_uid
-    };
+    let real_room_id = get_room_info(&http_client, cfg.bili_room_id).await?;
+    let bot_uid = credential.uid();
 
     let roblox = RobloxFriendClient::new(
         &cfg.roblox_security_cookie,
         cfg.request_timeout_secs,
         None,
         None,
-    )?;
+    )
+    .map_err(|_| "无法初始化 Roblox 连接，请检查 Roblox 配置。")?;
     dashboard
         .set_roblox_status("等待验证", StatusTone::Info)
         .await;
     dashboard
         .info(format!(
             "房间初始化完成: real_room_id={} bot_uid={}",
-            room_info.real_room_id, bot_uid
+            real_room_id, bot_uid
         ))
         .await;
 
@@ -134,7 +132,7 @@ pub async fn run_engine(
         dashboard: dashboard.clone(),
         http_client,
         credential,
-        real_room_id: room_info.real_room_id,
+        real_room_id,
         bot_uid,
         roblox,
         event_tx,
@@ -274,7 +272,7 @@ async fn run_bilibili_listener_forever(
             }
             Err(e) => {
                 ctx.dashboard
-                    .set_bili_status("异常", StatusTone::Error)
+                    .set_bili_status("弹幕连接失败，正在重试", StatusTone::Error)
                     .await;
                 ctx.dashboard
                     .error(format!(

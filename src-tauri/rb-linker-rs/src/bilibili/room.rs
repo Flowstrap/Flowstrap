@@ -8,12 +8,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const BILI_WEB_LOCATION: &str = "444.8";
 
 #[derive(Debug, Clone)]
-pub struct RoomInfo {
-    pub real_room_id: u64,
-    pub room_owner_uid: u64,
-}
-
-#[derive(Debug, Clone)]
 pub struct DanmuHost {
     pub host: String,
     pub wss_port: u16,
@@ -25,26 +19,29 @@ pub struct DanmuServerInfo {
     pub hosts: Vec<DanmuHost>,
 }
 
-pub async fn get_room_info(client: &Client, room_id: u64) -> Result<RoomInfo> {
+pub async fn get_room_info(client: &Client, room_id: u64) -> Result<u64, &'static str> {
+    const UNAVAILABLE: &str = "无法获取直播间信息，请稍后重试。";
+    // Resolve short room numbers, too. The room owner isn't the login identity.
     let resp: Value = client
-        .get("https://api.live.bilibili.com/room/v1/Room/get_info")
-        .query(&[("room_id", room_id.to_string())])
+        .get("https://api.live.bilibili.com/room/v1/Room/room_init")
+        .query(&[("id", room_id)])
         .header(header::REFERER, "https://live.bilibili.com/")
         .send()
-        .await?
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|_| UNAVAILABLE)?
         .json()
-        .await?;
+        .await
+        .map_err(|_| UNAVAILABLE)?;
 
-    if resp.get("code").and_then(|c| c.as_i64()) != Some(0) {
-        return Err(anyhow!("获取直播间信息失败: {resp}"));
+    match resp["code"].as_i64() {
+        Some(0) => resp["data"]["room_id"]
+            .as_u64()
+            .filter(|id| *id != 0)
+            .ok_or(UNAVAILABLE),
+        Some(-400 | -404 | 60004 | 19002003) => Err("未找到直播间，请检查直播间号。"),
+        _ => Err(UNAVAILABLE),
     }
-    let data = &resp["data"];
-    let real_room_id = data["room_id"].as_u64().unwrap_or(room_id);
-    let room_owner_uid = data["uid"].as_u64().unwrap_or(0);
-    Ok(RoomInfo {
-        real_room_id,
-        room_owner_uid,
-    })
 }
 
 async fn ensure_cookie_with_buvid3(client: &Client, cred: &BiliCredential) -> String {
