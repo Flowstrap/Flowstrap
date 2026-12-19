@@ -9,18 +9,37 @@ pub(super) const DONE: u32 = UPDATE + 12;
 pub(super) const DESTROYED: u32 = UPDATE + 13;
 const LABEL: &str = "island";
 const WIDTH: i32 = 480; // 420 dp stage plus horizontal spring overshoot
-const HEIGHT: i32 = 96; // 16 dp offset, 64 dp pill and landing travel
+const HEIGHT: i32 = 96; // 18 dp offset, 60 dp pill and landing travel
 
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(in crate::overlay) enum Notice {
     Ready { shortcut: String },
+    Joined { title: String, region: String },
+    RecordingStarted { monitor: bool },
+    RecordingStopped { seconds: u64, saved: bool },
+    ReplaySaved { seconds: u8 },
+    ScreenshotSaved,
+    Discord { enabled: bool },
     FriendRequestSent { username: String },
     FriendRequestReceived { username: String },
     FriendRequestAccepted { username: String },
 }
 
 impl Notice {
+    // A join may still be queued behind the shortcut hint when the title
+    // resolves or Player teleports. Never announce the previous server.
+    pub(in crate::overlay) fn refresh_room(&mut self, same_room: Option<&Room>) -> bool {
+        if let Self::Joined { title, region } = self {
+            let Some(room) = same_room else {
+                return false;
+            };
+            title.clone_from(&room.title);
+            region.clone_from(&room.region);
+        }
+        true
+    }
+
     fn from_event(event: &LinkerEvent) -> Option<Self> {
         use LinkerEvent::*;
         let name = |s: &str| s.chars().take(64).collect();
@@ -49,6 +68,10 @@ pub(in crate::overlay) fn enqueue(app: &AppHandle, event: &LinkerEvent) {
     let Some(notice) = Notice::from_event(event) else {
         return;
     };
+    push(app, None, notice);
+}
+
+pub(in crate::overlay) fn push(app: &AppHandle, source: Option<Player>, notice: Notice) {
     let state = app.state::<Overlay>();
     if !state.ready.load(Ordering::Acquire) || !lock(&state.settings).prefs.enabled {
         return;
@@ -56,12 +79,10 @@ pub(in crate::overlay) fn enqueue(app: &AppHandle, event: &LinkerEvent) {
     let Some(target) = *lock(&state.target) else {
         return;
     };
-    let fg = unsafe { GetForegroundWindow() };
-    if fg != target.window()
-        && !app
-            .get_webview_window("overlay")
-            .is_some_and(|w| w.hwnd().is_ok_and(|h| h.0 == fg))
-    {
+    if source.is_some_and(|p| p != target) || !target.valid() {
+        return;
+    }
+    if !target.foreground(app) {
         return;
     }
     // Never replay notifications collected on the desktop when the user
@@ -155,9 +176,40 @@ fn bounds(rect: RECT, dpi: u32, anchor: layout::Position) -> RECT {
     }
 }
 
+// Keep the persistent controls stationary. If the island would cover them,
+// choose the closest free side without moving outside the Player client.
+fn avoid(client: RECT, r: RECT, other: RECT) -> RECT {
+    if r.right <= other.left
+        || r.left >= other.right
+        || r.bottom <= other.top
+        || r.top >= other.bottom
+    {
+        return r;
+    }
+    let w = r.right - r.left;
+    let h = r.bottom - r.top;
+    [
+        (r.left, other.bottom),
+        (r.left, other.top - h),
+        (other.left - w, r.top),
+        (other.right, r.top),
+    ]
+    .into_iter()
+    .filter(|&(x, y)| {
+        x >= client.left && y >= client.top && x + w <= client.right && y + h <= client.bottom
+    })
+    .min_by_key(|&(x, y)| x.abs_diff(r.left) + y.abs_diff(r.top))
+    .map_or(r, |(left, top)| RECT {
+        left,
+        top,
+        right: left + w,
+        bottom: top + h,
+    })
+}
+
 // Run all HWND changes on the GUI thread. Do not let a late WebView build
 // put a notification over another application, even for one frame.
-fn present(app: &AppHandle, id: usize, player: Player, notice: Option<Notice>) {
+fn present(app: &AppHandle, id: usize, player: Player, notice: Option<Notice>, hud: Option<RECT>) {
     let owner = app.clone();
     let _ = app.run_on_main_thread(move || unsafe {
         let Some(window) = owner.get_webview_window(LABEL) else {
@@ -182,7 +234,13 @@ fn present(app: &AppHandle, id: usize, player: Player, notice: Option<Notice>) {
             return;
         };
         let anchor = lock(&state.layout).island;
-        let r = bounds(client, GetDpiForWindow(player.window()), anchor);
+        let mut r = bounds(client, GetDpiForWindow(player.window()), anchor);
+        let mut menu = RECT::default();
+        if in_drawer && GetWindowRect(fg, &mut menu) != 0 {
+            r = avoid(client, r, menu);
+        } else if let Some(hud) = hud {
+            r = avoid(client, r, hud);
+        }
         if IsWindowVisible(hwnd) == 0 {
             if !popup(hwnd) {
                 let _ = window.destroy();
@@ -338,6 +396,7 @@ impl Presenter {
         foreground: bool,
         key: Option<&str>,
         moved: bool,
+        hud: &hud::Hud,
     ) {
         let state = app.state::<Overlay>();
         if self.session != target {
@@ -350,11 +409,12 @@ impl Presenter {
             return;
         };
         if !foreground {
+            lock(&state.notices).clear();
             return self.dismiss(app);
         }
         if self.phase == Phase::Showing {
             if moved {
-                present(app, self.hwnd, player, None);
+                present(app, self.hwnd, player, None, hud.bounds());
             }
             return;
         }
@@ -379,15 +439,96 @@ impl Presenter {
         } else {
             lock(&state.notices).pop_front()
         };
+        // A leave or tracking opt-out can invalidate the last queued join
+        // between the initial empty check and dequeue.
+        let Some(notice) = notice else {
+            return self.dismiss(app);
+        };
         self.phase = Phase::Showing;
         self.arm(12000);
-        present(app, self.hwnd, player, notice);
+        present(app, self.hwnd, player, Some(notice), hud.bounds());
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pending_join_refreshes_without_leaking_session_ids() {
+        let room = Room {
+            pid: 24,
+            job_id: "private".into(),
+            place_id: "123".into(),
+            link: None,
+            started: 100,
+            metrics: Metrics::default(),
+            title: "Game".into(),
+            region: "东京".into(),
+        };
+        let mut pending = Notice::Joined {
+            title: String::new(),
+            region: String::new(),
+        };
+        assert!(pending.refresh_room(Some(&room)));
+        assert_eq!(
+            json!(pending),
+            json!({"type":"joined","title":"Game","region":"东京"})
+        );
+        assert!(!pending.refresh_room(None));
+        assert!(Notice::ScreenshotSaved.refresh_room(None));
+    }
+
+    #[test]
+    fn media_and_discord_events_match_the_island_contract() {
+        for (notice, expected) in [
+            (
+                Notice::RecordingStarted { monitor: false },
+                json!({"type":"recording_started","monitor":false}),
+            ),
+            (
+                Notice::RecordingStopped {
+                    seconds: 84,
+                    saved: true,
+                },
+                json!({"type":"recording_stopped","seconds":84,"saved":true}),
+            ),
+            (
+                Notice::ReplaySaved { seconds: 29 },
+                json!({"type":"replay_saved","seconds":29}),
+            ),
+            (Notice::ScreenshotSaved, json!({"type":"screenshot_saved"})),
+            (
+                Notice::Discord { enabled: false },
+                json!({"type":"discord","enabled":false}),
+            ),
+        ] {
+            assert_eq!(json!(notice), expected);
+        }
+    }
+
+    #[test]
+    fn island_yields_to_hud_and_drawer_inside_the_client() {
+        let client = RECT {
+            left: -960,
+            top: -50,
+            right: 0,
+            bottom: 670,
+        };
+        let r = bounds(client, 96, layout::Layout::default().island);
+        let hud = RECT {
+            left: -660,
+            top: -34,
+            right: -16,
+            bottom: 6,
+        };
+        let shifted = avoid(client, r, hud);
+        assert_eq!((shifted.left, shifted.top), (r.left, hud.bottom));
+        let menu = super::super::sheet_bounds(client, 96, layout::Layout::default().menu);
+        let shifted = avoid(client, r, menu);
+        assert_eq!((shifted.right, shifted.top), (menu.left, r.top));
+        assert!(shifted.left >= client.left && shifted.bottom <= client.bottom);
+    }
 
     #[test]
     fn notice_never_says_sent_for_an_existing_or_failed_request() {

@@ -84,6 +84,13 @@ impl Player {
     pub fn valid(self) -> bool {
         Self::identify(self.window()) == Some(self)
     }
+    pub fn foreground(self, app: &AppHandle) -> bool {
+        let fg = unsafe { GetForegroundWindow() };
+        fg == self.window()
+            || app
+                .get_webview_window("overlay")
+                .is_some_and(|w| w.hwnd().is_ok_and(|h| h.0 == fg))
+    }
     pub fn rect(self) -> Option<RECT> {
         let mut r = RECT::default();
         unsafe {
@@ -461,7 +468,7 @@ pub(super) fn start(app: AppHandle) {
             // Start the ring on actual game activation, not on the first menu
             // interaction. Keep a window-only stream across Alt+Tab.
             state.capture.sync(&app, target, bind, &prefs);
-            let status = state.capture.status();
+            let status = state.capture.status_for(target);
             keys.sync(&app, bind.then_some(&prefs), status.replay);
             let toggle = msg.message == WM_HOTKEY
                 && msg.wParam == MENU as usize
@@ -489,24 +496,22 @@ pub(super) fn start(app: AppHandle) {
                 }
             }
             drawer.handle(&app, &msg);
+            hud.update(
+                &app,
+                target.filter(|_| {
+                    eligible && !in_menu && !drawer.active() && (prefs.hud || status.monitor)
+                }),
+            );
             island.sync(
                 &app,
                 target.filter(|_| prefs.enabled),
                 bind,
                 keys.menu.as_deref(),
-                matches!(msg.message, GAME_WINDOW | LAYOUT),
-            );
-            hud.update(
-                &app,
-                target.filter(|_| {
-                    eligible
-                        && !in_menu
-                        && !drawer.active()
-                        && (prefs.hud
-                            || status.recording
-                            || status.monitor
-                            || status.highlight.is_some())
-                }),
+                matches!(
+                    msg.message,
+                    GAME_WINDOW | LAYOUT | FOREGROUND | PRESENTED | DESTROYED
+                ),
+                &hud,
             );
         }
         if settle != 0 {
@@ -522,14 +527,7 @@ pub(super) fn start(app: AppHandle) {
 pub(super) fn monitor_allowed(app: &AppHandle, player: Player) -> bool {
     let state = app.state::<Overlay>();
     let prefs = lock(&state.settings).prefs.clone();
-    let fg = unsafe { GetForegroundWindow() };
-    prefs.enabled
-        && prefs.monitor_fallback
-        && player.fullscreen()
-        && (fg == player.window()
-            || app
-                .get_webview_window("overlay")
-                .is_some_and(|m| m.hwnd().is_ok_and(|h| h.0 == fg)))
+    prefs.enabled && prefs.monitor_fallback && player.fullscreen() && player.foreground(app)
 }
 
 #[cfg(test)]

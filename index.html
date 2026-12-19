@@ -242,10 +242,10 @@
                 <div class="m3e-list">
                   <div class="m3e-list-item">
                     <div class="item-copy">
-                      <div class="item-title">游戏内菜单</div>
-                      <div class="item-desc">在 Roblox 中按快捷键打开菜单，在菜单里调整叠加层位置。按 Esc 返回游戏。</div>
+                      <div class="item-title" id="overlayLabel">启用叠加层</div>
+                      <div class="item-desc">按快捷键打开控制面板、调整位置，按 Esc 返回游戏。</div>
                     </div>
-                    <m3e-switch id="swOverlay" icons="selected"></m3e-switch>
+                    <m3e-switch id="swOverlay" aria-labelledby="overlayLabel" icons="selected"></m3e-switch>
                   </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
@@ -253,37 +253,64 @@
                       <div class="item-desc">点击右侧改键，Esc 取消。默认键被占用时暂用 Alt + Shift + F。</div>
                       <div class="item-desc" id="hotkeyStatus" role="status"></div>
                     </div>
-                    <m3e-button variant="outlined" shape="square" id="overlayShortcut" title="点击修改快捷键" aria-labelledby="menuKeyLabel overlayShortcut">Alt + F</m3e-button>
+                    <m3e-button variant="tonal" shape="square" id="overlayShortcut" title="点击修改快捷键" aria-labelledby="menuKeyLabel overlayShortcut">Alt + F</m3e-button>
                   </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
-                      <div class="item-title">自动缓冲即时回放</div>
+                      <div class="item-title" id="autoReplayLabel">自动回放</div>
                       <div class="item-desc" id="autoReplayHelp">进入 Roblox 后，在内存中保留最近 30 秒的画面和游戏声音。只在保存时写入 MP4。</div>
                     </div>
-                    <m3e-switch id="swAutoReplay" aria-describedby="autoReplayHelp" icons="selected" checked></m3e-switch>
+                    <m3e-switch id="swAutoReplay" aria-labelledby="autoReplayLabel" aria-describedby="autoReplayHelp" icons="selected" checked></m3e-switch>
                   </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title" id="replayKeyLabel">保存回放快捷键</div>
-                      <div class="item-desc">按快捷键或在游戏内菜单点「保存最近 30 秒」。视频保存在「视频 / Flowstrap」。</div>
+                      <div class="item-desc">按快捷键或在面板中保存回放。录屏、回放和截图都保存在「视频 / Flowstrap」。</div>
                       <div class="item-desc" id="captureInfo" role="status"></div>
                       <m3e-button variant="text" id="stopCapture" hidden>本次游戏停止录制和回放</m3e-button>
                     </div>
-                    <m3e-button variant="outlined" shape="square" id="replayShortcut" title="点击修改快捷键" aria-labelledby="replayKeyLabel replayShortcut">Alt + Shift + S</m3e-button>
+                    <m3e-button variant="tonal" shape="square" id="replayShortcut" title="点击修改快捷键" aria-labelledby="replayKeyLabel replayShortcut">Alt + Shift + S</m3e-button>
                   </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
-                      <div class="item-title">在状态胶囊显示服务器地区</div>
-                      <div class="item-desc">开启下方的服务器位置提示后生效。后台缓冲不会常驻显示胶囊。</div>
-                    </div>
-                    <m3e-switch id="swOverlayHud" icons="selected"></m3e-switch>
-                  </div>
-                  <div class="m3e-list-item">
-                    <div class="item-copy">
-                      <div class="item-title">全屏黑屏时允许改录显示器</div>
+                      <div class="item-title" id="monitorLabel">全屏黑屏时允许改录显示器</div>
                       <div class="item-desc" id="fallbackHelp">录制和自动回放都适用。可能录到通知或其他窗口，切出游戏时停止显示器采集。</div>
                     </div>
-                    <m3e-switch id="swMonitorFallback" aria-describedby="fallbackHelp" icons="selected"></m3e-switch>
+                    <m3e-switch id="swMonitorFallback" aria-labelledby="monitorLabel" aria-describedby="fallbackHelp" icons="selected"></m3e-switch>
+                  </div>
+                </div>
+              </div>
+              <div class="group-wrap" id="hudSettings">
+                <h2 class="group-heading" id="hudLabel">状态胶囊</h2>
+                <div class="m3e-list">
+                  <div class="m3e-list-item">
+                    <div class="item-copy">
+                      <div class="item-title" id="hudSwitchLabel">显示状态胶囊</div>
+                      <div class="item-desc">只在游戏前台显示。采集显示器时始终保留提示。</div>
+                    </div>
+                    <m3e-switch id="swOverlayHud" icons="selected" aria-labelledby="hudSwitchLabel"></m3e-switch>
+                  </div>
+                  <div class="m3e-list-item hud-options" role="group" aria-label="胶囊显示项" aria-describedby="hudHelp">
+                    <div class="hud-checks">
+                      <label for="hudRegion"><m3e-checkbox id="hudRegion"></m3e-checkbox>地区与游玩时长</label>
+                      <label for="hudPerformance"><m3e-checkbox id="hudPerformance"></m3e-checkbox>FPS / Ping</label>
+                      <label for="hudClock"><m3e-checkbox id="hudClock"></m3e-checkbox>本地时间</label>
+                      <label for="hudCapture"><m3e-checkbox id="hudCapture"></m3e-checkbox>录制与回放</label>
+                    </div>
+                    <div id="hudHelp" class="item-desc">开启活动追踪后显示时长和日志中的 FPS、Ping。地区需开启服务器位置提示。没有数据时自动隐藏。</div>
+                  </div>
+                  <div class="m3e-list-item hud-style">
+                    <div class="hud-alpha">
+                      <div class="item-title" id="hudOpacityLabel">背景不透明度</div>
+                      <m3e-slider id="hudOpacity" min="0" max="100" step="1" size="small">
+                        <m3e-slider-thumb id="hudOpacityThumb" aria-labelledby="hudOpacityLabel" value="90"></m3e-slider-thumb>
+                      </m3e-slider>
+                      <span id="hudOpacityValue">90%</span>
+                    </div>
+                    <m3e-button-group variant="connected" id="hudSize" aria-label="胶囊尺寸">
+                      <m3e-button variant="tonal" toggle value="standard" selected>标准</m3e-button>
+                      <m3e-button variant="tonal" toggle value="compact">紧凑</m3e-button>
+                    </m3e-button-group>
                   </div>
                 </div>
               </div>
@@ -871,7 +898,7 @@
                       <div class="item-title">GitHub Releases 版本</div>
                       <div class="item-desc" id="appUpdateStatusLine">尚未检查更新，点击右上角按钮检查 GitHub 最新版本</div>
                     </div>
-                    <span class="version-pill" id="appVersionPill">v0.1.0</span>
+                    <span class="version-pill" id="appVersionPill"></span>
                   </div>
                 </div>
               </div>

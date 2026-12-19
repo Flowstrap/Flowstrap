@@ -11,18 +11,17 @@
 <body>
   <m3e-theme id="appTheme" color="#00AEC9" scheme="dark" variant="expressive" contrast="standard" motion="expressive">
     <div role="region" aria-label="游戏提示" id="notifications">
-      <div id="island" popover="manual" hidden>
+      <div id="island" popover="manual" aria-hidden="true" hidden>
         <div class="fs-island-stage">
           <div class="fs-island-icon-slot" aria-hidden="true"></div>
           <div class="fs-island-body">
             <div class="fs-island-title"></div>
             <div class="fs-island-sub"></div>
-            <m3e-linear-progress-indicator class="fs-wavy-progress" variant="wavy" value="100" aria-hidden="true"></m3e-linear-progress-indicator>
           </div>
           <div class="fs-island-right"></div>
         </div>
       </div>
-      <span class="announcement" role="status" aria-live="polite"></span>
+      <span class="announcement" role="status" aria-atomic="true"></span>
     </div>
   </m3e-theme>
   <script type="module" src="./scripts/island.js"></script>

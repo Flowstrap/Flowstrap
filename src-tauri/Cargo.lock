@@ -891,7 +891,7 @@ dependencies = [
 
 [[package]]
 name = "flowstrap"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -910,6 +910,7 @@ dependencies = [
  "ttf-parser",
  "wasapi",
  "windows",
+ "windows-numerics",
  "windows-sys 0.61.2",
  "winreg",
  "zip",

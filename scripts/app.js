@@ -1,4 +1,5 @@
 import "./release-guard.js";
+import { version as appVersion } from '../package.json';
 import './components.js';
 import { bindLinker } from './linker.js';
 import { createOverlaySettings, overlayDefaults } from './overlay-settings.js';
@@ -143,13 +144,13 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
       markDirty();
       void configureActivityRuntime();
     },
-    async rejoin(rejoinJob) {
+    async rejoin(rejoinJob, rematch = false) {
       if (!rejoinJob || launching || splash.active) return;
       try {
         const main = getCurrentWindow();
         if (await main.isMinimized()) await main.unminimize();
       } catch (error) { showSnackbar(String(error), 'alert'); }
-      await triggerLaunch('player', { rejoinJob });
+      await triggerLaunch('player', { rejoinJob, rematch });
     }
   });
 
@@ -1335,6 +1336,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 
   let latestAppUpdate = null;
   let appUpdateBusy = false;
+  document.getElementById('appVersionPill').textContent = `v${appVersion}`;
 
   async function checkAppUpdate(silent = false) {
     if (appUpdateBusy) return;
@@ -1365,7 +1367,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
         }
         showSnackbar(`发现 Flowstrap 新版本 v${info.latestVersion}，可在「渠道与缓存」中更新`, 'cloud');
       } else {
-        if (statusEl) statusEl.textContent = `已是最新版本（v${info?.currentVersion || '0.1.0'}）`;
+        if (statusEl) statusEl.textContent = `已是最新版本（v${info?.currentVersion || appVersion}）`;
         if (installBtn) installBtn.hidden = true;
         if (!silent) showSnackbar('Flowstrap 已是最新版本', 'checkCircle');
       }

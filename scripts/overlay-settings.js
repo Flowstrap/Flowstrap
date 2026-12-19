@@ -1,9 +1,17 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import '@m3e/web/checkbox';
+import { bindChoice } from './overlay-controls.js';
 
-export const overlayDefaults = { enabled: true, shortcut: 'Alt+F', saveShortcut: 'Alt+Shift+S', autoReplay: true, hud: false, monitorFallback: false };
+export const overlayDefaults = {
+  enabled: true, shortcut: 'Alt+F', saveShortcut: 'Alt+Shift+S', autoReplay: true, monitorFallback: false,
+  hud: true, hudRegion: true, hudPerformance: true, hudClock: true, hudCapture: true, hudOpacity: 90, hudCompact: false,
+};
 const $ = id => document.getElementById(id);
-const switches = { swOverlay: 'enabled', swAutoReplay: 'autoReplay', swOverlayHud: 'hud', swMonitorFallback: 'monitorFallback' };
+const switches = {
+  swOverlay: 'enabled', swAutoReplay: 'autoReplay', swOverlayHud: 'hud', swMonitorFallback: 'monitorFallback',
+  hudRegion: 'hudRegion', hudPerformance: 'hudPerformance', hudClock: 'hudClock', hudCapture: 'hudCapture',
+};
 const keys = { overlayShortcut: 'shortcut', replayShortcut: 'saveShortcut' };
 const display = chord => chord.replaceAll('+', ' + ');
 
@@ -16,11 +24,23 @@ function keyName(e) {
 }
 
 export function createOverlaySettings({ desktop, state, dirty, error, rejoin, rpc }) {
-  let editing, lastSent;
+  let editing, lastSent, selectSize, scheduled;
+  function change(field, value) {
+    state().overlay[field] = value;
+    dirty();
+    void sync();
+  }
   async function sync() {
     const model = state();
     const prefs = model.overlay;
     for (const [id, field] of Object.entries(switches)) $(id).checked = prefs[field];
+    $('swOverlayHud').disabled = !prefs.enabled;
+    for (const control of $('hudSettings').querySelectorAll('m3e-checkbox, m3e-slider, m3e-button')) {
+      control.disabled = !prefs.enabled || !prefs.hud;
+    }
+    $('hudOpacityThumb').value = prefs.hudOpacity;
+    $('hudOpacityValue').textContent = `${prefs.hudOpacity}%`;
+    selectSize?.(prefs.hudCompact ? 'compact' : 'standard');
     for (const [id, field] of Object.entries(keys)) {
       $(id).textContent = editing === id ? '请按组合键…' : display(prefs[field]);
       $(id).setAttribute('aria-pressed', String(editing === id));
@@ -30,7 +50,7 @@ export function createOverlaySettings({ desktop, state, dirty, error, rejoin, rp
     // resolved colors, including high contrast and custom seeds.
     const theme = $('appTheme');
     await theme.updateComplete;
-    const roles = ['surface', 'surface-container-high', 'on-surface', 'primary', 'on-primary', 'error', 'on-error', 'outline-variant'];
+    const roles = ['surface', 'surface-container-high', 'on-surface', 'primary', 'error', 'on-error'];
     const hud = Object.fromEntries(roles.map(role => [role, window.FlowstrapMonet.readComputedHex(theme, '--sys-' + role)]));
     const args = { prefs, theme: { ...model.theme, contrast: model.contrast, hud } };
     const next = JSON.stringify(args);
@@ -39,8 +59,17 @@ export function createOverlaySettings({ desktop, state, dirty, error, rejoin, rp
     void invoke('configure_overlay', args).catch(e => { lastSent = null; error(String(e)); });
   }
   function bind() {
+    selectSize = bindChoice($('hudSize'), value => change('hudCompact', value === 'compact'));
+    $('hudOpacity').addEventListener('input', () => {
+      const value = Math.round(Number($('hudOpacityThumb').value));
+      $('hudOpacityValue').textContent = `${value}%`;
+      state().overlay.hudOpacity = value;
+      dirty();
+      cancelAnimationFrame(scheduled);
+      scheduled = requestAnimationFrame(() => sync());
+    });
     for (const [id, field] of Object.entries(switches)) {
-      $(id).addEventListener('change', () => { state().overlay[field] = $(id).checked; dirty(); sync(); });
+      $(id).addEventListener('change', () => change(field, $(id).checked));
     }
     for (const [id, field] of Object.entries(keys)) {
       const end = () => { editing = null; sync(); };
@@ -77,7 +106,8 @@ export function createOverlaySettings({ desktop, state, dirty, error, rejoin, rp
   }
   async function events() {
     await listen('flowstrap:hotkey-status', e => { $('hotkeyStatus').textContent = e.payload; });
-    await listen('flowstrap:rejoin', e => rejoin(e.payload));
+    await listen('flowstrap:rejoin', ({payload}) => rejoin(payload.job, payload.rematch));
+    await listen('flowstrap:overlay-replay', e => change('autoReplay', e.payload));
     await listen('flowstrap:overlay-rpc', e => rpc(e.payload));
     $('stopCapture').addEventListener('click', () => {
       void invoke('overlay_action', { action: 'stop' }).catch(e => error(String(e)));

@@ -1177,3 +1177,14 @@ m3e-theme {
     color: var(--sys-on-secondary-container);
   }
 }
+
+/* Game overlay preferences share the launcher's tonal list surfaces. */
+#hudSettings .hud-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.hud-checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 166px), 1fr)); gap: 4px 8px; }
+.hud-checks label { display: flex; align-items: center; gap: 3px; cursor: pointer; font: 580 14px/1.4 var(--font-sans); }
+.hud-checks label:has([disabled]) { cursor: default; color: var(--sys-on-surface-variant); }
+.hud-style { flex-wrap: wrap; }
+.hud-alpha { flex: 1 1 300px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+#hudOpacity { flex: 1 1 100px; min-width: 90px; }
+#hudOpacityValue { width: 4ch; text-align: end; font: 600 14px/1.4 var(--font-mono); color: var(--sys-primary); }
+#hudSize { flex: none; }

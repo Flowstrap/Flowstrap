@@ -34,6 +34,9 @@ pub fn executable() -> Result<PathBuf, String> {
     let root = PathBuf::from(std::env::var_os("SystemRoot").ok_or("缺少 Windows 目录")?);
     let program = PathBuf::from(std::env::var_os("ProgramFiles").ok_or("缺少 Program Files 目录")?);
     [
+        // Cargo runs unit tests from deps/, one level below Tauri's resources.
+        #[cfg(test)]
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/ffmpeg.exe"),
         beside,
         root.join("ffmpeg.exe"),
         root.join("System32/ffmpeg.exe"),
@@ -95,6 +98,78 @@ impl Job {
         }
         Ok(child)
     }
+}
+
+// A still is always a single WGC window frame, never a monitor fallback. Do
+// not publish a partial image or a result from a previous Player session.
+pub(super) fn screenshot(
+    exe: &Path,
+    player: Player,
+    dir: &Path,
+    current: impl Fn() -> bool,
+) -> Result<PathBuf, String> {
+    crate::guard_path(dir)?;
+    let tmp = tempfile::Builder::new()
+        .suffix(".partial")
+        .tempfile_in(dir)
+        .map_err(crate::io_error)?
+        .into_temp_path();
+    let graph = format!(
+        "{},hwdownload,format=bgra,format=rgb24[v]",
+        source(player, 0)
+    );
+    let job = Job::new()?;
+    if !current() {
+        return Err("游戏窗口已变化".into());
+    }
+    let mut child = job.spawn(
+        command(exe)
+            .args([
+                "-filter_complex",
+                &graph,
+                "-map",
+                "[v]",
+                "-frames:v",
+                "1",
+                "-c:v",
+                "png",
+                "-f",
+                "image2",
+                "-update",
+                "1",
+                "-y",
+            ])
+            .arg(&tmp)
+            .stdout(Stdio::null()),
+    )?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(8);
+    loop {
+        if let Some(exit) = child.try_wait().map_err(crate::io_error)? {
+            if !exit.success() {
+                return Err("截图失败，请检查游戏窗口和 FFmpeg".into());
+            }
+            break;
+        }
+        if !current() || std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("截图超时或游戏窗口已变化".into());
+        }
+        thread::sleep(Duration::from_millis(80));
+    }
+    let mut header = [0; 8];
+    fs::File::open(&tmp)
+        .and_then(|mut f| f.read_exact(&mut header))
+        .map_err(crate::io_error)?;
+    if &header != b"\x89PNG\r\n\x1a\n" || !current() {
+        return Err("未获取有效的游戏画面".into());
+    }
+    let path = dir.join(format!(
+        "Flowstrap-shot-{}.png",
+        chrono::Local::now().format("%Y%m%d-%H%M%S-%3f")
+    ));
+    tmp.persist_noclobber(&path).map_err(|e| e.to_string())?;
+    Ok(path)
 }
 
 // Do not infer black from a small compressed packet (a static lobby can also

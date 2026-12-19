@@ -8,6 +8,7 @@ use super::{
     AppHandle, Emitter, Manager, Overlay, Preferences,
 };
 use crate::lock;
+use native::island::{push, Notice};
 use serde::Serialize;
 use std::{
     path::{Path, PathBuf},
@@ -24,6 +25,10 @@ use std::{
 #[serde(rename_all = "camelCase")]
 pub(super) struct Status {
     pub recording: bool,
+    #[serde(rename = "recordingElapsedMs", serialize_with = "recording_elapsed")]
+    pub started: Option<Instant>,
+    #[serde(skip)]
+    pub player: Option<Player>,
     pub replay: bool,
     pub saving: bool,
     pub monitor: bool,
@@ -35,6 +40,60 @@ pub(super) struct Status {
     encoder: Option<&'static str>,
     pub(super) pending: bool,
     message: String,
+}
+
+fn recording_elapsed<S: serde::Serializer>(
+    start: &Option<Instant>,
+    s: S,
+) -> Result<S::Ok, S::Error> {
+    start.map(|t| t.elapsed().as_millis() as u64).serialize(s)
+}
+
+fn directory(app: &AppHandle) -> Result<PathBuf, String> {
+    #[cfg(test)]
+    if let Some(dir) = app.try_state::<PathBuf>() {
+        return Ok(dir.inner().clone());
+    }
+    let dir = app
+        .path()
+        .video_dir()
+        .map_err(|e| e.to_string())?
+        .join("Flowstrap");
+    crate::guard_path(&dir)?;
+    Ok(dir)
+}
+
+pub(super) fn media(app: &AppHandle, player: Player, screenshot: bool) -> Result<(), String> {
+    let state = app.state::<Overlay>();
+    let _guard = state
+        .capture
+        .media_lock
+        .try_lock()
+        .map_err(|_| "正在处理上一次操作")?;
+    let dir = directory(app)?;
+    std::fs::create_dir_all(&dir).map_err(crate::io_error)?;
+    crate::guard_path(&dir)?;
+    let current = || {
+        state.ready.load(Ordering::Acquire)
+            && lock(&state.settings).prefs.enabled
+            && *lock(&state.target) == Some(player)
+            && player.valid()
+            && player.foreground(app)
+    };
+    if !current() {
+        return Err("游戏窗口已变化".into());
+    }
+    if screenshot {
+        ffmpeg::screenshot(&ffmpeg::executable()?, player, &dir, current)?;
+        push(app, Some(player), Notice::ScreenshotSaved);
+    } else {
+        let root = std::env::var_os("SystemRoot").ok_or("找不到资源管理器")?;
+        std::process::Command::new(PathBuf::from(root).join("explorer.exe"))
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("无法打开媒体文件夹：{e}"))?;
+    }
+    Ok(())
 }
 enum Message {
     Data(usize, Vec<u8>),
@@ -94,8 +153,17 @@ struct Session {
 pub(super) struct Recorder {
     session: Mutex<Session>,
     status: Mutex<Status>,
+    media_lock: Mutex<()>,
 }
 impl Recorder {
+    pub fn status_for(&self, player: Option<Player>) -> Status {
+        let status = self.status();
+        if status.player.is_some() && status.player != player {
+            Status::default()
+        } else {
+            status
+        }
+    }
     pub fn status(&self) -> Status {
         lock(&self.status).clone()
     }
@@ -222,6 +290,7 @@ impl Recorder {
         let stop = Arc::new(AtomicBool::new(false));
         let status = Status {
             recording,
+            player: Some(player),
             replay,
             pending: true,
             ..Default::default()
@@ -234,16 +303,7 @@ impl Recorder {
         let join = thread::spawn(move || {
             let run = || -> Result<String, String> {
                 let exe = ffmpeg::executable()?;
-                let dir = owner
-                    .path()
-                    .video_dir()
-                    .map_err(|e| e.to_string())?
-                    .join("Flowstrap");
-                #[cfg(test)]
-                let dir = owner
-                    .try_state::<PathBuf>()
-                    .map(|d| d.inner().clone())
-                    .unwrap_or(dir);
+                let dir = directory(&owner)?;
                 Runner {
                     app: owner.clone(),
                     exe,
@@ -315,11 +375,43 @@ impl Status {
     }
 }
 impl Runner {
+    fn begin_recording(&mut self, recording: &mut Option<ffmpeg::Mp4>) -> Result<(), String> {
+        *recording = Some(ffmpeg::Mp4::open(&self.exe, &self.dir, "record")?);
+        self.status.started = Some(Instant::now());
+        self.status.message.clear();
+        push(
+            &self.app,
+            Some(self.player),
+            Notice::RecordingStarted {
+                monitor: self.status.monitor,
+            },
+        );
+        Ok(())
+    }
+    fn end_recording(
+        &mut self,
+        recording: &mut Option<ffmpeg::Mp4>,
+        stream: &mut ring::Stream,
+    ) -> Result<Option<PathBuf>, String> {
+        let elapsed = self.status.started.take().map(|t| t.elapsed().as_secs());
+        let result = finish(recording, stream);
+        if let Some(seconds) = elapsed {
+            push(
+                &self.app,
+                Some(self.player),
+                Notice::RecordingStopped {
+                    seconds,
+                    saved: matches!(&result, Ok(Some(_))),
+                },
+            );
+        }
+        result
+    }
     fn run(mut self, fallback: bool) -> Result<String, String> {
         let mut recording = None;
         let mut stream = ring::Stream::default();
         let result = self.encode(fallback, &mut recording, &mut stream);
-        let end = finish(&mut recording, &mut stream);
+        let end = self.end_recording(&mut recording, &mut stream);
         match (result, end) {
             (Ok(()), Ok(Some(path))) => Ok(saved(&path)),
             (Ok(()), Ok(None)) => Ok(String::new()),
@@ -412,8 +504,7 @@ impl Runner {
                             self.status.pending = false;
                             self.status.encoder = Some(label);
                             if self.status.recording {
-                                *recording =
-                                    Some(ffmpeg::Mp4::open(&self.exe, &self.dir, "record")?);
+                                self.begin_recording(recording)?;
                             }
                             self.status.report(&self.app);
                         }
@@ -446,11 +537,10 @@ impl Runner {
                     Ok(Message::Record) => {
                         self.status.recording = !self.status.recording;
                         if self.status.recording && stream.ready() {
-                            *recording = Some(ffmpeg::Mp4::open(&self.exe, &self.dir, "record")?);
-                        } else if let Some(mut file) = recording.take() {
+                            self.begin_recording(recording)?;
+                        } else if let Some(path) = self.end_recording(recording, stream)? {
                             // Finish the current GOP without interrupting replay.
-                            file.write(stream.partial())?;
-                            self.status.message = saved(&file.finish()?);
+                            self.status.message = saved(&path);
                         }
                         self.status.report(&self.app);
                     }
@@ -462,15 +552,21 @@ impl Runner {
                         self.status.report(&self.app);
                     }
                     Ok(Message::Save) if self.status.replay && saving.0.is_none() => {
-                        ring.trim(stream);
+                        let seconds = ring.trim(stream);
                         match ring.snapshot(stream) {
                             Ok(groups) => {
                                 let (exe, dir) = (self.exe.clone(), self.dir.clone());
                                 let app = self.app.clone();
+                                let player = self.player;
                                 saving.0 = Some(thread::spawn(move || {
                                     let result = save_replay(&exe, &dir, groups);
                                     match &result {
                                         Ok(path) => {
+                                            push(
+                                                &app,
+                                                Some(player),
+                                                Notice::ReplaySaved { seconds },
+                                            );
                                             let _ = app.emit_to(
                                                 "main", "flowstrap:toast",
                                                 serde_json::json!({"text":saved(path),"icon":"checkCircle"}),
@@ -567,9 +663,7 @@ mod tests {
         capture_fixture(true);
     }
 
-    fn capture_fixture(with_tone: bool) {
-        let _tone = with_tone.then(audio::reference_tone);
-        let exe = ffmpeg::executable().unwrap();
+    fn test_window() -> (Player, thread::JoinHandle<()>) {
         let (ready, window) = mpsc::channel();
         let thread = thread::spawn(move || unsafe {
             let hwnd = CreateWindowExW(
@@ -601,6 +695,36 @@ mod tests {
             pid: std::process::id(),
         };
         assert!(!player.valid(), "a non-Player window must never qualify");
+        (player, thread)
+    }
+
+    #[test]
+    #[ignore = "requires interactive Windows and FFmpeg gfxcapture; captures only our own test window"]
+    fn window_to_png() {
+        let exe = ffmpeg::executable().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (player, thread) = test_window();
+        let stale = ffmpeg::screenshot(&exe, player, dir.path(), || false);
+        let shot = ffmpeg::screenshot(&exe, player, dir.path(), || unsafe {
+            IsWindow(player.window()) != 0
+        });
+        unsafe { PostMessageW(player.window(), WM_CLOSE, 0, 0) };
+        thread.join().unwrap();
+        assert!(stale.is_err());
+        let shot = shot.unwrap();
+        assert_eq!(shot.extension().unwrap(), "png");
+        let bytes = std::fs::read(shot).unwrap();
+        assert_eq!(&bytes[12..16], b"IHDR");
+        assert_eq!(u32::from_be_bytes(bytes[16..20].try_into().unwrap()), 480);
+        assert_eq!(u32::from_be_bytes(bytes[20..24].try_into().unwrap()), 240);
+        assert_eq!(&bytes[bytes.len() - 8..bytes.len() - 4], b"IEND");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    fn capture_fixture(with_tone: bool) {
+        let _tone = with_tone.then(audio::reference_tone);
+        let exe = ffmpeg::executable().unwrap();
+        let (player, thread) = test_window();
         assert!(!ffmpeg::black(&exe, player, &AtomicBool::default()).unwrap());
         let (tx, rx) = mpsc::sync_channel(64);
         let mut ring = ring::Ring::default();

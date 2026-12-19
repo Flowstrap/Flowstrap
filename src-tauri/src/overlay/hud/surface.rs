@@ -1,21 +1,24 @@
-//! Paint one small top-down BGRA bitmap and present it atomically. GDI handles
-//! text shaping/measurement; only the two circular edges need alpha coverage.
-use super::{Pill, RECORD};
+//! DirectWrite shapes and measures each run, Direct2D draws the entire pill
+//! into a premultiplied BGRA surface. GDI is only the transport to USER32.
+use super::{Icon, Pill};
 use std::ptr::null_mut;
-use windows_sys::{
+use windows::{
     core::w,
-    Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*},
+    Win32::Graphics::{
+        Direct2D::{Common::*, *},
+        DirectWrite::*,
+        Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+    },
 };
-
+use windows_numerics::Vector2;
+use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*};
 #[derive(PartialEq, Eq)]
 pub(super) struct Palette {
     surface: u32,
     text: u32,
     accent: u32,
-    on_accent: u32,
     error: u32,
     on_error: u32,
-    divider: u32,
 }
 impl Palette {
     pub fn from_theme(theme: &serde_json::Value) -> Self {
@@ -31,10 +34,8 @@ impl Palette {
             surface: color("surface-container-high", 0x242b2e),
             text: color("on-surface", 0xe0e3e5),
             accent: color("primary", 0x5cd5ee),
-            on_accent: color("on-primary", 0x003640),
             error: color("error", 0xffb4ab),
             on_error: color("on-error", 0x690005),
-            divider: color("outline-variant", 0x3f484b),
         }
     }
 }
@@ -42,111 +43,154 @@ impl Palette {
 pub(super) struct Surface {
     dc: HDC,
     bitmap: HBITMAP,
-    font: HFONT,
-    symbols: HFONT,
     size: SIZE,
+    #[cfg(test)]
     pixels: *mut u32,
 }
 impl Drop for Surface {
     fn drop(&mut self) {
         unsafe {
             DeleteDC(self.dc);
-            for obj in [self.bitmap, self.font, self.symbols] {
-                if !obj.is_null() {
-                    DeleteObject(obj);
-                }
+            if !self.bitmap.is_null() {
+                DeleteObject(self.bitmap);
             }
         }
     }
 }
 
-// DIBs use 0xAARRGGBB whereas GDI text colors are 0x00BBGGRR.
-fn colorref(rgb: u32) -> COLORREF {
-    rgb.swap_bytes() >> 8
+fn color(rgb: u32, a: f32) -> D2D1_COLOR_F {
+    let component = |shift: u32| ((rgb >> shift) & 255) as f32 / 255.;
+    D2D1_COLOR_F {
+        r: component(16),
+        g: component(8),
+        b: component(0),
+        a,
+    }
 }
-fn blend(a: u32, b: u32, weight: f32) -> u32 {
-    let t = (weight.clamp(0., 1.) * 255.).round() as u32;
-    let channel = |shift: u32| {
-        ((((a >> shift) & 255) * (255 - t) + ((b >> shift) & 255) * t + 127) / 255) << shift
+fn capsule(x: f32, y: f32, width: f32, height: f32) -> D2D1_ROUNDED_RECT {
+    D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F {
+            left: x,
+            top: y,
+            right: x + width,
+            bottom: y + height,
+        },
+        radiusX: height / 2.,
+        radiusY: height / 2.,
+    }
+}
+
+// Icons share a 20-unit optical box, not a symbol font's baseline or fallback.
+fn symbol(
+    dc: &ID2D1DCRenderTarget,
+    kind: Icon,
+    x: f32,
+    y: f32,
+    size: f32,
+    ink: &ID2D1SolidColorBrush,
+) {
+    let k = size / 20.;
+    let point = |a: f32, b: f32| Vector2 {
+        X: x + a * k,
+        Y: y + b * k,
     };
-    channel(0) | channel(8) | channel(16) | channel(24)
+    let ellipse = |a: f32, b: f32| D2D1_ELLIPSE {
+        point: point(0., 0.),
+        radiusX: a * k,
+        radiusY: b * k,
+    };
+    let line = |a, b, c, d| unsafe { dc.DrawLine(point(a, b), point(c, d), ink, 1.9 * k, None) };
+    unsafe {
+        match kind {
+            Icon::Record => dc.FillEllipse(&ellipse(5.5, 5.5), ink),
+            Icon::Saved => {
+                line(-7., 0., -1.8, 5.);
+                line(-3., 5., 7., -5.);
+            }
+            Icon::World => {
+                dc.DrawEllipse(&ellipse(8., 8.), ink, 1.6 * k, None);
+                dc.DrawEllipse(&ellipse(3.6, 8.), ink, 1.4 * k, None);
+                line(-8., 0., 8., 0.);
+            }
+            Icon::Clock | Icon::Replay => {
+                dc.DrawEllipse(&ellipse(7.5, 7.5), ink, 1.75 * k, None);
+                line(0., -4.8, 0., 0.6);
+                line(-0.4, 0., 3.7, 2.5);
+                if kind == Icon::Replay {
+                    line(-8.4, -8., -8.4, -2.5);
+                    line(-9., -3., -3., -3.);
+                }
+            }
+            Icon::Ping => {
+                for (i, h) in [5., 9., 13., 17.].into_iter().enumerate() {
+                    dc.FillRoundedRectangle(
+                        &D2D1_ROUNDED_RECT {
+                            rect: D2D_RECT_F {
+                                left: x + (i as f32 * 4.6 - 8.3) * k,
+                                right: x + (i as f32 * 4.6 - 5.5) * k,
+                                top: y + (8.5 - h) * k,
+                                bottom: y + 8.5 * k,
+                            },
+                            radiusX: k,
+                            radiusY: k,
+                        },
+                        ink,
+                    );
+                }
+            }
+            Icon::Fps => {
+                line(-9., 0., -5., 0.);
+                line(-5.8, 0.5, -2.2, -7.);
+                line(-3., -7., 1.5, 7.);
+                line(0.6, 7., 5., -0.5);
+                line(4., 0., 9., 0.);
+            }
+            Icon::Screen => {
+                dc.DrawRoundedRectangle(
+                    &D2D1_ROUNDED_RECT {
+                        rect: D2D_RECT_F {
+                            left: x - 8. * k,
+                            top: y - 6.5 * k,
+                            right: x + 8. * k,
+                            bottom: y + 4.5 * k,
+                        },
+                        radiusX: 2. * k,
+                        radiusY: 2. * k,
+                    },
+                    ink,
+                    1.75 * k,
+                    None,
+                );
+                line(0., 4., 0., 7.5);
+                line(-4., 7.5, 4., 7.5);
+            }
+            Icon::Play => {
+                line(-7., -7., -7., 7.);
+                line(-7.5, -6.6, 6., 0.5);
+                line(-7.5, 6.6, 6., -0.5);
+            }
+        }
+    }
 }
 
 impl Surface {
-    pub fn paint(pill: &Pill) -> Option<Self> {
-        let scale = |v: i32| (v * pill.dpi as i32 + 48) / 96;
-        let c = &pill.colors;
-        let height = scale(40);
-        let (fill, glyph) = if pill.items.first()?.0 == RECORD {
-            (c.error, c.on_error)
-        } else {
-            (c.accent, c.on_accent)
-        };
+    fn allocate(width: i32, height: i32) -> Option<Self> {
         unsafe {
             let dc = CreateCompatibleDC(null_mut());
             if dc.is_null() {
                 return None;
             }
-            let font = |sz, weight, name| {
-                CreateFontW(
-                    -scale(sz),
-                    0,
-                    0,
-                    0,
-                    weight,
-                    0,
-                    0,
-                    0,
-                    1,
-                    0,
-                    0,
-                    ANTIALIASED_QUALITY as _,
-                    0,
-                    name,
-                )
-            };
             let mut surface = Self {
                 dc,
                 bitmap: null_mut(),
+                size: SIZE {
+                    cx: width,
+                    cy: height,
+                },
+                #[cfg(test)]
                 pixels: null_mut(),
-                size: SIZE::default(),
-                font: font(14, 600, w!("Microsoft YaHei UI")),
-                symbols: font(16, 400, w!("Segoe MDL2 Assets")),
             };
-            if surface.font.is_null() || surface.symbols.is_null() {
-                return None;
-            }
-            SelectObject(dc, surface.font);
-            let mut layout = Vec::new();
-            let mut x = 0;
-            for &(icon, ref label) in &pill.items {
-                let wide: Vec<_> = label.encode_utf16().collect();
-                let mut size = SIZE::default();
-                if GetTextExtentPoint32W(dc, wide.as_ptr(), wide.len() as _, &mut size) == 0 {
-                    return None;
-                }
-                let icon_x = if x == 0 { 0 } else { x + scale(22) };
-                let left = if x == 0 {
-                    scale(44)
-                } else {
-                    icon_x + scale(24)
-                };
-                let right = (left + size.cx + 1).min(pill.available - scale(15));
-                if right - left < scale(12) {
-                    break;
-                }
-                layout.push((icon, icon_x, wide, left, right));
-                x = right;
-            }
-            if layout.is_empty() {
-                return None;
-            }
-            let width = x + scale(15);
-            surface.size = SIZE {
-                cx: width,
-                cy: height,
-            };
-            let bitmap = BITMAPINFO {
+            let info = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
                     biSize: size_of::<BITMAPINFOHEADER>() as u32,
                     biWidth: width,
@@ -159,73 +203,152 @@ impl Surface {
                 ..Default::default()
             };
             let mut bits = null_mut();
-            surface.bitmap =
-                CreateDIBSection(dc, &bitmap, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-            if surface.bitmap.is_null() || bits.is_null() {
+            surface.bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+            if surface.bitmap.is_null()
+                || bits.is_null()
+                || SelectObject(dc, surface.bitmap).is_null()
+            {
                 return None;
             }
-            surface.pixels = bits.cast();
-            SelectObject(dc, surface.bitmap);
-            let radius = height as f32 / 2.;
-            let circle = |x: i32, y: i32| (x as f32 + 0.5 - radius).hypot(y as f32 + 0.5 - radius);
-            let pixels = std::slice::from_raw_parts_mut(surface.pixels, (width * height) as usize);
-            pixels.fill(c.surface);
-            for (y, row) in pixels.chunks_exact_mut(width as usize).enumerate() {
-                for (x, pixel) in row[..height as usize].iter_mut().enumerate() {
-                    *pixel = blend(
-                        c.surface,
-                        fill,
-                        scale(15) as f32 + 0.5 - circle(x as i32, y as i32),
-                    );
-                }
-                if (scale(12)..scale(28)).contains(&(y as i32)) {
-                    for (_, icon_x, ..) in layout.iter().skip(1) {
-                        row[(icon_x - scale(11)) as usize] = c.divider;
-                    }
-                }
-            }
-            SetBkMode(dc, TRANSPARENT as _);
-            for (icon, icon_x, label, left, right) in layout {
-                let first = icon_x == 0;
-                let mut rect = RECT {
-                    left: icon_x,
-                    top: 0,
-                    right: if first { height } else { icon_x + scale(16) },
-                    bottom: height,
-                };
-                SelectObject(dc, surface.symbols);
-                SetTextColor(dc, colorref(if first { glyph } else { c.accent }));
-                let flags = DT_NOPREFIX | DT_VCENTER | DT_SINGLELINE;
-                DrawTextW(dc, &icon, 1, &mut rect, flags | DT_CENTER | DT_NOCLIP);
-                SelectObject(dc, surface.font);
-                SetTextColor(dc, colorref(c.text));
-                rect.left = left;
-                rect.right = right;
-                DrawTextW(
-                    dc,
-                    label.as_ptr(),
-                    label.len() as _,
-                    &mut rect,
-                    flags | DT_END_ELLIPSIS,
-                );
-            }
-            GdiFlush();
-            // GDI leaves the high byte undefined. Supply premultiplied alpha
-            // for UpdateLayeredWindow without a color key or jagged window region.
-            let pixels = std::slice::from_raw_parts_mut(surface.pixels, (width * height) as usize);
-            for (y, row) in pixels.chunks_exact_mut(width as usize).enumerate() {
-                for (x, pixel) in row.iter_mut().enumerate() {
-                    *pixel |= 0xff000000;
-                    let x = (x as i32).min(width - 1 - x as i32);
-                    if x < height / 2 {
-                        *pixel = blend(0, *pixel, radius + 0.5 - circle(x, y as i32));
-                    }
-                }
+            #[cfg(test)]
+            {
+                surface.pixels = bits.cast();
             }
             Some(surface)
         }
     }
-
+    pub fn paint(pill: &Pill) -> Option<Self> {
+        let scale = pill.dpi as f32 / 96.;
+        let dp = |standard: f32, compact: f32| {
+            ((if pill.compact { compact } else { standard }) * scale).round()
+        };
+        let height = dp(40., 32.);
+        let pad = dp(14., 10.);
+        let gap = dp(18., 12.);
+        let icon = dp(19., 16.);
+        let advance = icon + dp(6., 4.);
+        let inset = dp(4., 3.);
+        let c = &pill.colors;
+        if height > pill.available_height as f32 {
+            return None;
+        }
+        unsafe {
+            let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
+            let format = write
+                .CreateTextFormat(
+                    w!("Segoe UI"),
+                    None,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    dp(14., 12.),
+                    w!("zh-CN"),
+                )
+                .ok()?;
+            format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP).ok()?;
+            format
+                .SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)
+                .ok()?;
+            let digits = write.CreateTypography().ok()?;
+            digits
+                .AddFontFeature(DWRITE_FONT_FEATURE {
+                    nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
+                    parameter: 1,
+                })
+                .ok()?;
+            let mut layout = Vec::new();
+            let mut right = 0.;
+            for (kind, text) in &pill.items {
+                let wide: Vec<_> = text.encode_utf16().collect();
+                let run = write.CreateTextLayout(&wide, &format, 4096., height).ok()?;
+                run.SetTypography(
+                    &digits,
+                    DWRITE_TEXT_RANGE {
+                        startPosition: 0,
+                        length: wide.len() as u32,
+                    },
+                )
+                .ok()?;
+                let mut bounds = DWRITE_TEXT_METRICS::default();
+                run.GetMetrics(&mut bounds).ok()?;
+                let active = *kind == Icon::Record;
+                let start = if active {
+                    inset
+                } else if layout.is_empty() {
+                    pad
+                } else {
+                    right + gap
+                };
+                let icon_left = start + if active { dp(6., 5.) } else { 0. };
+                let label = icon_left + advance;
+                let end = label + bounds.width.ceil() + if active { dp(11., 8.) } else { 0. };
+                let outer = if active { inset } else { pad };
+                // Drop whole segments on narrow clients, not half a number or unit.
+                if end + outer > pill.available as f32 {
+                    continue;
+                }
+                layout.push((*kind, icon_left, label, run, end, outer));
+                right = end;
+            }
+            let width = right + layout.last()?.5;
+            let surface = Self::allocate(width as i32, height as i32)?;
+            let factory: ID2D1Factory =
+                D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).ok()?;
+            let target = factory
+                .CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
+                    pixelFormat: D2D1_PIXEL_FORMAT {
+                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                    },
+                    dpiX: 96.,
+                    dpiY: 96.,
+                    ..Default::default()
+                })
+                .ok()?;
+            target
+                .BindDC(
+                    windows::Win32::Graphics::Gdi::HDC(surface.dc),
+                    &windows::Win32::Foundation::RECT {
+                        left: 0,
+                        top: 0,
+                        right: width as i32,
+                        bottom: height as i32,
+                    },
+                )
+                .ok()?;
+            target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            let brush = |rgb, a| target.CreateSolidColorBrush(&color(rgb, a), None).ok();
+            let bg = brush(c.surface, pill.opacity as f32 / 100.)?;
+            let fg = brush(c.text, 1.)?;
+            let accent = brush(c.accent, 1.)?;
+            let rec = brush(c.error, 1.)?;
+            let on_rec = brush(c.on_error, 1.)?;
+            target.BeginDraw();
+            target.Clear(Some(&color(0, 0.)));
+            target.FillRoundedRectangle(&capsule(0., 0., width, height), &bg);
+            for (kind, x, label, run, end, _) in layout {
+                let (glyph, text) = if kind == Icon::Record {
+                    target.FillRoundedRectangle(
+                        &capsule(inset, inset, end - inset, height - 2. * inset),
+                        &rec,
+                    );
+                    (&on_rec, &on_rec)
+                } else {
+                    (&accent, &fg)
+                };
+                symbol(&target, kind, x + icon / 2., height / 2., icon, glyph);
+                target.DrawTextLayout(
+                    Vector2 { X: label, Y: 0. },
+                    &run,
+                    text,
+                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                );
+            }
+            target.EndDraw(None, None).ok()?;
+            GdiFlush();
+            Some(surface)
+        }
+    }
     pub fn present(&self, hwnd: HWND, pill: &Pill) -> bool {
         let (x, y) = pill.anchor.offset(
             pill.available - self.size.cx,
@@ -260,36 +383,66 @@ impl Surface {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::overlay::hud::{REPLAY, SAVED, SCREEN, WORLD};
+    use Icon::*;
     #[test]
     fn renders_measured_native_pills() {
-        let dark = serde_json::json!({"hud":{"surface-container-high":"#00232E", "on-surface":"#C7EBFC", "primary":"#C5F3FF", "on-primary":"#00606F", "error":"#FF716C", "on-error":"#490006", "outline-variant":"#294C5A"}});
-        let light = serde_json::json!({"hud":{"surface-container-high":"#f2e7ff", "on-surface":"#342348", "primary":"#755799", "on-primary":"#ffffff", "outline-variant":"#d5c6df"}});
-        for (name, theme, dpi, items) in [
-            ("region", &dark, 96, vec![(WORLD, "新加坡")]),
+        let dark = serde_json::json!({"hud":{"surface-container-high":"#00232E", "on-surface":"#C7EBFC", "primary":"#C5F3FF", "error":"#FF716C", "on-error":"#490006"}});
+        let light = serde_json::json!({"hud":{"surface-container-high":"#f2e7ff", "on-surface":"#342348", "primary":"#755799"}});
+        for (name, theme, dpi, compact, opacity, items) in [
+            (
+                "region",
+                &dark,
+                96,
+                false,
+                90,
+                vec![(World, "新加坡"), (Play, "00:12"), (Clock, "18:20")],
+            ),
             (
                 "record",
                 &dark,
                 96,
+                false,
+                85,
                 vec![
-                    (RECORD, "录制中"),
-                    (REPLAY, "回放 30 秒"),
-                    (WORLD, "Singapore"),
+                    (Record, "01:24"),
+                    (Replay, "回放就绪"),
+                    (World, "Singapore"),
+                    (Play, "12:38"),
+                    (Fps, "143 FPS"),
+                    (Ping, "36 ms"),
+                    (Clock, "21:06"),
                 ],
             ),
             (
-                "replay",
+                "compact",
                 &light,
                 144,
-                vec![(REPLAY, "回放 16 秒"), (SCREEN, "屏幕"), (WORLD, "东京")],
+                true,
+                65,
+                vec![
+                    (Replay, "回放就绪"),
+                    (Screen, "屏幕采集"),
+                    (World, "东京"),
+                    (Clock, "13:22"),
+                ],
             ),
-            ("saved", &light, 120, vec![(SAVED, "回放已保存")]),
+            (
+                "saved",
+                &light,
+                120,
+                false,
+                100,
+                vec![(Saved, "回放已保存")],
+            ),
+            ("clear", &light, 192, true, 0, vec![(Clock, "08:16")]),
         ] {
             let pill = Pill {
                 items: items.into_iter().map(|(i, s)| (i, s.into())).collect(),
                 colors: Palette::from_theme(theme),
                 dpi,
-                available: 720,
+                compact,
+                opacity,
+                available: 750,
                 left: 80,
                 anchor: crate::overlay::layout::Layout::default().hud,
                 available_height: 500,
@@ -299,13 +452,26 @@ mod tests {
             let SIZE { cx, cy } = bitmap.size;
             let pixels = unsafe { std::slice::from_raw_parts(bitmap.pixels, (cx * cy) as usize) };
             assert!(cx > cy && cx <= pill.available);
+            assert_eq!(cy, (if compact { 32 } else { 40 }) * dpi as i32 / 96);
             assert_eq!(pixels[0], 0);
+            assert!(
+                (pixels[(cx * 2 + cx / 2) as usize] >> 24).abs_diff(u32::from(opacity) * 255 / 100)
+                    <= 1
+            );
+            assert!(pixels.iter().any(|p| p >> 24 == 255));
             assert!(pixels.iter().any(|p| (1..255).contains(&(p >> 24))));
+            for pixel in pixels {
+                assert!(pixel.to_le_bytes()[..3]
+                    .iter()
+                    .all(|&v| u32::from(v) <= pixel >> 24));
+            }
             if let Some(dir) = std::env::var_os("FLOWSTRAP_TEST_VIDEO") {
-                let raw: Vec<_> = pixels.iter().flat_map(|p| p.to_le_bytes()).collect();
                 std::fs::write(
                     std::path::Path::new(&dir).join(format!("hud-{name}-{cx}x{cy}.bgra")),
-                    raw,
+                    pixels
+                        .iter()
+                        .flat_map(|p| p.to_le_bytes())
+                        .collect::<Vec<_>>(),
                 )
                 .unwrap();
             }

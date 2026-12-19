@@ -179,6 +179,8 @@ pub struct LaunchRequest {
     pub game_id: Option<String>,
     pub rejoin_job: Option<String>,
     #[serde(default)]
+    pub rematch: bool,
+    #[serde(default)]
     pub from_protocol: bool,
 }
 
@@ -312,6 +314,7 @@ fn launch(app:AppHandle,mut request:LaunchRequest)->Result<(),String>{
     if request.from_protocol && (request.mode != "player" || request.game_id.is_some() || request.rejoin_job.is_some() || protocol::startup()?.is_none()) {
         return Err("无效的协议启动请求".into());
     }
+    if request.rematch && request.rejoin_job.is_none() { return Err("重新匹配需要当前公开房间".into()); }
     if request.rejoin_job.is_some() && (request.mode!="player" || request.game_id.is_some()) { return Err("重连仅适用于当前 Player".into()); }
     request.config=normalize_config(request.config)?;
     let mode=request.mode.clone();
@@ -487,6 +490,7 @@ pub fn run() {
             overlay::island_signal,
             overlay::configure_overlay,
             overlay::overlay_snapshot,
+            overlay::overlay_room_icon,
             overlay::layout::save_overlay_layout,
             overlay::overlay_audio,
             overlay::overlay_action,
@@ -525,8 +529,8 @@ pub fn run() {
         })
         .invoke_handler(move |invoke| {
             let allowed = match invoke.message.webview_ref().label() {
-                "main" => !matches!(invoke.message.command(), "island_signal" | "save_overlay_layout"),
-                "overlay" => matches!(invoke.message.command(), "overlay_snapshot" | "overlay_audio" | "overlay_action" | "save_overlay_layout"),
+                "main" => !matches!(invoke.message.command(), "island_signal" | "save_overlay_layout" | "overlay_room_icon"),
+                "overlay" => matches!(invoke.message.command(), "overlay_snapshot" | "overlay_room_icon" | "overlay_audio" | "overlay_action" | "save_overlay_layout"),
                 "island" => invoke.message.command() == "island_signal",
                 _ => false,
             };
@@ -576,7 +580,7 @@ fn launch_worker(app:&AppHandle,request:LaunchRequest)->Result<LaunchResult,Stri
     let rejoining=request.rejoin_job.is_some();
     let auto=!rejoining && config["deployment"]["autoUpdate"].as_bool()!=Some(false);
     let arg=match request.rejoin_job.as_deref() {
-        Some(job)=>Some(overlay::reconnect(app,job)?),
+        Some(job)=>Some(overlay::reconnect(app,job,request.rematch)?),
         None if request.from_protocol => protocol::startup()?,
         None=>launch_argument(&request.mode,request.game_id.as_deref())?,
     };
@@ -793,6 +797,11 @@ fn normalize_config(mut cfg:Value)->Result<Value,String>{
     // Keep the scope of existing, explicitly configured Builder Sans overrides.
     if cfg.get("fontScope").is_none() && matches!(cfg["font"].as_str(),Some("Inter"|"Noto Sans SC"|"JetBrains Mono")) {
         cfg["fontScope"] = json!("builder");
+    }
+    // Before configurable pills, `hud` only affected the location, never recording.
+    if let Some(old) = cfg["overlay"]["hud"].as_bool().filter(|_| cfg["overlay"].get("hudRegion").is_none()) {
+        cfg["overlay"]["hudRegion"]=json!(old);
+        cfg["overlay"]["hud"]=json!(true);
     }
     let mut cfg=merge_defaults(default_config(),cfg);
     for field in ["theme","engine","integrations","deployment","fastFlags"]{

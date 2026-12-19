@@ -150,6 +150,7 @@ fn real_webview_lifetime() {
             crate::overlay::layout::save_overlay_layout,
             crate::overlay::overlay_action,
             crate::overlay::overlay_snapshot,
+            crate::overlay::overlay_room_icon,
             crate::overlay::overlay_audio
         ])
         .setup(|app| {
@@ -428,7 +429,27 @@ fn check_island(app: &AppHandle, game: usize) {
         visible().is_some()
     });
     let hwnd = visible().unwrap();
+    let hud_window =
+        || unsafe { FindWindowW(windows_sys::core::w!("FlowstrapStatus"), std::ptr::null()) };
+    until("clock HUD", || unsafe {
+        let hud = hud_window();
+        !hud.is_null() && IsWindowVisible(hud) != 0
+    });
     unsafe {
+        let hud = hud_window();
+        let bits = WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+        assert_eq!(GetWindowLongW(hud, GWL_EXSTYLE) as u32 & bits, bits);
+        let mut pill = RECT::default();
+        assert_ne!(GetWindowRect(hud, &mut pill), 0);
+        let hit = WindowFromPoint(POINT {
+            x: (pill.left + pill.right) / 2,
+            y: (pill.top + pill.bottom) / 2,
+        });
+        assert_eq!(
+            GetAncestor(hit, GA_ROOT) as usize,
+            game,
+            "HUD intercepted input"
+        );
         let flags = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
         let expected = WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
         assert_eq!(flags & expected, expected);
@@ -472,9 +493,21 @@ fn check_island(app: &AppHandle, game: usize) {
     crate::overlay::linker_event(app, &first);
     crate::overlay::linker_event(app, &second);
     assert_eq!(lock(&state.notices).len(), 2);
+    let start = Instant::now();
     until("first notification follows ready", || {
+        assert_eq!(
+            unsafe { GetForegroundWindow() as usize },
+            game,
+            "test fixture lost foreground"
+        );
+        assert_eq!(
+            visible(),
+            Some(hwnd),
+            "island closed before acknowledging ready"
+        );
         lock(&state.notices).len() == 1
     });
+    eprintln!("island: ready acknowledged after {:?}", start.elapsed());
     assert_eq!(visible(), Some(hwnd));
     assert!(matches!(
         lock(&state.notices).front(),

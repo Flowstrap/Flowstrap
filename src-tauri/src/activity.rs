@@ -335,6 +335,8 @@ fn record(app:&AppHandle,game:&RecentGame,new:bool)->Result<(),String>{
 
 struct Session {
     player: Option<u32>,
+    metrics: overlay::Metrics,
+    notice_pending: Option<Instant>,
     job: String,
     announced: bool,
     entry: RecentGame,
@@ -384,7 +386,11 @@ impl Session {
         let public_link = (!restricted).then(|| discord::join_url(&entry.id, &job));
         // Player logs do not identify a process reliably during multi-instance play.
         let player=running(Target::Player.exe()).ok().and_then(|ids|match ids.as_slice(){ [pid]=>Some(*pid), _=>None });
-        Self { player, job, announced:false, entry, public_link, join_status: None, started, experience, location }
+        Self {
+            player, job, announced: false, entry, public_link, join_status: None,
+            started, experience, location, metrics: Default::default(),
+            notice_pending: player.map(|_| Instant::now()),
+        }
     }
 
     fn tick(
@@ -409,21 +415,37 @@ impl Session {
             self.location = None;
             changed |= !self.entry.region.is_empty();
             self.entry.region.clear();
-        } else if let Some(city) = self.location.as_ref().and_then(|rx| rx.try_recv().ok()) {
-            self.entry.region = city;
-            self.location = None;
-            changed = true;
+        } else if let Some(rx) = &self.location {
+            match rx.try_recv() {
+                Ok(city) => {
+                    self.entry.region = city;
+                    self.location = None;
+                    changed = true;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => self.location = None,
+                Err(mpsc::TryRecvError::Empty) => (),
+            }
         }
         if changed {
             let named = unresolved && self.experience.details.is_some();
             publish(app, Some(&self.entry), if named { Change::Named } else { Change::Other });
         }
+        self.metrics.expire(Utc::now().timestamp_millis());
         if changed || !self.announced {
             self.announced = true;
             overlay::room(app, self.player.map(|pid|overlay::Room {
                 pid, title:self.entry.title.clone(), region:self.entry.region.clone(), place_id:self.entry.id.clone(),
-                job_id:self.job.clone(), link:self.public_link.clone(),
+                job_id:self.job.clone(), link:self.public_link.clone(), started:self.started, metrics:self.metrics,
             }));
+        } else if let Some(pid) = self.player {
+            overlay::update_metrics(app, pid, &self.job, self.metrics);
+        }
+        // Resolve the title and optional location independently; one notice per confirmed join.
+        if self.notice_pending.is_some_and(|since| {
+            (self.experience.details.is_some() && self.location.is_none()) || since.elapsed() >= Duration::from_secs(5)
+        }) {
+            self.notice_pending = None;
+            if let Some(pid) = self.player { overlay::joined(app, pid, &self.job); }
         }
         if let Some(id) = prefs.discord.as_deref() {
             let link = self.public_link.as_deref().filter(|_| prefs.join);
@@ -493,14 +515,23 @@ fn watch(app:AppHandle){
             if let Some(path)=Tail::newest(root,Some(started)) {
                 if let Ok((_,bytes))=tail.read(path,8*1024*1024) {
                     let mut active=None;
+                    let mut metrics = overlay::Metrics::default();
+                    let now = Utc::now().timestamp_millis();
                     for line in String::from_utf8_lossy(&bytes).lines() {
                         match signals.parse(line,started) {
-                            Some(Signal::Join(candidate))=>active=Some(candidate),
+                            Some(Signal::Join(candidate))=>{
+                                active=Some(candidate);
+                                metrics=overlay::Metrics::default();
+                            }
                             Some(Signal::Leave)=>active=None,
-                            None=>{}
+                            None=>if let Some(game) = &active { metrics.observe(line, game.started, now); }
                         }
                     }
-                    if let Some(candidate)=active {session=Some(Session::begin(&app,candidate,http.as_ref(),&prefs,&catalog));}
+                    if let Some(candidate)=active {
+                        let mut game=Session::begin(&app,candidate,http.as_ref(),&prefs,&catalog);
+                        game.metrics=metrics;
+                        session=Some(game);
+                    }
                 }
             }
         }
@@ -510,11 +541,14 @@ fn watch(app:AppHandle){
                 signals=Signals::new();
                 if session.take().is_some(){discord.clear();publish(&app,None,Change::Other);}
             }
+            let now = Utc::now().timestamp_millis();
             for line in String::from_utf8_lossy(&bytes).lines() {
                 match signals.parse(line,since){
                     Some(Signal::Join(candidate))=>session=Some(Session::begin(&app,candidate,http.as_ref(),&prefs,&catalog)),
                     Some(Signal::Leave) if session.take().is_some()=>{discord.clear();publish(&app,None,Change::Other);}
-                    _=>{}
+                    _=> if let Some(game) = session.as_mut().filter(|s| s.player.is_some()) {
+                        game.metrics.observe(line, game.started, now);
+                    }
                 }
             }
         }

@@ -1,7 +1,11 @@
 //! A content-sized native status pill. It has no input surface, WebView or
 //! hotkey affordance. No useful status means no visible window or timer.
 mod surface;
-use super::{capture::Status, layout::Position, lock, native::Player, AppHandle, Manager, Overlay};
+use super::{
+    capture::Status, layout::Position, lock, native::Player, AppHandle, Manager, Overlay,
+    Preferences, Room,
+};
+use chrono::Local;
 use std::ptr::{null, null_mut};
 use surface::{Palette, Surface};
 use windows_sys::{
@@ -13,18 +17,25 @@ use windows_sys::{
     },
 };
 
-// Segoe MDL2 Assets: Record, History, Accept, Monitor and Globe.
-const RECORD: u16 = 0xe7c8;
-#[cfg(test)]
-const REPLAY: u16 = 0xe81c;
-const SAVED: u16 = 0xe73e;
-const SCREEN: u16 = 0xe7f4;
-const WORLD: u16 = 0xe909;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Icon {
+    Record,
+    Replay,
+    Saved,
+    Screen,
+    World,
+    Fps,
+    Ping,
+    Clock,
+    Play,
+}
 
 #[derive(PartialEq, Eq)]
 struct Pill {
-    items: Vec<(u16, String)>,
+    items: Vec<(Icon, String)>,
     colors: Palette,
+    opacity: u8,
+    compact: bool,
     dpi: u32,
     anchor: Position,
     left: i32,
@@ -33,27 +44,85 @@ struct Pill {
     available: i32,
 }
 
-fn items(status: &Status, region: Option<&str>) -> Vec<(u16, String)> {
+fn duration(seconds: u64) -> String {
+    let (m, s) = (seconds / 60, seconds % 60);
+    if m >= 60 {
+        format!("{}:{:02}:{s:02}", m / 60, m % 60)
+    } else {
+        format!("{m:02}:{s:02}")
+    }
+}
+
+fn items(
+    status: &Status,
+    room: Option<&Room>,
+    prefs: &Preferences,
+    now: chrono::DateTime<Local>,
+) -> Vec<(Icon, String)> {
+    use Icon::*;
     let mut items = Vec::new();
-    if status.recording {
+    let capture = prefs.hud && prefs.hud_capture;
+    if capture && status.recording {
         items.push((
-            RECORD,
-            if status.pending {
-                "准备录制"
-            } else {
-                "录制中"
-            }
-            .into(),
+            Record,
+            status
+                .started
+                .map(|t| duration(t.elapsed().as_secs()))
+                .unwrap_or_else(|| "准备录制".into()),
         ));
     }
-    if status.highlight.is_some_and(|t| t.elapsed().as_secs() < 3) {
-        items.push((SAVED, "回放已保存".into()));
-    }
+    // The explicit display-capture privacy warning is not a cosmetic HUD setting.
     if status.monitor && (status.recording || status.replay) {
-        items.push((SCREEN, "屏幕".into()));
+        items.push((Screen, "屏幕采集".into()));
     }
-    if let Some(region) = region.map(str::trim).filter(|s| !s.is_empty()) {
-        items.push((WORLD, region.chars().take(36).collect()));
+    if !prefs.hud {
+        return items;
+    }
+    if capture {
+        if status.highlight.is_some_and(|t| t.elapsed().as_secs() < 3) {
+            items.push((Saved, "回放已保存".into()));
+        } else if status.replay && !status.pending && status.seconds > 0 {
+            items.push((
+                Replay,
+                if status.saving {
+                    "保存中"
+                } else {
+                    "回放就绪"
+                }
+                .into(),
+            ));
+        }
+    }
+    if let Some(room) = room {
+        if prefs.hud_region {
+            let region = room.region.trim();
+            if !region.is_empty() {
+                let mut short: String = region
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(22)
+                    .collect();
+                if region.chars().count() > 22 {
+                    short.push('…');
+                }
+                items.push((World, short));
+            }
+            if room.started > 0 && room.started <= now.timestamp() {
+                items.push((Play, duration((now.timestamp() - room.started) as u64)));
+            }
+        }
+        if prefs.hud_performance {
+            let (fps, ping) = room.metrics.values(now.timestamp_millis());
+            if let Some(fps) = fps {
+                items.push((Fps, format!("{fps} FPS")));
+            }
+            if let Some(ping) = ping {
+                items.push((Ping, format!("{ping} ms")));
+            }
+        }
+    }
+    if prefs.hud_clock {
+        items.push((Clock, now.format("%H:%M").to_string()));
     }
     items
 }
@@ -66,6 +135,10 @@ pub(super) struct Hud {
 }
 
 impl Hud {
+    pub fn bounds(&self) -> Option<RECT> {
+        let mut r = RECT::default();
+        (!self.hwnd.is_null() && unsafe { GetWindowRect(self.hwnd, &mut r) } != 0).then_some(r)
+    }
     pub fn timer(&self, id: usize) -> bool {
         self.tick != 0 && self.tick == id
     }
@@ -125,21 +198,20 @@ impl Hud {
             return self.dismiss();
         };
         let state = app.state::<Overlay>();
-        let status = state.capture.status();
-        let (hud, colors) = {
-            let settings = lock(&state.settings);
-            (
-                settings.prefs.hud && settings.tracking,
-                Palette::from_theme(&settings.theme),
-            )
-        };
+        let status = state.capture.status_for(Some(p));
+        let settings = lock(&state.settings).clone();
+        if !settings.prefs.enabled || !p.valid() {
+            return self.dismiss();
+        }
+        let colors = Palette::from_theme(&settings.theme);
         let parts = {
             let room = lock(&state.room);
             items(
                 &status,
                 room.as_ref()
-                    .filter(|room| hud && room.pid == p.pid)
-                    .map(|room| room.region.as_str()),
+                    .filter(|r| settings.tracking && r.pid == p.pid),
+                &settings.prefs,
+                Local::now(),
             )
         };
         let dpi = unsafe { GetDpiForWindow(p.window()) }.max(96);
@@ -149,6 +221,8 @@ impl Hud {
             return self.dismiss();
         }
         let pill = Pill {
+            opacity: settings.prefs.hud_opacity,
+            compact: settings.prefs.hud_compact,
             items: parts,
             colors,
             dpi,
@@ -164,18 +238,29 @@ impl Hud {
         let Some(bitmap) = Surface::paint(&pill) else {
             return self.dismiss();
         };
-        if !bitmap.present(self.hwnd, &pill) {
+        // Shaping a cold font can take long enough for an Alt+Tab or a
+        // player switch. Check again immediately before putting pixels up.
+        if p.window() != unsafe { GetForegroundWindow() }
+            || !p.valid()
+            || !bitmap.present(self.hwnd, &pill)
+        {
             return self.dismiss();
         }
         unsafe {
             if self.last.is_none() {
                 ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             }
-            // Position, theme and region are event-driven. Only an expiring
-            // "saved" message needs a clock when the replay buffer is full.
-            if self.tick == 0 && status.highlight.is_some_and(|t| t.elapsed().as_secs() < 3) {
+            // One native timer only while time-dependent data is visible. The
+            // equality check skips rasterization between minute changes.
+            let timed = pill.items.iter().any(|(icon, _)| {
+                matches!(
+                    icon,
+                    Icon::Clock | Icon::Record | Icon::Saved | Icon::Play | Icon::Ping | Icon::Fps
+                )
+            });
+            if timed && self.tick == 0 {
                 self.tick = SetTimer(null_mut(), 0, 1000, None);
-            } else if self.tick != 0 && !pill.items.iter().any(|(id, _)| *id == SAVED) {
+            } else if !timed && self.tick != 0 {
                 KillTimer(null_mut(), self.tick);
                 self.tick = 0;
             }
@@ -221,22 +306,72 @@ mod tests {
         }
     }
     #[test]
-    fn no_button_or_placeholder_when_idle() {
+    fn combinations_are_live_and_never_invent_measurements() {
+        use std::time::{Duration, Instant};
+        use Icon::*;
+        let mut prefs = Preferences {
+            hud_clock: false,
+            ..Default::default()
+        };
+        let now = Local::now();
         let mut status = Status::default();
-        assert!(items(&status, None).is_empty());
-        assert!(items(&status, Some("  ")).is_empty());
-        status.replay = true;
-        status.seconds = 30;
-        assert!(
-            items(&status, None).is_empty(),
-            "background buffering needs no HUD"
+        assert!(items(&status, None, &prefs, now).is_empty());
+        let mut room = Room {
+            pid: 5,
+            title: "Game".into(),
+            region: "东京".into(),
+            place_id: "123".into(),
+            job_id: String::new(),
+            link: None,
+            started: now.timestamp() - 84,
+            metrics: Default::default(),
+        };
+        assert_eq!(
+            items(&status, Some(&room), &prefs, now),
+            vec![(World, "东京".into()), (Play, "01:24".into())]
         );
-        status.highlight = Some(std::time::Instant::now());
-        assert_eq!(items(&status, None), vec![(SAVED, "回放已保存".into())]);
-        status.highlight = None;
+        let stamp = now.to_rfc3339();
+        assert!(room.metrics.observe(
+            &format!("{stamp},0,6 [FLog::Stats] FPS: 119.9, Ping: 33 ms"),
+            room.started,
+            now.timestamp_millis()
+        ));
+        prefs.hud_region = false;
+        assert_eq!(
+            items(&status, Some(&room), &prefs, now),
+            vec![(Fps, "120 FPS".into()), (Ping, "33 ms".into())]
+        );
+        prefs.hud_performance = false;
+        assert!(items(&status, Some(&room), &prefs, now).is_empty());
+        status.replay = true;
+        status.seconds = 15;
+        assert_eq!(
+            items(&status, None, &prefs, now),
+            vec![(Replay, "回放就绪".into())]
+        );
+        status.highlight = Some(Instant::now());
+        assert_eq!(
+            items(&status, None, &prefs, now),
+            vec![(Saved, "回放已保存".into())]
+        );
+        status.highlight = Some(Instant::now() - Duration::from_secs(4));
         status.recording = true;
-        assert_eq!(items(&status, None).len(), 1);
+        status.started = Some(Instant::now() - Duration::from_secs(15));
+        assert_eq!(
+            items(&status, None, &prefs, now)[0],
+            (Record, "00:15".into())
+        );
+        assert_eq!(duration(3603), "1:00:03");
+        prefs.hud_capture = false;
+        prefs.hud_region = false;
+        prefs.hud_clock = true;
+        assert_eq!(
+            items(&status, Some(&room), &prefs, now),
+            vec![(Clock, now.format("%H:%M").to_string())]
+        );
+        prefs.hud = false;
+        assert!(items(&status, None, &prefs, now).is_empty());
         status.monitor = true;
-        assert_eq!(items(&status, Some("新加坡")).len(), 3);
+        assert_eq!(items(&status, None, &prefs, now)[0].0, Screen);
     }
 }

@@ -1,11 +1,11 @@
-import '@m3e/web/segmented-button';
+import { bindChoice } from './overlay-controls.js';
 import { invoke } from '@tauri-apps/api/core';
 
 const $ = id => document.getElementById(id);
 const defaults = { island: { x: 50, y: 0 }, hud: { x: 100, y: 0 }, menu: { x: 100, y: 50 } };
 const help = {
-  island: '用于叠加层就绪和好友申请等短时提示。',
-  hud: '显示录制、回放或服务器地区时使用此位置。',
+  island: '显示进服、录制、截图和好友申请等通知。',
+  hud: '在主界面「集成」中选择胶囊显示项。',
   menu: '控制面板会在下次打开时移到新位置。',
 };
 const names = ['左上角', '顶部居中', '右上角', '左侧居中', '正中间', '右侧居中', '左下角', '底部居中', '右下角'];
@@ -18,7 +18,6 @@ export function createLayoutEditor({ desktop, feedback, resetFeedback }) {
   const editor = $('layoutEditor');
   const grid = $('layoutGrid');
   const preview = $('layoutPreview');
-  const segments = [...$('layoutParts').children];
   const buttons = [...editor.querySelectorAll('[data-step]')];
   let saved = defaults, draft, part = 'island', saving = false;
 
@@ -75,18 +74,18 @@ export function createLayoutEditor({ desktop, feedback, resetFeedback }) {
     });
     grid.append(button);
   });
-  segments.forEach(segment => segment.addEventListener('change', () => {
-    if (!segment.checked || !draft) return;
-    part = segment.value;
+  bindChoice($('layoutParts'), value => {
+    if (!draft) return;
+    part = value;
     render();
-  }));
+  });
   // After a pointer selection the next arrow should nudge the preview, not
   // switch components. Keyboard-only users keep the segment's radio navigation.
   $('layoutParts').addEventListener('click', e => { if (e.detail > 0) focusPreview(); });
   buttons.forEach(button => button.addEventListener('click', e => move(button.dataset.step, e.shiftKey ? 5 : 1)));
   editor.addEventListener('keydown', e => {
     if (saving || e.altKey || e.ctrlKey || e.metaKey || !Object.hasOwn(steps, e.key)) return;
-    // Leave the segmented control's own keyboard navigation intact.
+    // Arrow keys within the group select a component, elsewhere they nudge it.
     if ($('layoutParts').contains(e.target)) return;
     e.preventDefault();
     move(e.key, e.shiftKey ? 5 : 1);

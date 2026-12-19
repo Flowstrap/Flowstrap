@@ -15,6 +15,8 @@ mod capture;
 #[cfg(windows)]
 mod hud;
 pub(crate) mod layout;
+mod metrics;
+pub(crate) use metrics::Metrics;
 #[cfg(windows)]
 mod native;
 
@@ -26,6 +28,12 @@ pub(crate) struct Preferences {
     save_shortcut: String,
     auto_replay: bool,
     hud: bool,
+    hud_region: bool,
+    hud_performance: bool,
+    hud_clock: bool,
+    hud_capture: bool,
+    hud_opacity: u8,
+    hud_compact: bool,
     monitor_fallback: bool,
 }
 impl Default for Preferences {
@@ -35,7 +43,13 @@ impl Default for Preferences {
             shortcut: "Alt+F".into(),
             save_shortcut: "Alt+Shift+S".into(),
             auto_replay: true,
-            hud: false,
+            hud: true,
+            hud_region: true,
+            hud_performance: true,
+            hud_clock: true,
+            hud_capture: true,
+            hud_opacity: 90,
+            hud_compact: false,
             monitor_fallback: false,
         }
     }
@@ -76,6 +90,9 @@ fn chord(text: &str) -> Result<(u32, u32), String> {
 }
 impl Preferences {
     pub fn validate(&self) -> Result<(), String> {
+        if self.hud_opacity > 100 {
+            return Err("胶囊背景不透明度应为 0–100%".into());
+        }
         if chord(&self.shortcut)? == chord(&self.save_shortcut)? {
             return Err("菜单和回放不能使用相同的快捷键".into());
         }
@@ -90,13 +107,19 @@ pub(crate) struct Room {
     pub pid: u32,
     pub title: String,
     pub region: String,
+    pub started: i64,
+    #[serde(skip)]
+    pub metrics: Metrics,
     pub place_id: String,
     pub job_id: String,
     pub link: Option<String>,
 }
 
 impl Room {
-    fn uri(&self) -> String {
+    fn uri(&self, rematch: bool) -> String {
+        if rematch {
+            return format!("roblox://experiences/start?placeId={}", self.place_id);
+        }
         format!(
             "roblox://experiences/start?placeId={}&gameInstanceId={}",
             self.place_id, self.job_id
@@ -177,6 +200,7 @@ pub(crate) fn island_signal(window: WebviewWindow, signal: String) -> Result<(),
 pub(crate) fn tracking(app: &AppHandle, config: &Value) {
     let state = app.state::<Overlay>();
     let mut settings = lock(&state.settings);
+    let old_rpc = settings.rpc;
     settings.tracking = crate::enabled(config, "activityTracking");
     settings.rpc = crate::enabled(config, "discordRpc");
     settings.rpc_available = crate::valid_discord_id(
@@ -186,9 +210,38 @@ pub(crate) fn tracking(app: &AppHandle, config: &Value) {
     );
     if !settings.tracking {
         *lock(&state.room) = None;
+        #[cfg(windows)]
+        lock(&state.notices).retain_mut(|notice| notice.refresh_room(None));
     }
+    let rpc = settings.rpc;
     drop(settings);
+    #[cfg(windows)]
+    if old_rpc != rpc {
+        native::island::push(app, None, native::island::Notice::Discord { enabled: rpc });
+    }
     changed(app);
+}
+
+pub(crate) fn joined(app: &AppHandle, pid: u32, job: &str) {
+    #[cfg(windows)]
+    {
+        let state = app.state::<Overlay>();
+        let player = *lock(&state.target);
+        let Some(player) = player.filter(|p| p.pid == pid) else {
+            return;
+        };
+        let current = lock(&state.room).clone();
+        if let Some(room) = current.filter(|r| r.pid == pid && r.job_id == job) {
+            native::island::push(
+                app,
+                Some(player),
+                native::island::Notice::Joined {
+                    title: room.title,
+                    region: room.region,
+                },
+            );
+        }
+    }
 }
 
 pub(crate) fn room(app: &AppHandle, next: Option<Room>) {
@@ -198,10 +251,35 @@ pub(crate) fn room(app: &AppHandle, next: Option<Room>) {
     if *current == next || !settings.tracking {
         return;
     }
+    #[cfg(windows)]
+    {
+        let same_room = next.as_ref().filter(|new| {
+            current
+                .as_ref()
+                .is_some_and(|old| (old.pid, &old.job_id) == (new.pid, &new.job_id))
+        });
+        lock(&state.notices).retain_mut(|notice| notice.refresh_room(same_room));
+    }
     *current = next;
     drop(current);
     drop(settings);
     changed(app);
+}
+
+// Measurements are not serialized into the drawer or recent games. Avoid
+// fetching a new snapshot and resetting in-flight controls on every sample.
+pub(crate) fn update_metrics(app: &AppHandle, pid: u32, job: &str, metrics: Metrics) {
+    let state = app.state::<Overlay>();
+    let mut current = lock(&state.room);
+    if let Some(room) = current
+        .as_mut()
+        .filter(|r| r.pid == pid && r.job_id == job && r.metrics != metrics)
+    {
+        room.metrics = metrics;
+        drop(current);
+        #[cfg(windows)]
+        native::notify(app, native::UPDATE);
+    }
 }
 
 fn changed(app: &AppHandle) {
@@ -225,7 +303,7 @@ pub(crate) fn configure_overlay(
     {
         let mut current = lock(&state.settings);
         current.prefs = prefs.clone();
-        current.theme = theme;
+        current.theme = theme.clone();
     }
     #[cfg(windows)]
     {
@@ -234,6 +312,7 @@ pub(crate) fn configure_overlay(
             state.capture.stop();
         }
     }
+    let _ = app.emit_to("island", "flowstrap:overlay-theme", theme);
     changed(app);
     Ok(())
 }
@@ -259,7 +338,7 @@ pub(crate) fn overlay_snapshot(window: WebviewWindow) -> Result<Value, String> {
                 .as_ref()
                 .filter(|r| target.is_some_and(|p| r.pid == p.pid)));
         }
-        data["capture"] = json!(state.capture.status());
+        data["capture"] = json!(state.capture.status_for(target));
     }
     Ok(data)
 }
@@ -282,7 +361,27 @@ pub(crate) async fn overlay_audio(
 }
 
 #[tauri::command]
-pub(crate) fn overlay_action(
+pub(crate) async fn overlay_room_icon(window: WebviewWindow) -> Option<String> {
+    #[cfg(windows)]
+    {
+        // Resolve only the menu's own room. No arbitrary place, path or URL via IPC.
+        let player = native::menu_target(&window).ok()?;
+        let state = window.state::<Overlay>();
+        let room = lock(&state.room).clone().filter(|r| r.pid == player.pid)?;
+        let icon = activity::recent_game_icon(room.place_id.clone()).await?;
+        if native::menu_target(&window).ok()? == player
+            && lock(&state.room).as_ref().is_some_and(|r| {
+                r.pid == player.pid && r.job_id == room.job_id && r.place_id == room.place_id
+            })
+        {
+            return Some(icon);
+        }
+    }
+    None
+}
+
+#[tauri::command]
+pub(crate) async fn overlay_action(
     window: WebviewWindow,
     action: String,
     job: Option<String>,
@@ -316,11 +415,29 @@ pub(crate) fn overlay_action(
                 app.emit_to("main", "flowstrap:overlay-rpc", !prefs.rpc)
                     .map_err(|e| e.to_string())
             }
-            "rejoin" => {
+            "rejoin" | "rematch" => {
                 let room = current_room(app, job.as_deref())?;
+                if room.pid != player.pid {
+                    return Err("游戏窗口已变化".into());
+                }
                 native::from_menu(&window, native::CLOSE)?;
-                app.emit_to("main", "flowstrap:rejoin", room.job_id)
-                    .map_err(|e| e.to_string())
+                app.emit_to(
+                    "main",
+                    "flowstrap:rejoin",
+                    json!({"job":room.job_id,"rematch":action == "rematch"}),
+                )
+                .map_err(|e| e.to_string())
+            }
+            "replay" => app
+                .emit_to("main", "flowstrap:overlay-replay", !prefs.prefs.auto_replay)
+                .map_err(|e| e.to_string()),
+            "screenshot" | "media" => {
+                let app = app.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    capture::media(&app, player, action == "screenshot")
+                })
+                .await
+                .map_err(|e| e.to_string())?
             }
             "record" | "save" => state.capture.command(app, player, &action, &prefs.prefs),
             _ => Err("未知菜单操作".into()),
@@ -341,7 +458,7 @@ fn current_room(app: &AppHandle, expected: Option<&str>) -> Result<Room, String>
     Ok(room)
 }
 
-pub(crate) fn reconnect(app: &AppHandle, job: &str) -> Result<String, String> {
+pub(crate) fn reconnect(app: &AppHandle, job: &str, rematch: bool) -> Result<String, String> {
     #[cfg(windows)]
     {
         let room = current_room(app, Some(job))?;
@@ -349,10 +466,19 @@ pub(crate) fn reconnect(app: &AppHandle, job: &str) -> Result<String, String> {
         let player = lock(&state.target)
             .filter(|p| p.pid == room.pid)
             .ok_or("无法确认当前 Player 窗口")?;
-        crate::progress(app, 2, "正在重连原房间", "正在等待 Roblox Player 正常退出")?;
+        crate::progress(
+            app,
+            2,
+            if rematch {
+                "正在重新匹配"
+            } else {
+                "正在重连原房间"
+            },
+            "正在等待 Roblox Player 正常退出",
+        )?;
         crate::ensure_not_cancelled(app)?;
         native::request_close(player)?;
-        Ok(room.uri())
+        Ok(room.uri(rematch))
     }
     #[cfg(not(windows))]
     Err("仅支持 Windows".into())
@@ -362,9 +488,42 @@ pub(crate) fn reconnect(app: &AppHandle, job: &str) -> Result<String, String> {
 mod tests {
     use super::*;
     #[test]
+    fn migration_preserves_region_preference_and_new_hud_opt_out() {
+        let legacy =
+            crate::normalize_config(json!({"overlay":{"hud":false,"autoReplay":false}})).unwrap();
+        let prefs = &legacy["overlay"];
+        assert_eq!(prefs["hud"], true);
+        assert_eq!(prefs["hudRegion"], false);
+        assert_eq!(prefs["autoReplay"], false);
+        assert_eq!(prefs["hudCapture"], true);
+        let mut custom = legacy;
+        custom["overlay"]["hud"] = json!(false);
+        custom["overlay"]["hudOpacity"] = json!(0);
+        custom["overlay"]["hudCompact"] = json!(true);
+        assert_eq!(
+            crate::normalize_config(custom.clone()).unwrap()["overlay"],
+            custom["overlay"]
+        );
+    }
+
+    #[test]
     fn existing_overlay_settings_get_auto_replay_unless_disabled() {
         let legacy: Preferences = serde_json::from_value(json!({"shortcut":"Ctrl+F"})).unwrap();
         assert!(legacy.auto_replay);
+        assert!(
+            legacy.hud
+                && legacy.hud_clock
+                && legacy.hud_capture
+                && legacy.hud_region
+                && legacy.hud_performance
+        );
+        assert!(Preferences {
+            hud_opacity: 101,
+            ..legacy.clone()
+        }
+        .validate()
+        .is_err());
+        assert_eq!(json!(legacy)["hudOpacity"], 90);
         assert_eq!(legacy.shortcut, "Ctrl+F");
         let off: Preferences = serde_json::from_value(json!({"autoReplay":false})).unwrap();
         assert!(!off.auto_replay);
@@ -377,14 +536,17 @@ mod tests {
             pid: 42,
             title: String::new(),
             region: String::new(),
+            started: 0,
+            metrics: Metrics::default(),
             place_id: "123".into(),
             job_id: job.into(),
             link: Some(crate::discord::join_url("123", job)),
         };
         assert_eq!(
-            room.uri(),
+            room.uri(false),
             format!("roblox://experiences/start?placeId=123&gameInstanceId={job}")
         );
+        assert_eq!(room.uri(true), "roblox://experiences/start?placeId=123");
         assert!(room.matches(Some(job), &[42]));
         assert!(!room.matches(Some("stale"), &[42]));
         assert!(!room.matches(Some(job), &[43]));
