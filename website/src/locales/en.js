@@ -39,11 +39,12 @@ export const en = {
   disclaimer: 'Flowstrap is an independent third-party project, not affiliated with Roblox Corporation.',
   downloads: {
     title: 'Download Flowstrap', subtitle: 'Windows 10 / 11 · x64', installerAlt: 'Welcome screen of the Flowstrap setup wizard',
-    loading: 'Checking for a stable release…', ready: 'Latest stable release', unpublished: 'No stable release yet', missing: 'No x64 installer available', error: 'Couldn’t check for updates',
+    loading: 'Checking available versions…', ready: 'Latest stable release', unpublished: 'No stable release yet', missing: 'No x64 installer available', error: 'Couldn’t check for updates',
+    preview: 'Latest preview', previewDirect: 'Download preview', previewWarning: 'Try new features early. This preview may be unstable.',
     unpublishedBody: 'The Windows installer will appear here after the first stable release. You can also check GitHub Releases for prereleases or build from source.',
     missingBody: 'This release doesn’t include a Windows x64 installer. Check the release history on GitHub.', errorBody: 'Try again later or go directly to GitHub to find available installers.',
     retry: 'Try again', build: 'Build guide', direct: 'Download installer', release: 'Release notes', copy: 'Copy checksum', copied: 'Copied', manual: 'Select the checksum and copy it manually',
-    instructions: 'How to install', more: 'Setup and removal guide', offline: 'Visit GitHub Releases to check for a stable version and installer.',
+    instructions: 'How to install', more: 'Setup and removal guide', offline: 'Visit GitHub Releases for stable and preview installers.',
     steps: [ ['Get the installer', 'Download the Windows x64 installer from this page. If you’re reinstalling, exit Flowstrap first.'], ['Choose a location', 'Run the installer. Choose Install for the defaults, or Customize to change the folder and shortcuts. Only your Windows account is affected.'], ['Launch Roblox', 'Open Flowstrap and choose Start Roblox. Keep your internet connection active while Flowstrap downloads the required client files on first launch.'] ],
   },
 };

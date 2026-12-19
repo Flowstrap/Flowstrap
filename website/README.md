@@ -25,9 +25,9 @@ npm run preview
 
 ## 发布安装包
 
-版本接口只读取 `Flowstrap/Flowstrap` 的 GitHub 最新正式 Release，忽略草稿和预发布。上传完成且非空的 `Flowstrap_<版本>_x64-setup.exe` 必须来自该仓库、该标签的 Releases 下载路径。标签使用字母、数字、下划线、点、加号或连字符，例如 `v1.2.3`。安装包随 GitHub Release 发布，不要放进网站的 `public` 目录。
+版本接口并行读取 `Flowstrap/Flowstrap` 的最新正式 Release 和最近 20 条发布记录。测试版选取其中发布时间最新、已提供安装包的公开预发布版本，忽略草稿。上传完成且非空的 `Flowstrap_<版本>_x64-setup.exe` 必须来自该仓库、该标签的 Releases 下载路径。标签使用字母、数字、下划线、点、加号或连字符，例如 `v0.1.1-alpha`。安装包随 GitHub Release 发布，不要放进网站的 `public` 目录。
 
-`ready` 显示版本、大小、日期、下载、更新说明和 GitHub 提供的 SHA-256（若有）；`unpublished` 提供源码构建指引；`missing` 指向版本记录；`error` 可以手动重试。正常响应配置 300 秒 Vercel CDN 缓存，错误不缓存。没有公开 Release 时不展示虚假的版本号或可执行文件链接。
+`/api/release` 顶层字段仍表示正式版，可下载的测试版放在可选的 `preview` 中。两者都可用时正式版排在前面，分别展示安装包、日期、大小、更新说明及可用的 SHA-256。只有测试版时直接显示「下载测试版」和稳定性提醒。两者都不可用时显示构建指引、版本记录或重试入口。正常响应配置 300 秒 Vercel CDN 缓存，错误和部分失败不缓存。
 
 ## 主题与素材维护
 

@@ -30,8 +30,11 @@ test('ignore drafts, prereleases and unsupported releases', () => {
   assert.throws(()=>selectRelease({...fixture,tag_name:'../escape'}));
 });
 
-const run = async (t, status, body, method='GET') => {
+const run = async (t, status, body, method='GET', list=[], listStatus=200) => {
   const mocked=t.mock.method(globalThis,'fetch',async url=>{
+    if (url === 'https://api.github.com/repos/Flowstrap/Flowstrap/releases?per_page=20') {
+      return Response.json(list,{status:listStatus});
+    }
     assert.equal(url,'https://api.github.com/repos/Flowstrap/Flowstrap/releases/latest');
     if (!status) throw Error('offline');
     return Response.json(body,{status});
@@ -42,6 +45,37 @@ const run = async (t, status, body, method='GET') => {
   mocked.mock.restore();
   return res;
 };
+
+const preview = (tag, date) => {
+  const name = `Flowstrap_${tag.slice(1)}_x64-setup.exe`;
+  return {tag_name:tag, published_at:date, prerelease:true, draft:false,
+    assets:[{...asset,name,browser_download_url:`${page}/download/${tag}/${name}`}]};
+};
+
+test('serve the latest usable prerelease independently of the stable channel',async t=>{
+  const alpha=preview('v0.1.1-alpha','2026-12-18T23:04:04Z');
+  const newer=preview('v0.1.2-alpha','2026-12-19T04:00:00Z');
+  const list=[{...newer,draft:true}, {...newer,assets:[]},
+    {...newer,assets:alpha.assets}, preview('v0.1.0-alpha',published), fixture, alpha];
+  for (const status of [200,404,503]) {
+    const res=await run(t,status,fixture,'GET',list);
+    assert.equal(res.statusCode,200);
+    assert.equal(res.body.status,({200:'ready',404:'unpublished',503:'error'})[status]);
+    assert.deepEqual(res.body.preview,selectRelease(alpha,true));
+    assert.equal(res.body.preview.url,alpha.assets[0].browser_download_url);
+    if(status===200)assert.equal(res.body.url,url);
+    if(status===503)assert.equal(res.headers['Cache-Control'],'no-store');
+  }
+  const bad=await run(t,404,{},'GET',list.slice(0,3));
+  assert.deepEqual(bad.body,{status:'unpublished'});
+});
+
+test('preview lookup failure keeps the stable package but never caches a partial result',async t=>{
+  const stable=await run(t,200,fixture,'GET',[],429);
+  assert.equal(stable.body.url,url);
+  assert.equal(stable.headers['Cache-Control'],'no-store');
+  assert.equal((await run(t,404,{},'GET',[],429)).statusCode,502);
+});
 
 test('no release is distinct from outages or rate limits; cache only valid responses',async t=>{
   for (const [status,body,expected] of [[404,{},'unpublished'],[200,fixture,'ready'],[200,{...fixture,assets:[]},'missing']]) {

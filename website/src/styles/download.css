@@ -3,11 +3,14 @@
 .system { display:flex; align-items:center; gap:.6rem; font-weight:550; color:var(--dim); margin:1.35rem 0 2.65rem }
 .system .ico { width:1.15rem; height:1.15rem }
 #release-panel { min-height:12rem }
-#release-title { font-size:clamp(1.42rem,1.97vw,1.94rem); letter-spacing:-.03em; font-weight:665; overflow-wrap:anywhere }
-#release-description { font-weight:460; color:var(--dim); margin-top:.95rem; line-height:1.75; max-width:32rem; text-wrap:pretty }
+.release-block h2 { font-size:clamp(1.42rem,1.97vw,1.94rem); letter-spacing:-.03em; font-weight:665; overflow-wrap:anywhere }
+.release-description { font-weight:460; color:var(--dim); margin-top:.8rem; line-height:1.75; max-width:32rem; text-wrap:pretty }
+#preview-warning { font-size:.96rem; color:var(--dim); margin-top:.45rem; text-wrap:pretty }
+#stable-release:not([hidden]) + #preview-release { margin-top:1.25rem; padding-top:1.65rem; border-top:1px solid var(--line) }
+#stable-release:not([hidden]) + #preview-release .all-releases { display:none }
 #release-panel .actions { margin-top:1.7rem; gap:.7rem }
 #release-panel .button { padding:.84rem 1.45rem; font-size:1rem; min-height:3.4rem }
-#release-notes { margin-top:1rem }
+.release-notes { margin-top:.75rem }
 .hash { margin-top:1.5rem; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:.32rem .65rem; padding:1rem 1.25rem; background:var(--secondary); border-radius:1.5rem; max-width:33rem }
 .hash b { font-size:.9rem; grid-column:1/-1 }
 .hash code { overflow-wrap:anywhere; font:500 .94rem/1.45 var(--mono); user-select:all }

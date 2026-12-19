@@ -94,22 +94,33 @@ function landing(t, home) {
     <div class="endcap wrap">${logo()}<b>Flowstrap</b>${downloadLink(home,t)}</div>`;
 }
 
+function releaseBlock(d, preview = false) {
+  const channel = preview ? 'preview' : 'stable';
+  const title = preview ? 'preview-title' : 'release-title';
+  return `<section id="${channel}-release" class="release-block" aria-labelledby="${title}" ${preview?'hidden':''}>
+    <h2 aria-live="polite" id="${title}">${preview?'':d.loading}</h2>
+    <p class="release-description"></p>
+    ${preview ? `<p id="preview-warning">${d.previewWarning}</p>` : ''}
+    <div class="actions">
+      ${preview ? `<a id="preview-asset" class="button primary" aria-describedby="preview-warning" hidden>${icon('download')}${d.previewDirect}</a>` : `
+        <a id="asset" class="button primary" hidden>${icon('download')}${d.direct}</a>
+        <button id="retry" type="button" class="button primary" hidden>${icon('refresh')}${d.retry}</button>
+        <a id="build-guide" class="button primary" href="${repo}#快速构建" hidden>${icon('book')}${d.build}</a>`}
+      ${link(releases,'GitHub Releases','button tonal all-releases')}
+    </div>
+    <div class="hash" hidden><b>SHA-256</b><code></code><button type="button" class="tool" aria-label="${d.copy}" aria-describedby="${title}">${icon('copy')}</button><span role="status"></span></div>
+    <a hidden class="text-link release-notes" aria-describedby="${title}">${d.release}${icon('external')}</a>
+  </section>`;
+}
+
 function downloadPage(t) {
   const d = t.downloads;
   return `<section class="download-hero wrap"><div class="release">
       <h1 id="content" tabindex="-1">${d.title}</h1>
       <div class="system">${icon('windows')}${d.subtitle}</div>
       <div id="release-panel" data-status="loading">
-        <h2 role="status" id="release-title">${d.loading}</h2>
-        <p id="release-description"></p>
-        <div class="actions">
-          <a id="asset" class="button primary" hidden>${icon('download')}${d.direct}</a>
-          <button id="retry" type="button" class="button primary" hidden>${icon('refresh')}${d.retry}</button>
-          <a id="build-guide" class="button primary" href="${repo}#快速构建" hidden>${icon('book')}${d.build}</a>
-          ${link(releases,'GitHub Releases','button tonal')}
-        </div>
-        <div class="hash" hidden><b>SHA-256</b><code></code><button type="button" class="tool" aria-label="${d.copy}">${icon('copy')}</button><span role="status"></span></div>
-        <a id="release-notes" hidden class="text-link">${d.release}${icon('external')}</a>
+        ${releaseBlock(d)}
+        ${releaseBlock(d,true)}
       </div>
       <noscript><style>#release-panel{display:none}</style><a class="text-link" href="${releases}">${d.offline}</a></noscript>
     </div>

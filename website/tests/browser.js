@@ -17,7 +17,10 @@ const fixtures = {
     url:'https://github.com/Flowstrap/Flowstrap/releases/download/v1.2.3/Flowstrap_1.2.3_x64-setup.exe'},
   error: {status:'error'},
 };
-async function create(width, height, colorScheme='light', reducedMotion='reduce', state='unpublished') {
+const alpha = {status:'ready', tag:'v0.1.1-alpha',page:'https://github.com/Flowstrap/Flowstrap/releases/tag/v0.1.1-alpha',
+  published:'2026-12-18T23:04:04Z',bytes:66623339,sha256:'ae'.repeat(32),
+  url:'https://github.com/Flowstrap/Flowstrap/releases/download/v0.1.1-alpha/Flowstrap_0.1.1-alpha_x64-setup.exe'};
+async function create(width, height, colorScheme='light', reducedMotion='reduce', state='unpublished', preview) {
   const page=await browser.newPage({viewport:{width,height},colorScheme,reducedMotion});
   page.setDefaultTimeout(5500);
   page.on('pageerror',e=>errors.push(e.message));
@@ -25,7 +28,7 @@ async function create(width, height, colorScheme='light', reducedMotion='reduce'
   await page.route('**/api/release',route=>{
     const response=fixtures[state];
     if(state==='error')state='ready';
-    return route.fulfill({json:response,status:response.status==='error'?502:200});
+    return route.fulfill({json:{...response,preview},status:response.status==='error'?502:200});
   });
   return page;
 }
@@ -200,7 +203,7 @@ try {
     if(state==='error') {await page.click('#retry');await page.waitForSelector('[data-status=ready]')}
     if(state==='ready'||state==='error') {
       assert.equal(await page.locator('#asset').getAttribute('href'),fixtures.ready.url);
-      assert.equal(await page.locator('.hash code').textContent(),fixtures.ready.sha256);
+      assert.equal(await page.locator('#stable-release .hash code').textContent(),fixtures.ready.sha256);
       await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText: async value=>window.testDigest=value}}));
       await page.click('.hash button');
       assert.equal(await page.evaluate(()=>window.testDigest),fixtures.ready.sha256);
@@ -210,6 +213,37 @@ try {
     await page.close();
   }
   console.log('All 4 download states + retry and checksum OK');
+  for (const state of ['unpublished','missing','ready']) {
+    const page=await create(360,800,'light','reduce',state,alpha);
+    for (const path of ['/download/','/en/download/']) {
+      await open(page,path);
+      const both=state==='ready';
+      await page.waitForSelector('#preview-asset');
+      assert.equal(await page.isVisible('#asset'),both);
+      assert.equal(await page.isVisible('#build-guide'),false);
+      assert.equal(await page.locator('.all-releases:visible').count(),1);
+      assert.equal(await page.locator('#preview-asset').getAttribute('href'),alpha.url);
+      assert.equal(await page.locator('#preview-asset').innerText(),path.startsWith('/en/')?'Download preview':'下载测试版');
+      assert.equal(await page.locator('#preview-release .release-notes').getAttribute('href'),alpha.page);
+      assert.ok((await page.locator('#preview-title').innerText()).includes(alpha.tag));
+      assert.equal(await page.locator('#preview-release .hash code').textContent(),alpha.sha256);
+      await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>window.testDigest=value}}));
+      await page.click('#preview-release .hash button');
+      assert.equal(await page.evaluate(()=>window.testDigest),alpha.sha256);
+      if (both) {
+        assert.equal(await page.locator('#asset').getAttribute('href'),fixtures.ready.url);
+        await page.click('#stable-release .hash button');
+        assert.equal(await page.evaluate(()=>window.testDigest),fixtures.ready.sha256);
+      }
+      await checkLayout(page);
+      await audit(page);
+      await page.setViewportSize({width:1440,height:940});
+      await checkLayout(page);
+      await page.setViewportSize({width:360,height:800});
+    }
+    await page.close();
+  }
+  console.log('Preview-only and dual-channel downloads, localized labels, links and independent checksums OK');
   assert.deepEqual(errors,[]);
   console.log('No JS/console errors or axe WCAG A/AA violations in audited views.');
 } finally {

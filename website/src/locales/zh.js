@@ -39,11 +39,12 @@ export const zh = {
   disclaimer: 'Flowstrap 是独立的第三方项目，与 Roblox Corporation 无隶属关系。',
   downloads: {
     title: '下载 Flowstrap', subtitle: 'Windows 10 / 11 · x64', installerAlt: 'Flowstrap 安装向导的开始页面',
-    loading: '正在检查正式版本…', ready: '最新正式版', unpublished: '正式版本尚未发布', missing: '暂无 x64 安装包', error: '暂时无法获取版本信息',
+    loading: '正在检查可用版本…', ready: '最新正式版', unpublished: '正式版本尚未发布', missing: '暂无 x64 安装包', error: '暂时无法获取版本信息',
+    preview: '最新测试版', previewDirect: '下载测试版', previewWarning: '测试版可能存在稳定性问题，适合想提前体验新功能的用户。',
     unpublishedBody: '正式版发布后，这里会提供 Windows 安装包。你也可以在 GitHub Releases 查看预发布版本，或从源码构建。',
     missingBody: '此版本未提供 Windows x64 安装程序。请查看 GitHub 上的版本记录。', errorBody: '请稍后重试，或直接前往 GitHub 查看可用的安装包。',
     retry: '重新获取', build: '构建指南', direct: '下载安装包', release: '更新说明', copy: '复制校验值', copied: '已复制', manual: '请选中校验值并手动复制',
-    instructions: '安装步骤', more: '安装与卸载说明', offline: '请前往 GitHub Releases 查看正式版本和安装包。',
+    instructions: '安装步骤', more: '安装与卸载说明', offline: '请前往 GitHub Releases 查看正式版和测试版安装包。',
     steps: [ ['获取安装程序', '在此页下载 Windows x64 安装包。重新安装前，请先退出正在运行的 Flowstrap。'], ['选择安装位置', '打开安装程序，选择「安装」使用默认位置，或选择「自定义」更改路径和快捷方式。安装仅对当前 Windows 用户生效。'], ['启动 Roblox', '打开 Flowstrap，点击「启动 Roblox」。首次启动会下载所需的客户端文件，请保持网络连接。'] ],
   },
 };
