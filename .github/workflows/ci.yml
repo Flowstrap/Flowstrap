@@ -57,6 +57,7 @@ jobs:
         run: |
           cargo test --manifest-path src-tauri/Cargo.toml --lib app_update::
           cargo test --manifest-path src-tauri/Cargo.toml --lib installer::
+          cargo test --manifest-path src-tauri/Cargo.toml --lib deployment::
 
       - name: Build Windows NSIS installer
         run: npm run tauri:build

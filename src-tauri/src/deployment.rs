@@ -40,6 +40,124 @@ pub fn normalize_channel(channel: &str) -> Result<String, String> {
     }
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryEntry {
+    pub version: String,
+    pub client_version_upload: String,
+    pub deployed_at: String,
+    pub installed: bool,
+}
+
+pub fn normalize_pinned_version(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    let valid = trimmed
+        .strip_prefix("version-")
+        .is_some_and(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()));
+    if valid {
+        Ok(trimmed)
+    } else {
+        Err("无效的 Roblox 版本哈希，格式应为 version-xxxxxxxxxxxxxxxx".into())
+    }
+}
+
+fn parse_deploy_history(
+    text: &str,
+    target: Target,
+    limit: usize,
+    root: Option<&Path>,
+) -> Vec<HistoryEntry> {
+    let marker = match target {
+        Target::Player => "New WindowsPlayer ",
+        Target::Studio => "New Studio64 ",
+    };
+    let mut seen = HashSet::new();
+    let mut entries = Vec::new();
+    for line in text.lines().rev() {
+        let Some(rest) = line.trim().strip_prefix(marker) else {
+            continue;
+        };
+        let Some((hash_raw, after_hash)) = rest.split_once(" at ") else {
+            continue;
+        };
+        let Ok(hash) = normalize_pinned_version(hash_raw) else {
+            continue;
+        };
+        if hash.is_empty() || !seen.insert(hash.clone()) {
+            continue;
+        }
+        let (deployed_at, after_time) = match after_hash.split_once(", file version:") {
+            Some((ts, tail)) => (ts.trim().to_string(), tail),
+            None => (after_hash.trim().to_string(), ""),
+        };
+        let version = after_time
+            .split(", git hash:")
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_end_matches("...")
+            .trim()
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            .collect::<Vec<_>>()
+            .join(".");
+        let version = if version.is_empty() {
+            hash.clone()
+        } else {
+            version
+        };
+        let installed = root.is_some_and(|r| installation::complete(&r.join(&hash), target));
+        entries.push(HistoryEntry {
+            version,
+            client_version_upload: hash,
+            deployed_at,
+            installed,
+        });
+        if entries.len() >= limit {
+            break;
+        }
+    }
+    entries
+}
+
+pub fn list_history(
+    app: &AppHandle,
+    target: Target,
+    channel: &str,
+    limit: usize,
+) -> Result<Vec<HistoryEntry>, String> {
+    let channel = normalize_channel(channel)?;
+    let root = data_dir(app)?.join("clients").join(target.api()).join(&channel);
+    let http = Client::builder()
+        .https_only(true)
+        .connect_timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(20))
+        .user_agent("Flowstrap/0.1")
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut last_err = String::new();
+    for url in [
+        "https://setup-rbxcdn.github.io/DeployHistory.txt",
+        "https://setup.rbxcdn.com/DeployHistory.txt",
+    ] {
+        match http.get(url).send().and_then(|r| r.error_for_status()).and_then(|r| r.text()) {
+            Ok(text) => {
+                let items = parse_deploy_history(&text, target, limit.clamp(1, 200), Some(&root));
+                if !items.is_empty() {
+                    return Ok(items);
+                }
+                last_err = "未解析到可用版本记录".into();
+            }
+            Err(e) => last_err = e.without_url().to_string(),
+        }
+    }
+    Err(format!("拉取 Roblox 历史版本失败：{last_err}"))
+}
+
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder().https_only(true).connect_timeout(Duration::from_secs(8))
         .read_timeout(Duration::from_secs(25)).timeout(Duration::from_secs(300)).user_agent("Flowstrap/0.1")
@@ -231,7 +349,7 @@ async fn download_part(app: &AppHandle, mut req: reqwest::RequestBuilder, size: 
 
 struct PackageSource<'a> {
     http: &'a reqwest::Client,
-    bases: [String; 2],
+    bases: Vec<String>,
     preferred: usize,
 }
 
@@ -300,9 +418,9 @@ async fn get_package(app: &AppHandle, source: &mut PackageSource<'_>, cache: &Pa
             Ok(end) => { start = end; failures = 0; }
             Err(e) => {
                 ensure_not_cancelled(app)?;
-                source.preferred = 1 - source.preferred;
+                source.preferred = (source.preferred + 1) % source.bases.len();
                 failures += 1;
-                if failures >= 3 { return Err(format!("下载 {} 失败：{e}", pkg.name)); }
+                if failures >= source.bases.len() + 1 { return Err(format!("下载 {} 失败：{e}", pkg.name)); }
                 tmp.as_file().set_len(start).map_err(io_error)?;
             }
         }
@@ -450,10 +568,18 @@ async fn install(app: &AppHandle, http: &reqwest::Client, root: &Path, target: T
             Ok::<(), String>(())
         };
         status(5, "正在获取官方安装清单")?;
-        let prefix=if channel=="LIVE" {String::new()}else{format!("channel/{channel}/")};
+        let mut bases = Vec::new();
+        if channel != "LIVE" {
+            for host in ["setup.rbxcdn.com", "setup-aws.rbxcdn.com"] {
+                bases.push(format!("https://{host}/channel/{channel}/{upload}-"));
+            }
+        }
+        for host in ["setup.rbxcdn.com", "setup-aws.rbxcdn.com"] {
+            bases.push(format!("https://{host}/{upload}-"));
+        }
         let mut source = PackageSource {
             http,
-            bases: ["setup.rbxcdn.com", "setup-aws.rbxcdn.com"].map(|host| format!("https://{host}/{prefix}{upload}-")),
+            bases,
             preferred: 0,
         };
         let text = source.fetch_manifest(app, channel).await?;
@@ -500,27 +626,109 @@ async fn install(app: &AppHandle, http: &reqwest::Client, root: &Path, target: T
     Ok(PreparedClient { dir: dest, rebuilt: !reused })
 }
 
-pub async fn prepare(app:&AppHandle,target:Target,channel:&str,auto:bool,warnings:&mut Vec<String>)->Result<PreparedClient,String> {
+pub async fn prepare(app:&AppHandle,target:Target,channel:&str,auto:bool,pinned:Option<&str>,warnings:&mut Vec<String>)->Result<PreparedClient,String> {
     let data=data_dir(app)?;
     let root=data.join("clients").join(target.api()).join(channel);
     guard_path(&root.join("current.json"))?;
     let current = installation::current(&root);
     let http = client()?;
     ensure_not_cancelled(app)?;
+    let pinned_hash = normalize_pinned_version(pinned.unwrap_or_default())?;
     // A valid pointer selects a version, never establishes that it's usable.
-    // Turning updates off pins that version but must not disable repair.
-    let version = match current {
-        Some(v) if !auto => v,
-        fallback => match fetch_version(app, &http, target, channel).await {
-            Ok(version) => version,
-            Err(e) => {
-                ensure_not_cancelled(app)?;
-                let v = fallback.ok_or_else(|| e.clone())?;
-                warnings.push(format!("{e}，使用已记录的版本"));
-                v
+    // Turning updates off or pinning a custom hash keeps that version without disabling repair.
+    let version = if !pinned_hash.is_empty() {
+        let label = current
+            .as_ref()
+            .filter(|v| v.client_version_upload.eq_ignore_ascii_case(&pinned_hash))
+            .map(|v| v.version.clone())
+            .unwrap_or_else(|| pinned_hash.clone());
+        Version { version: label, client_version_upload: pinned_hash }
+    } else {
+        match current {
+            Some(v) if !auto => v,
+            fallback => match fetch_version(app, &http, target, channel).await {
+                Ok(version) => version,
+                Err(e) => {
+                    ensure_not_cancelled(app)?;
+                    let v = fallback.ok_or_else(|| e.clone())?;
+                    warnings.push(format!("{e}，使用已记录的版本"));
+                    v
+                }
             }
         }
     };
     ensure_not_cancelled(app)?;
     install(app, &http, &root, target, channel, &version).await
+}
+
+pub async fn install_custom(
+    app: &AppHandle,
+    target: Target,
+    channel: &str,
+    hash: &str,
+    version_label: Option<&str>,
+) -> Result<Value, String> {
+    let channel = normalize_channel(channel)?;
+    let hash = normalize_pinned_version(hash)?;
+    if hash.is_empty() {
+        return Err("请先选择或输入要下载的 Roblox 版本哈希".into());
+    }
+    let data = data_dir(app)?;
+    let root = data.join("clients").join(target.api()).join(&channel);
+    guard_path(&root.join("current.json"))?;
+    let http = client()?;
+    let label = version_label
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&hash)
+        .to_string();
+    let version = Version {
+        version: label,
+        client_version_upload: hash,
+    };
+    let prepared = install(app, &http, &root, target, &channel, &version).await?;
+    Ok(json!({
+        "target": target.api(),
+        "channel": channel,
+        "version": version.version,
+        "clientVersionUpload": version.client_version_upload,
+        "rebuilt": prepared.rebuilt,
+        "installations": installations(app)?,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pinned_version_validation_accepts_empty_and_hex_hashes() {
+        assert_eq!(normalize_pinned_version("").unwrap(), "");
+        assert_eq!(normalize_pinned_version("  ").unwrap(), "");
+        assert_eq!(
+            normalize_pinned_version("VERSION-C1F9D027352B4852").unwrap(),
+            "version-c1f9d027352b4852"
+        );
+        assert!(normalize_pinned_version("version-short").is_err());
+        assert!(normalize_pinned_version("0.751.0.7511602").is_err());
+    }
+
+    #[test]
+    fn deploy_history_parser_splits_targets_dedups_and_orders_newest_first() {
+        let sample = "New WindowsPlayer version-219ebb0408944973 at 12/14/2026 1:08:03 PM, file version: 0, 751, 0, 7511587, git hash: 0.751.0.7511587 ...
+New Studio64 version-9b2d1d8c74404035 at 12/14/2026 1:30:38 PM, file version: 0, 751, 0, 7511587, git hash: 0.751.0.7511587 ...
+New WindowsPlayer version-c1f9d027352b4852 at 12/18/2026 4:16:11 PM, file version: 0, 751, 0, 7511602, git hash: 0.751.0.7511602 ...
+New WindowsPlayer version-c1f9d027352b4852 at 12/18/2026 4:16:48 PM, file version: 0, 751, 0, 7511602, git hash: 0.751.0.7511602 ...
+";
+        let player = parse_deploy_history(sample, Target::Player, 10, None);
+        assert_eq!(player.len(), 2);
+        assert_eq!(player[0].client_version_upload, "version-c1f9d027352b4852");
+        assert_eq!(player[0].version, "0.751.0.7511602");
+        assert_eq!(player[0].deployed_at, "12/18/2026 4:16:48 PM");
+        assert_eq!(player[1].client_version_upload, "version-219ebb0408944973");
+
+        let studio = parse_deploy_history(sample, Target::Studio, 10, None);
+        assert_eq!(studio.len(), 1);
+        assert_eq!(studio[0].client_version_upload, "version-9b2d1d8c74404035");
+    }
 }

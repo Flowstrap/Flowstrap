@@ -388,6 +388,63 @@ fn check_update(app: AppHandle, channel: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn list_roblox_versions(
+    app: AppHandle,
+    target: String,
+    channel: String,
+) -> Result<Vec<deployment::HistoryEntry>, String> {
+    let target = match target.trim().to_ascii_lowercase().as_str() {
+        "studio" => Target::Studio,
+        "player" | "" => Target::Player,
+        _ => return Err("未知的客户端目标".into()),
+    };
+    let channel = normalize_channel(&channel)?;
+    tauri::async_runtime::spawn_blocking(move || deployment::list_history(&app, target, &channel, 60))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn install_roblox_version(
+    app: AppHandle,
+    target: String,
+    channel: String,
+    version_hash: String,
+    version_label: Option<String>,
+) -> Result<Value, String> {
+    let target = match target.trim().to_ascii_lowercase().as_str() {
+        "studio" => Target::Studio,
+        "player" | "" => Target::Player,
+        _ => return Err("未知的客户端目标".into()),
+    };
+    let channel = normalize_channel(&channel)?;
+    let hash = deployment::normalize_pinned_version(&version_hash)?;
+    if hash.is_empty() {
+        return Err("请先选择或输入要下载的 Roblox 版本哈希".into());
+    }
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = handle.state::<RuntimeState>();
+        let _files = state
+            .files
+            .try_lock()
+            .map_err(|_| "正在操作客户端文件，请稍后重试".to_string())?;
+        if *lock(&state.launch) != Phase::Idle {
+            return Err("已有启动任务正在执行，请稍后再下载版本".into());
+        }
+        tauri::async_runtime::block_on(deployment::install_custom(
+            &handle,
+            target,
+            &channel,
+            &hash,
+            version_label.as_deref(),
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn scan_cache(app: AppHandle) -> Result<Vec<CacheItem>, String> {
     tauri::async_runtime::spawn_blocking(move ||scan_cache_internal(&app)).await.map_err(|e|e.to_string())?
 }
@@ -554,6 +611,8 @@ pub fn run() {
             launch,
             stop_launch,
             check_update,
+            list_roblox_versions,
+            install_roblox_version,
             scan_cache,
             clean_cache,
             scan_mods,
@@ -635,6 +694,11 @@ fn launch_worker(app:&AppHandle,request:LaunchRequest)->Result<LaunchResult,Stri
     let channel=normalize_channel(config["deployment"]["channel"].as_str().unwrap_or("LIVE"))?;
     let rejoining=request.rejoin_job.is_some();
     let auto=!rejoining && config["deployment"]["autoUpdate"].as_bool()!=Some(false);
+    let pinned_key = if studio { "pinnedStudioVersion" } else { "pinnedPlayerVersion" };
+    let pinned = deployment::normalize_pinned_version(
+        config["deployment"][pinned_key].as_str().unwrap_or_default()
+    )?;
+    let pinned_opt = (!pinned.is_empty()).then_some(pinned.as_str());
     let arg=match request.rejoin_job.as_deref() {
         Some(job)=>Some(overlay::reconnect(app,job,request.rematch)?),
         None if request.from_protocol => protocol::startup()?,
@@ -645,7 +709,7 @@ fn launch_worker(app:&AppHandle,request:LaunchRequest)->Result<LaunchResult,Stri
     let multi=!rejoining && !studio && (request.mode=="multi" || enabled(config,"multiInstance"));
     if !running.is_empty() && !multi {return Err(format!("{} 已在运行，请先关闭已有客户端再应用设置",target.exe()));}
     progress(app,4,if auto {"正在检查 Roblox 版本"}else{"正在查找本地客户端"},&format!("{} · {channel}",target.api()))?;
-    let mut prepared = tauri::async_runtime::block_on(deployment::prepare(app, target, &channel, auto, &mut warnings))?;
+    let mut prepared = tauri::async_runtime::block_on(deployment::prepare(app, target, &channel, auto, pinned_opt, &mut warnings))?;
     let mut retry = running.is_empty() && !prepared.rebuilt;
     let settings_path = loop {
         ensure_not_cancelled(app)?;
@@ -666,7 +730,7 @@ fn launch_worker(app:&AppHandle,request:LaunchRequest)->Result<LaunchResult,Stri
                 lock(&state.launch).retry()?;
                 progress(app, 4, "客户端未能启动，正在自动修复", &reason)?;
                 warnings.truncate(prior_warnings);
-                prepared = tauri::async_runtime::block_on(deployment::prepare(app, target, &channel, false, &mut warnings))?;
+                prepared = tauri::async_runtime::block_on(deployment::prepare(app, target, &channel, false, pinned_opt, &mut warnings))?;
                 warnings.push("已修复客户端并重新启动".into());
             }
             StartOutcome::Broken(reason) if prepared.rebuilt => {
@@ -804,7 +868,7 @@ pub(crate) fn default_config() -> Value {
         "fontScope": "all",
         "customFont": null,
         "mods": [],
-        "deployment": { "channel": "LIVE", "autoUpdate": true },
+        "deployment": { "channel": "LIVE", "autoUpdate": true, "pinnedPlayerVersion": "", "pinnedStudioVersion": "" },
         "recentGames": []
     })
 }
@@ -883,6 +947,10 @@ fn normalize_config(mut cfg:Value)->Result<Value,String>{
     game_fonts::validate_config(&cfg)?;
     let channel=normalize_channel(cfg["deployment"]["channel"].as_str().unwrap_or_default())?;
     cfg["deployment"]["channel"]=json!(channel);
+    for key in ["pinnedPlayerVersion", "pinnedStudioVersion"] {
+        let pinned = deployment::normalize_pinned_version(cfg["deployment"][key].as_str().unwrap_or_default())?;
+        cfg["deployment"][key] = json!(pinned);
+    }
     let id=cfg["integrations"]["discordAppId"].as_str().unwrap_or_default();
     if enabled(&cfg,"discordRpc") && !valid_discord_id(id) {
         return Err("请在「集成」中填写 Discord Application ID，或关闭 Discord 状态".into());

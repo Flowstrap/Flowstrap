@@ -94,7 +94,9 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     mods: [],
     deployment: {
       channel: 'LIVE',
-      autoUpdate: true
+      autoUpdate: true,
+      pinnedPlayerVersion: '',
+      pinnedStudioVersion: ''
     },
     cacheItems: [],
     recentGames: [],
@@ -1141,9 +1143,145 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     document.getElementById('selChannel').value = state.deployment.channel;
     setSwitchState(document.getElementById('swAutoUpdate'), state.deployment.autoUpdate);
     renderDeploymentStatus();
+    renderCustomVersionUI();
+  }
+
+  let versionTarget = 'player';
+  let versionHistoryCache = { player: [], studio: [] };
+  let downloadingCustomVersion = false;
+
+  function pinnedKeyFor(target = versionTarget) {
+    return target === 'studio' ? 'pinnedStudioVersion' : 'pinnedPlayerVersion';
+  }
+
+  function renderCustomVersionUI() {
+    const selTarget = document.getElementById('selVersionTarget');
+    const selVer = document.getElementById('selCustomVersion');
+    const inp = document.getElementById('inpCustomVersion');
+    const status = document.getElementById('customVersionStatus');
+    const clearBtn = document.getElementById('clearCustomVersionBtn');
+    const dlBtn = document.getElementById('downloadVersionBtn');
+    if (!selTarget || !selVer || !inp || !status) return;
+
+    const key = pinnedKeyFor(versionTarget);
+    const pinned = (state.deployment[key] || '').trim();
+    selTarget.value = versionTarget;
+    if (document.activeElement !== inp) inp.value = pinned;
+
+    const list = versionHistoryCache[versionTarget] || [];
+    const currentOpts = [
+      { value: '', label: '跟随分支最新（自动）' },
+      ...list.map(item => ({
+        value: item.clientVersionUpload,
+        label: `${item.version} · ${item.deployedAt.split(' ')[0]}${item.installed ? '（已安装）' : ''}`
+      }))
+    ];
+    if (pinned && !currentOpts.some(o => o.value === pinned)) {
+      currentOpts.splice(1, 0, { value: pinned, label: `${pinned}（手动指定）` });
+    }
+    const sig = currentOpts.map(o => `${o.value}|${o.label}`).join('\n');
+    if (selVer.dataset.sig !== sig) {
+      selVer.dataset.sig = sig;
+      selVer.querySelectorAll('m3e-option').forEach(el => el.remove());
+      for (const opt of currentOpts) {
+        const el = document.createElement('m3e-option');
+        el.value = opt.value;
+        el.textContent = opt.label;
+        if (opt.value === pinned) el.selected = true;
+        selVer.appendChild(el);
+      }
+    }
+    selVer.value = pinned;
+
+    if (!downloadingCustomVersion) {
+      const targetName = versionTarget === 'studio' ? 'Roblox Studio' : 'Roblox Player';
+      if (pinned) {
+        const matched = list.find(i => i.clientVersionUpload === pinned);
+        const label = matched ? `${matched.version}（${pinned}）` : pinned;
+        status.textContent = `已为 ${targetName} 锁定版本：${label}，启动时将优先使用此版本`;
+      } else {
+        status.textContent = `当前 ${targetName} 跟随 ${state.deployment.channel} 分支最新；也可拉取列表或输入 version-xxxxxxxxxxxxxxxx`;
+      }
+    }
+    if (clearBtn) clearBtn.disabled = !pinned || downloadingCustomVersion;
+    if (dlBtn) dlBtn.disabled = !pinned || downloadingCustomVersion;
+  }
+
+  async function fetchRobloxVersions() {
+    if (!isTauri) {
+      showSnackbar('请在 Windows 桌面版中拉取历史版本', 'alert');
+      return;
+    }
+    const btn = document.getElementById('fetchVersionsBtn');
+    const status = document.getElementById('customVersionStatus');
+    if (btn) btn.disabled = true;
+    if (status) status.textContent = '正在从社区归档 / Roblox CDN 拉取近期历史版本…';
+    try {
+      const items = await tauri.call('list_roblox_versions', {
+        target: versionTarget,
+        channel: state.deployment.channel
+      });
+      versionHistoryCache[versionTarget] = Array.isArray(items) ? items : [];
+      renderCustomVersionUI();
+      showSnackbar(`已拉取 ${versionHistoryCache[versionTarget].length} 个历史版本`);
+    } catch (error) {
+      showSnackbar(`拉取版本列表失败：${error}`, 'alert');
+      renderCustomVersionUI();
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function downloadCustomRobloxVersion() {
+    if (!isTauri) {
+      showSnackbar('请在 Windows 桌面版中下载 Roblox 版本', 'alert');
+      return;
+    }
+    const inp = document.getElementById('inpCustomVersion');
+    const hash = (inp?.value || '').trim().toLowerCase();
+    if (!/^version-[0-9a-f]{16}$/.test(hash)) {
+      showSnackbar('请输入有效的版本哈希（格式：version-xxxxxxxxxxxxxxxx）', 'alert');
+      return;
+    }
+    const key = pinnedKeyFor(versionTarget);
+    state.deployment[key] = hash;
+    const matched = (versionHistoryCache[versionTarget] || []).find(i => i.clientVersionUpload === hash);
+    const status = document.getElementById('customVersionStatus');
+    downloadingCustomVersion = true;
+    renderCustomVersionUI();
+    if (status) status.textContent = `正在下载并校验 ${matched?.version || hash}…`;
+    try {
+      const res = await tauri.call('install_roblox_version', {
+        target: versionTarget,
+        channel: state.deployment.channel,
+        versionHash: hash,
+        versionLabel: matched?.version || null
+      });
+      if (res?.installations && state.capabilities) {
+        state.capabilities.installations = res.installations;
+      }
+      if (matched) matched.installed = true;
+      await runOperation('saveConfig', getConfig());
+      showSnackbar(`已安装并锁定 ${res?.version || hash}`);
+    } catch (error) {
+      showSnackbar(`下载指定版本失败：${error}`, 'alert');
+    } finally {
+      downloadingCustomVersion = false;
+      renderCustomVersionUI();
+      renderDeploymentStatus();
+      updateKPIs();
+    }
   }
 
   function setLaunchProgress(data) {
+    if (downloadingCustomVersion) {
+      const status = document.getElementById('customVersionStatus');
+      if (status && data.title) {
+        const pct = typeof data.percent === 'number' ? `${data.percent}% · ` : '';
+        status.textContent = `${pct}${data.title}${data.detail ? ' · ' + data.detail : ''}`;
+      }
+      return;
+    }
     if (data.visible === false) return finishLaunch({ started: true });
     splash.progress(data);
   }
@@ -1757,6 +1895,32 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
       state.deployment.autoUpdate = getSwitchState(e.target);
       markDirty(true);
     });
+    document.getElementById('fetchVersionsBtn')?.addEventListener('click', () => void fetchRobloxVersions());
+    document.getElementById('selVersionTarget')?.addEventListener('change', e => {
+      versionTarget = e.target.value === 'studio' ? 'studio' : 'player';
+      renderCustomVersionUI();
+    });
+    document.getElementById('selCustomVersion')?.addEventListener('change', e => {
+      state.deployment[pinnedKeyFor()] = (e.target.value || '').trim().toLowerCase();
+      markDirty(true);
+      renderCustomVersionUI();
+    });
+    document.getElementById('inpCustomVersion')?.addEventListener('input', e => {
+      state.deployment[pinnedKeyFor()] = e.target.value.trim().toLowerCase();
+      markDirty(true);
+      const dlBtn = document.getElementById('downloadVersionBtn');
+      const clearBtn = document.getElementById('clearCustomVersionBtn');
+      const hasVal = Boolean(state.deployment[pinnedKeyFor()]);
+      if (dlBtn) dlBtn.disabled = !hasVal || downloadingCustomVersion;
+      if (clearBtn) clearBtn.disabled = !hasVal || downloadingCustomVersion;
+    });
+    document.getElementById('clearCustomVersionBtn')?.addEventListener('click', () => {
+      state.deployment[pinnedKeyFor()] = '';
+      markDirty(true);
+      renderCustomVersionUI();
+      showSnackbar('已恢复为跟随分支最新版本');
+    });
+    document.getElementById('downloadVersionBtn')?.addEventListener('click', () => void downloadCustomRobloxVersion());
     document.getElementById('cleanCacheBtn').addEventListener('click', () => {
       void runOperation('cleanCache', state.cacheItems.filter(c => c.selected));
     });

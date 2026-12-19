@@ -948,6 +948,56 @@
 
               <div class="group-wrap">
                 <div class="group-heading">
+                  <span>自定义版本下载</span>
+                  <m3e-button variant="tonal" id="fetchVersionsBtn">
+                    <span class="ico sm" slot="icon" data-ico="refresh"></span>
+                    拉取历史版本
+                  </m3e-button>
+                </div>
+                <div class="m3e-list">
+                  <div class="m3e-list-item">
+                    <div class="item-copy">
+                      <div class="item-title">目标客户端</div>
+                      <div class="item-desc">分别指定 Player 或 Studio 的版本，数据源来自 setup-rbxcdn 社区归档与官方 DeployHistory</div>
+                    </div>
+                    <m3e-form-field class="m3-select-field" variant="outlined" hide-subscript="always">
+                      <m3e-select class="m3-select" panel-class="m3-select-panel" id="selVersionTarget" aria-label="目标客户端">
+                        <span slot="arrow" class="ico sm" data-ico="chevronDown" aria-hidden="true"></span>
+                        <m3e-option value="player" selected>Roblox Player</m3e-option>
+                        <m3e-option value="studio">Roblox Studio</m3e-option>
+                      </m3e-select>
+                    </m3e-form-field>
+                  </div>
+                  <div class="m3e-list-item">
+                    <div class="item-copy">
+                      <div class="item-title">选择历史版本</div>
+                      <div class="item-desc">点击右上角拉取近期发布的历史版本，选中后锁定该版本</div>
+                    </div>
+                    <m3e-form-field class="m3-select-field" variant="outlined" hide-subscript="always" style="min-width: 240px;">
+                      <m3e-select class="m3-select" panel-class="m3-select-panel" id="selCustomVersion" aria-label="历史版本">
+                        <span slot="arrow" class="ico sm" data-ico="chevronDown" aria-hidden="true"></span>
+                        <m3e-option value="" selected>跟随分支最新（自动）</m3e-option>
+                      </m3e-select>
+                    </m3e-form-field>
+                  </div>
+                  <div class="m3e-list-item">
+                    <div class="item-copy">
+                      <div class="item-title">手动指定版本哈希</div>
+                      <div class="item-desc" id="customVersionStatus">当前跟随分支最新；也可直接粘贴 version-xxxxxxxxxxxxxxxx 立即下载</div>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+                      <m3e-form-field variant="outlined" hide-subscript="always" style="width: 230px;">
+                        <input id="inpCustomVersion" type="text" placeholder="version-xxxxxxxxxxxxxxxx" autocomplete="off" spellcheck="false">
+                      </m3e-form-field>
+                      <m3e-button variant="tonal" id="clearCustomVersionBtn">恢复自动</m3e-button>
+                      <m3e-button variant="filled" id="downloadVersionBtn">下载此版本</m3e-button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="group-wrap">
+                <div class="group-heading">
                   <span>缓存清理</span>
                   <div class="heading-actions">
                     <m3e-button variant="outlined" id="rescanCacheBtn">扫描缓存</m3e-button>
