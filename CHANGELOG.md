@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3-alpha](https://github.com/Flowstrap/Flowstrap/compare/v0.1.2...v0.1.3-alpha) (2026-12-19)
+
+
+### 问题修复
+
+* 修复启动器自动更新、Player 即时更新与 HUD 性能采集和对齐 ([ee8273e](https://github.com/Flowstrap/Flowstrap/commit/ee8273e7fa51a949c3f0b3640c50e90583a87107))
+
 ## [0.1.2](https://github.com/Flowstrap/Flowstrap/compare/v0.1.1-alpha...v0.1.2) (2026-12-19)
 
 
