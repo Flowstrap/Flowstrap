@@ -7,7 +7,7 @@
 
   <h1>Flowstrap</h1>
 
-  <p>面向 Windows 的现代 Roblox 启动器与游戏内伴侣 · Tauri 2 + Material 3 Expressive</p>
+  <p>Windows 下的 Material 3 Expressive 风格 Roblox 启动器 · Tauri 2</p>
 
   <p>
     <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-00687b?style=for-the-badge&logo=windows&logoColor=white" alt="Windows" />
@@ -26,30 +26,29 @@
 ---
 
 > [!NOTE]
-> 本启动器纯属开发者个人审美的产物，初衷只是想做一款 Material 3 Expressive 风格的 Roblox 启动器。项目不保证稳定或定期更新，大多数功能也可能长期处于实验性状态。如果你有想要的新功能，欢迎到 [GitHub Discussions](https://github.com/Flowstrap/Flowstrap/discussions) 交流（会定期查看并收录），也可以直接提交 [Issue](https://github.com/Flowstrap/Flowstrap/issues) 或 [Pull Request](https://github.com/Flowstrap/Flowstrap/pulls)。
+> 这个启动器纯属个人审美的产物，当初做它只是想要一款 Material 3 Expressive 风格的 Roblox 启动器。随缘更新，不保证稳定，大部分功能可能长期都处于实验性状态。
+>
+> 有想要的新功能可以去 [Discussions](https://github.com/Flowstrap/Flowstrap/discussions) 聊聊（看到合适的会收进来），也欢迎直接提 [Issue](https://github.com/Flowstrap/Flowstrap/issues) 或 [PR](https://github.com/Flowstrap/Flowstrap/pulls)。
 
-## 概览
+## 主要功能
 
-- **启动与更新**：独立管理 Roblox Player / Studio，支持 Place ID 启动与实验性多开。点击「检查并更新 Player」即可安装、更新或修复所选渠道的 Player，不启动游戏。「启动前检查更新」只影响启动时的行为。
-- **启动器自动更新**：安装版打开时自动检查 GitHub Releases，后台下载并校验安装包，退出时静默安装。也可在「渠道与缓存」中立即重启更新。安装包还没上传时会自动重试。
-- **FastFlags / 字体 / Mods**：支持独立 FastFlags、免安装换字体与 Mods 导入，随时可还原。
-- **游戏内叠加层**：按 `Alt + F` 查看房间信息、截图、控制音量和录制，公开服可重连或重新匹配。状态胶囊可自选显示项，灵动岛提示进服、媒体保存和好友申请等事件。
-- **即时回放 & 录屏**：默认自动缓冲最近 30 秒（`Alt + Shift + S` 保存）并支持手动持续录屏（安装包已内置 FFmpeg，开箱即用）。
-- **B 站直播联动 & 集成**：内置加密存储的 RB-Linker 弹幕加好友助手，另带活动追踪、Discord RPC 与缓存清理。
-
-状态胶囊的 FPS 来自 Windows 的 Player 画面提交统计或游戏日志，不使用帧率上限。Ping 需要开启「活动追踪」来确认当前房间。日志没有 Ping 时，Flowstrap 仅在游戏前台向已确认的游戏服务器发送低频 ICMP 回显请求。这个往返时间可能与游戏内延迟不同。无法采样时对应项会隐藏，不会要求管理员权限。
+- **启动与版本**：支持 Roblox Player / Studio 管理、Place ID 直连、渠道切换、历史版本下载与实验性多开。
+- **自定义**：支持 FastFlags 编辑、免安装换字体和 Mods 导入，随时可以还原。
+- **游戏内叠加层**：按 `Alt + F` 呼出，可查看当前房间信息、重连或换服、截图和调音量，带状态胶囊与灵动岛提示。
+- **回放与录屏**：支持 30 秒即时回放（`Alt + Shift + S` 保存）和手动录屏，安装包已自带 FFmpeg。
+- **其他集成**：内置 RB-Linker（B 站弹幕加好友）、活动追踪、Discord RPC、缓存清理和自动更新。
 
 ## 快捷键
 
 | 按键 | 功能 |
 | :--- | :--- |
-| `Alt + F` | 打开 / 关闭游戏内叠加层（冲突时回退 `Alt + Shift + F`，可自定义） |
+| `Alt + F` | 打开 / 关闭游戏内叠加层 |
 | `Alt + Shift + S` | 保存最近 30 秒即时回放 |
-| `Esc` | 关闭叠加层回到游戏 |
+| `Esc` | 关闭叠加层 |
 
-## 快速构建
+## 本地构建
 
-安装 Node.js、Rust `1.88+`、Windows C++ 构建工具与 WebView2 后执行：
+安装 Node.js、Rust `1.88+`、Windows C++ 构建工具和 WebView2 后执行：
 
 ```powershell
 npm ci
@@ -57,10 +56,10 @@ npm run tauri:dev    # 开发运行
 npm run tauri:build  # 打包 NSIS 安装包
 ```
 
-> FFmpeg 回放配置、RB-Linker 细则、本地数据目录与自动化测试命令均已整理到 **[docs/GUIDE.md](docs/GUIDE.md)**。
+更多配置说明、数据目录与测试命令见 **[docs/GUIDE.md](docs/GUIDE.md)**。
 
 ## 许可
 
-- 内置 `src-tauri/rb-linker-rs` 遵循 **PolyForm Noncommercial 1.0.0**（[LICENSE](src-tauri/rb-linker-rs/LICENSE)）— `Copyright (c) 2026 RB-Linker contributors`。
+- `src-tauri/rb-linker-rs` 遵循 **PolyForm Noncommercial 1.0.0**（[LICENSE](src-tauri/rb-linker-rs/LICENSE)）— `Copyright (c) 2026 RB-Linker contributors`。
 - `public/fonts/` 内置字体（Inter / Noto Sans SC / JetBrains Mono）遵循各自目录中的 SIL OFL 授权。
 - Windows 安装包内置的 `ffmpeg.exe` 采用 **FFmpeg-Builds LGPL** 构建，遵循 **GNU LGPL v2.1+**（安装后位于 `licenses/ffmpeg.txt`）。
