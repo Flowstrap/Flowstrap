@@ -78,21 +78,6 @@ async fn fetch_version(app:&AppHandle,http:&reqwest::Client,target:Target,channe
     Err(format!("无法获取 {} 的 {channel} 版本：{error}",target.api()))
 }
 
-fn fetch_version_blocking(http:&Client,target:Target,channel:&str)->Result<Version,String>{
-    let suffix=if channel=="LIVE"{String::new()}else{format!("/channel/{channel}")};
-    let mut error=String::new();
-    for host in ["clientsettingscdn.roblox.com","clientsettings.roblox.com"] {
-        let url=format!("https://{host}/v2/client-version/{}{suffix}",target.api());
-        match http.get(url).timeout(Duration::from_secs(9)).send()
-            .and_then(|r|r.error_for_status()).and_then(|r|r.json::<Version>()) {
-            Ok(v) if v.valid()=>return Ok(v),
-            Ok(_)=>error="版本标识无效".into(),
-            Err(e)=>error=e.without_url().to_string(),
-        }
-    }
-    Err(format!("无法获取 {} 的 {channel} 版本：{error}",target.api()))
-}
-
 fn local(root: &Path, target: Target) -> Option<Version> {
     let v = installation::current(root)?;
     installation::complete(&root.join(&v.client_version_upload), target).then_some(v)
@@ -110,22 +95,38 @@ pub fn installations(app: &AppHandle) -> Result<Value, String> {
     Ok(Value::Object(result))
 }
 
-pub fn check_update_internal(app: &AppHandle, channel: &str) -> Result<UpdateResult,String> {
-    let channel = normalize_channel(channel)?;
+// A user-requested check is an update, independent of the launch preference.
+// Fetch once and never use the offline fallback here: it cannot prove freshness.
+pub async fn check_update_internal(app: &AppHandle, channel: &str) -> Result<UpdateResult, String> {
     let target = Target::Player;
-    let root = data_dir(app)?.join("clients").join(target.api()).join(&channel);
-    let latest = fetch_version_blocking(&Client::builder().https_only(true).connect_timeout(Duration::from_secs(8))
-        .timeout(Duration::from_secs(300)).user_agent("Flowstrap/0.1").build().map_err(|e|e.to_string())?,target,&channel)?;
+    let root = data_dir(app)?.join("clients").join(target.api()).join(channel);
+    guard_path(&root.join("current.json"))?;
+    require_stopped(target)?;
+    progress(app, 3, "正在检查 Player 版本", channel)?;
+    let http = client()?;
+    let latest = fetch_version(app, &http, target, channel).await?;
+    ensure_not_cancelled(app)?;
     let current = local(&root, target);
-    let update_available = current.as_ref().is_none_or(|v|v.client_version_upload != latest.client_version_upload);
-    let message = match (&current, update_available) {
-        (None, _) if installation::status(&root, target) == "damaged" => format!("{channel} · 本地文件损坏，启动时自动修复"),
-        (None, _) => format!("{channel} · {}，启动时自动安装",latest.version),
-        (Some(v), true) => format!("{channel} · {} → {}，开启启动前检查即可更新", v.version,latest.version),
-        (_, false) => format!("{channel} · 已是最新版本 {}", latest.version),
-    };
-    Ok(UpdateResult {channel, latest_version:Some(latest.version), local_version:current.map(|v| v.version),
-        update_available, checked_at:Utc::now().to_rfc3339(), message})
+    let damaged = current.is_none() && installation::status(&root, target) == "damaged";
+    let prepared = install(app, &http, &root, target, channel, &latest).await?;
+    let message = update_message(channel, current.as_ref(), &latest, damaged, prepared.rebuilt);
+    Ok(UpdateResult {
+        channel: channel.into(), local_version: Some(latest.version.clone()),
+        latest_version: Some(latest.version), update_available: false,
+        checked_at: Utc::now().to_rfc3339(), message,
+    })
+}
+
+fn update_message(channel: &str, previous: Option<&Version>, latest: &Version, damaged: bool, rebuilt: bool) -> String {
+    let version = &latest.version;
+    match previous {
+        Some(old) if old.client_version_upload != latest.client_version_upload => {
+            format!("{channel} · Player 已更新：{} → {version}", old.version)
+        }
+        None if !damaged => format!("{channel} · 已安装 Player {version}"),
+        _ if damaged || rebuilt => format!("{channel} · 已修复 Player {version}"),
+        _ => format!("{channel} · Player 已是最新版本 {version}"),
+    }
 }
 
 fn destination(name: &str) -> Option<&'static str> {
@@ -414,7 +415,8 @@ pub struct PreparedClient {
 
 fn require_stopped(target: Target) -> Result<(), String> {
     if !activity::running(target.exe())?.is_empty() {
-        return Err(format!("请先关闭 {}，再启动以自动修复客户端", target.exe()));
+        let name = match target { Target::Player => "Roblox Player", Target::Studio => "Roblox Studio" };
+        return Err(format!("请先关闭 {name}，再重试"));
     }
     Ok(())
 }
@@ -434,7 +436,7 @@ async fn install(app: &AppHandle, http: &reqwest::Client, root: &Path, target: T
         verify_publisher(exe, &|| ensure_not_cancelled(app))
     })?;
     ensure_not_cancelled(app)?;
-    if !reused {
+    let staged = if !reused {
         let data = data_dir(app)?;
         let cache = &data.join("packages");
         let backup = data.join("backups").join(target.api()).join(channel).join(upload);
@@ -478,8 +480,20 @@ async fn install(app: &AppHandle, http: &reqwest::Client, root: &Path, target: T
         status(76, "正在核对新客户端和数字签名")?;
         installation::verify_staged(staging.path(), target, |exe| verify_publisher(exe, &|| ensure_not_cancelled(app)))?;
         if repair || dest.exists() || backup.exists() { require_stopped(target)?; }
-        status(78, "正在切换到已验证的客户端")?;
-        ensure_not_cancelled(app)?;
+        Some((staging, backup))
+    } else { None };
+    // Atomically refuse late cancellation before the first rename (or before
+    // selecting a verified, already cached version). Launch stays cancellable.
+    let state = app.state::<RuntimeState>();
+    if matches!(*lock(&state.launch), Phase::Updating | Phase::UpdateCancelled) {
+        require_stopped(target)?;
+        lock(&state.launch).publish_update()?;
+        progress(app, 96, "正在确认客户端版本", &format!("{channel} · {}", version.version))?;
+    } else if !reused {
+        progress(app, 78, "正在切换到已验证的客户端", &version.version)?;
+    }
+    ensure_not_cancelled(app)?;
+    if let Some((staging, backup)) = staged {
         installation::publish(staging.path(), &dest, &backup)?;
     }
     write_json_atomic(&root.join("current.json"), &json!(version))?;

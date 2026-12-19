@@ -7,7 +7,7 @@ const MAX_AGE_MS: i64 = 5_000;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Metrics {
     fps: Option<(i64, u16)>,
-    ping: Option<(i64, u16)>,
+    pub(super) ping: Option<(i64, u16)>,
 }
 
 fn fresh(now: i64, stamp: i64) -> bool {

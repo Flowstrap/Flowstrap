@@ -46,6 +46,7 @@ export function createLaunchWindow({ desktop, onCancel, report }) {
   let regionUpdate = Promise.resolve();
   let timer;
   let preview = false;
+  let updating = false;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
   function syncLogo() {
@@ -68,8 +69,9 @@ export function createLaunchWindow({ desktop, onCancel, report }) {
   function setLogs(expanded) {
     log.hidden = !expanded;
     toggle.setAttribute('aria-expanded', String(expanded));
-    toggle.setAttribute('aria-label', expanded ? '收起启动日志' : '展开启动日志');
-    toggle.querySelector('.log-caption').textContent = expanded ? '收起日志' : '启动日志';
+    const name = updating ? '更新日志' : '启动日志';
+    toggle.setAttribute('aria-label', (expanded ? '收起' : '展开') + name);
+    toggle.querySelector('.log-caption').textContent = expanded ? '收起日志' : name;
     byId('launchLogToggleIcon').innerHTML = window.FlowstrapIcons.svg(expanded ? 'chevronUp' : 'chevronDown');
     if (expanded) log.scrollTop = log.scrollHeight;
   }
@@ -214,13 +216,20 @@ export function createLaunchWindow({ desktop, onCancel, report }) {
   let opening;
   function begin(mode, demo = false) {
     preview = demo;
+    updating = mode === 'update';
+    const task = updating ? '更新' : '启动';
+    surface.setAttribute('aria-label', `${task}窗口`);
+    bar.setAttribute('aria-label', `${task}进度`);
+    log.setAttribute('aria-label', `${task}日志`);
+    reopen.setAttribute('aria-label', `打开${task}日志`);
+    document.querySelector('[for="showLaunchLogBtn"]').textContent = `打开${task}日志`;
     phase = 'running';
     clearTimeout(timer);
     byId('launchClient').textContent = mode === 'studio' ? 'Roblox Studio' : 'Roblox Player';
     block.removeAttribute('data-result');
     log.replaceChildren();
     action.disabled = false;
-    action.textContent = preview ? '结束预览' : '取消启动';
+    action.textContent = preview ? '结束预览' : `取消${task}`;
     opening = open();
     return opening;
   }
@@ -234,7 +243,7 @@ export function createLaunchWindow({ desktop, onCancel, report }) {
     }
     if (phase !== 'running') return;
     const value = Math.min(100, Math.max(0, Math.round(pct)));
-    byId('launchStepLabel').textContent = title;
+    if (byId('launchStepLabel').textContent !== title) byId('launchStepLabel').textContent = title;
     byId('launchSubStatus').textContent = sub;
     byId('launchPctLabel').textContent = `${value}%`;
     bar.value = value;
@@ -254,11 +263,15 @@ export function createLaunchWindow({ desktop, onCancel, report }) {
     phase = 'submitted';
     action.textContent = '最小化';
     action.disabled = false;
+    if (updating) {
+      byId('launchStepLabel').textContent = '正在确认客户端版本';
+      return;
+    }
     byId('launchStepLabel').textContent = '正在打开客户端';
     byId('launchSubStatus').textContent = '已提交启动请求，正在确认进程';
   }
 
-  function finish({ started, cancelled, title, sub }) {
+  function finish({ success, cancelled, title, sub }) {
     if (phase === 'idle' || phase === 'closing') return;
     // Preserve the exact last frame through the return animation. Painting
     // a cancellation as an error first would remove the progress rail and
@@ -274,13 +287,13 @@ export function createLaunchWindow({ desktop, onCancel, report }) {
       return;
     }
     phase = 'running';
-    progress({ title, sub, pct: started ? 100 : 0, logLine: `${title} · ${sub}` });
+    progress({ title, sub, pct: success ? 100 : 0, logLine: `${title} · ${sub}` });
     phase = 'done';
-    block.dataset.result = started ? 'success' : 'error';
+    block.dataset.result = success ? 'success' : 'error';
     syncLogo();
     action.disabled = false;
     action.textContent = '返回';
-    if (started) timer = setTimeout(() => void dismiss(!preview), preview ? 950 : 500);
+    if (success) timer = setTimeout(() => void dismiss(!preview && !updating), preview || updating ? 950 : 500);
     else {
       setLogs(true);
     }
@@ -292,7 +305,7 @@ export function createLaunchWindow({ desktop, onCancel, report }) {
     if (phase !== 'running') return;
     phase = 'cancelling';
     if (preview) return void onCancel(true);
-    byId('launchStepLabel').textContent = '正在取消启动';
+    byId('launchStepLabel').textContent = updating ? '正在取消更新' : '正在取消启动';
     byId('launchSubStatus').textContent = '正在结束当前操作';
     action.disabled = true;
     action.textContent = '正在取消';
@@ -304,7 +317,7 @@ export function createLaunchWindow({ desktop, onCancel, report }) {
     if (String(error).includes('已提交')) return submitted();
     phase = 'running';
     action.disabled = false;
-    action.textContent = '取消启动';
+    action.textContent = updating ? '取消更新' : '取消启动';
     byId('launchStepLabel').textContent = '取消失败，请重试';
     byId('launchSubStatus').textContent = String(error);
   }

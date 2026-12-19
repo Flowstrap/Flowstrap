@@ -600,6 +600,8 @@ m3e-theme {
   gap: 8px;
   align-items: center;
 }
+#page-deployment [hidden] { display: none; }
+#appUpdateProgress { margin-block-start: 10px; }
 
 .m3e-list {
   display: flex;
@@ -1180,6 +1182,8 @@ m3e-theme {
 
 /* Game overlay preferences share the launcher's tonal list surfaces. */
 #hudSettings .hud-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+#hudTrackingGuide { justify-self: start; }
+#hudTrackingGuide[hidden] { display: none; }
 .hud-checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 166px), 1fr)); gap: 4px 8px; }
 .hud-checks label { display: flex; align-items: center; gap: 3px; cursor: pointer; font: 580 14px/1.4 var(--font-sans); }
 .hud-checks label:has([disabled]) { cursor: default; color: var(--sys-on-surface-variant); }

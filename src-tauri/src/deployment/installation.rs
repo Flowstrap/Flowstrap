@@ -374,6 +374,102 @@ mod tests {
     }
 
     #[test]
+    fn standalone_updates_are_exclusive_and_cancel_only_before_publish() {
+        let mut phase = Phase::Idle;
+        phase.begin_update().unwrap();
+        assert!(phase.begin_update().is_err());
+        assert!(phase.begin().is_err());
+        assert!(phase.submit().is_err());
+        phase.cancel().unwrap();
+        assert!(phase.publish_update().is_err());
+        assert!(phase.begin().is_err());
+        phase = Phase::Idle;
+        phase.begin_update().unwrap();
+        phase.publish_update().unwrap();
+        assert!(phase.cancel().is_err());
+        assert!(phase.begin().is_err());
+        phase = Phase::Idle;
+        phase.begin().unwrap();
+        assert!(phase.begin_update().is_err());
+    }
+
+    #[test]
+    fn update_result_describes_installed_state_not_a_future_launch() {
+        use super::super::update_message;
+        let old = Version {
+            client_version_upload: UPLOAD.into(),
+            version: "1".into(),
+        };
+        let new = Version {
+            client_version_upload: "version-0123456789abcdee".into(),
+            version: "2".into(),
+        };
+        for (previous, damaged, rebuilt, expected) in [
+            (None, false, true, "已安装"),
+            (None, true, true, "已修复"),
+            (Some(&old), false, false, "已更新"),
+            (Some(&new), false, false, "已是最新"),
+            (Some(&new), false, true, "已修复"),
+        ] {
+            let msg = update_message("LIVE", previous, &new, damaged, rebuilt);
+            assert!(msg.contains(expected), "{msg}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "downloads a signed Roblox Player into a new test profile; never starts it"]
+    fn standalone_update_installs_verifies_and_repairs_in_isolation() {
+        use crate::{data_dir, lock, RuntimeState};
+        use tauri::Manager;
+        let mut context = tauri::generate_context!();
+        let temp = tempfile::Builder::new()
+            .prefix("com.flowstrap.updatetest.")
+            .tempdir_in(std::env::var_os("LOCALAPPDATA").unwrap())
+            .unwrap();
+        let name = temp
+            .path()
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string();
+        context.config_mut().identifier = name.clone();
+        context.config_mut().app.windows.clear();
+        let app = tauri::Builder::default()
+            .any_thread()
+            .manage(RuntimeState::default())
+            .build(context)
+            .unwrap();
+        let data = data_dir(app.handle()).unwrap();
+        assert_eq!(data, temp.path());
+        crate::guard_path(&data).unwrap();
+        let root = data.join("clients/WindowsPlayer/LIVE");
+        let update = || {
+            let state = app.state::<RuntimeState>();
+            lock(&state.launch).begin_update().unwrap();
+            let result = tauri::async_runtime::block_on(super::super::check_update_internal(
+                app.handle(),
+                "LIVE",
+            ))
+            .unwrap();
+            assert_eq!(*lock(&state.launch), Phase::Publishing);
+            *lock(&state.launch) = Phase::Idle;
+            assert_eq!(status(&root, PLAYER), "installed");
+            assert_eq!(result.latest_version, result.local_version);
+            assert!(!result.update_available);
+            eprintln!("{}", result.message);
+            result.message
+        };
+        assert!(update().contains("已安装"));
+        assert!(update().contains("已是最新"));
+        let dir = root.join(current(&root).unwrap().client_version_upload);
+        mark_damaged(&dir).unwrap();
+        assert!(update().contains("已修复"));
+        assert!(crate::activity::running(PLAYER.exe()).unwrap().is_empty());
+    }
+
+    #[test]
     fn failed_spawn_can_resume_cancellable_preparation_but_not_after_cancel() {
         let mut phase = Phase::Idle;
         phase.begin().unwrap();

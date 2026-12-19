@@ -166,7 +166,7 @@
     document.getElementById('heroSub').textContent = heroSubText;
     const banner = document.getElementById('updateBanner');
     if (banner) {
-      const showBanner = !isUninstall && !uninstallOnly && Boolean(latestUpdate?.updateAvailable && latestUpdate?.downloadUrl);
+      const showBanner = !isUninstall && !uninstallOnly && Boolean(latestUpdate?.updateAvailable && latestUpdate?.installer);
       banner.hidden = !showBanner;
       if (showBanner) {
         document.getElementById('updateBannerTitle').textContent = `发现新版本 v${latestUpdate.latestVersion}`;
@@ -284,7 +284,7 @@
   }
 
   function startLatestDownload() {
-    if (state.busy || !latestUpdate?.downloadUrl) return;
+    if (state.busy || !latestUpdate?.installer) return;
     cancelling = false;
     error.hidden = true;
     state.mode = 'update';
@@ -295,11 +295,7 @@
     closeMenus();
     renderAll();
     document.getElementById('topbarTitle').focus();
-    emit('downloadLatest', {
-      downloadUrl: latestUpdate.downloadUrl,
-      assetName: latestUpdate.assetName || `Flowstrap_${latestUpdate.latestVersion}_x64-setup.exe`,
-      latestVersion: latestUpdate.latestVersion
-    });
+    emit('downloadLatest', { latestVersion: latestUpdate.latestVersion });
   }
 
   function startExecution() {
@@ -308,12 +304,12 @@
       if (checkingUpdate) {
         toast('正在检查 GitHub 最新版本…');
         updateWaiters.push(() => {
-          if (latestUpdate?.updateAvailable && latestUpdate?.downloadUrl) startLatestDownload();
+          if (latestUpdate?.updateAvailable && latestUpdate?.installer) startLatestDownload();
           else startExecution();
         });
         return;
       }
-      if (latestUpdate?.updateAvailable && latestUpdate?.downloadUrl) {
+      if (latestUpdate?.updateAvailable && latestUpdate?.installer) {
         startLatestDownload();
         return;
       }

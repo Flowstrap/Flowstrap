@@ -136,7 +136,7 @@
                     </m3e-menu-item>
                     <m3e-menu-item id="menuCheckUpdate">
                       <span class="ico sm" slot="icon" data-ico="cloud"></span>
-                      检查客户端更新
+                      检查并更新 Player
                     </m3e-menu-item>
                     <m3e-menu-item id="menuDemoLaunch">
                       <span class="ico sm" slot="icon" data-ico="sparkles"></span>
@@ -297,7 +297,8 @@
                       <label for="hudClock"><m3e-checkbox id="hudClock"></m3e-checkbox>本地时间</label>
                       <label for="hudCapture"><m3e-checkbox id="hudCapture"></m3e-checkbox>录制与回放</label>
                     </div>
-                    <div id="hudHelp" class="item-desc">开启活动追踪后显示时长和日志中的 FPS、Ping。地区需开启服务器位置提示。没有数据时自动隐藏。</div>
+                    <div id="hudHelp" class="item-desc">FPS 来自 Player 的画面提交计数。游玩时长和 Ping 需要活动追踪，地区需要服务器位置提示。日志没有 Ping 时测量到游戏服务器的往返时间，无数据时隐藏。</div>
+                    <m3e-button variant="text" id="hudTrackingGuide" aria-controls="swActivityTracking">前往活动追踪</m3e-button>
                   </div>
                   <div class="m3e-list-item hud-style">
                     <div class="hud-alpha">
@@ -887,16 +888,17 @@
                       检查启动器更新
                     </m3e-button>
                     <m3e-button variant="filled" id="installAppUpdateBtn" hidden>
-                      <span class="ico sm" slot="icon" data-ico="download"></span>
-                      下载并更新
+                      <span class="ico sm" slot="icon" data-ico="refresh"></span>
+                      立即重启更新
                     </m3e-button>
                   </div>
                 </div>
                 <div class="m3e-list">
                   <div class="m3e-list-item">
                     <div class="item-copy">
-                      <div class="item-title">GitHub Releases 版本</div>
-                      <div class="item-desc" id="appUpdateStatusLine">尚未检查更新，点击右上角按钮检查 GitHub 最新版本</div>
+                      <div class="item-title">自动更新</div>
+                      <div class="item-desc" id="appUpdateStatusLine">打开时自动检查并下载，退出时安装。</div>
+                      <m3e-linear-progress-indicator id="appUpdateProgress" aria-label="启动器下载进度" max="100" value="0" hidden></m3e-linear-progress-indicator>
                     </div>
                     <span class="version-pill" id="appVersionPill"></span>
                   </div>
@@ -908,7 +910,7 @@
                   <span>更新渠道</span>
                   <m3e-button variant="tonal" id="checkUpdatePageBtn">
                     <span class="ico sm" slot="icon" data-ico="refresh"></span>
-                    立即检查更新
+                    检查并更新 Player
                   </m3e-button>
                 </div>
                 <div class="m3e-list">
@@ -937,7 +939,7 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">客户端状态</div>
-                      <div class="item-desc" id="updateStatusLine">尚未检查更新，点击右上角按钮获取最新版本信息</div>
+                      <div class="item-desc" id="updateStatusLine">检查后自动安装或更新，不会启动游戏。</div>
                     </div>
                     <span class="version-pill" id="installStatusPill">未检测</span>
                   </div>

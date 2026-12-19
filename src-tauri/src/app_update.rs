@@ -1,9 +1,10 @@
-//! GitHub Releases update check and verified installer handoff shared by the
-//! main Flowstrap launcher and the Windows NSIS setup wizard.
+//! Only the native release resolver chooses the executable, size and digest.
+//! Both the launcher and the NSIS wizard use this exact download path.
 use reqwest::blocking::Client;
+use semver::Version;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
-    cmp::Ordering,
     fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -11,37 +12,37 @@ use std::{
     time::Duration,
 };
 
-pub const GITHUB_REPO: &str = "Flowstrap/Flowstrap";
 const RELEASES_API_URL: &str =
     "https://api.github.com/repos/Flowstrap/Flowstrap/releases?per_page=20";
+const ASSET_BASE: &str = "https://github.com/Flowstrap/Flowstrap/releases/download";
 const MAX_INSTALLER_BYTES: u64 = 512 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateInfo {
-    pub current_version: String,
+    current_version: String,
     pub latest_version: String,
     pub update_available: bool,
-    pub release_url: String,
-    pub asset_name: Option<String>,
-    pub download_url: Option<String>,
-    pub asset_size: Option<u64>,
-    pub published_at: Option<String>,
-    pub notes: String,
+    pub installer: Option<InstallerAsset>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct InstallerAsset {
+    name: String,
+    size: u64,
+    #[serde(skip)]
+    url: String,
+    #[serde(skip)]
+    sha256: [u8; 32],
 }
 
 #[derive(Debug, Deserialize)]
 struct GithubRelease {
     tag_name: String,
-    html_url: String,
     #[serde(default)]
     draft: bool,
     #[serde(default)]
     prerelease: bool,
-    #[serde(default)]
-    published_at: Option<String>,
-    #[serde(default)]
-    body: Option<String>,
     #[serde(default)]
     assets: Vec<GithubAsset>,
 }
@@ -52,319 +53,289 @@ struct GithubAsset {
     browser_download_url: String,
     #[serde(default)]
     size: u64,
+    digest: Option<String>,
 }
 
 fn http_client(current_version: &str, timeout: Duration) -> Result<Client, String> {
     Client::builder()
         .user_agent(format!("Flowstrap/{current_version}"))
+        .https_only(true)
         .timeout(timeout)
-        .redirect(reqwest::redirect::Policy::limited(5))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 5 || !is_allowed_github_url(attempt.url().as_str()) {
+                attempt.error("更新地址重定向异常")
+            } else {
+                attempt.follow()
+            }
+        }))
         .build()
         .map_err(|e| format!("初始化网络客户端失败：{e}"))
 }
 
-pub fn is_allowed_github_url(url: &str) -> bool {
+fn is_allowed_github_url(url: &str) -> bool {
     let Ok(parsed) = reqwest::Url::parse(url) else {
         return false;
     };
-    if parsed.scheme() != "https" {
-        return false;
-    }
-    matches!(
-        parsed.host_str(),
-        Some(
-            "github.com"
-                | "api.github.com"
-                | "objects.githubusercontent.com"
-                | "release-assets.githubusercontent.com"
+    parsed.scheme() == "https"
+        && parsed.port().is_none()
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+        && matches!(
+            parsed.host_str(),
+            Some(
+                "github.com"
+                    | "api.github.com"
+                    | "objects.githubusercontent.com"
+                    | "release-assets.githubusercontent.com"
+            )
         )
-    )
 }
 
-fn parse_version(raw: &str) -> Option<([u64; 3], bool, String)> {
-    let trimmed = raw.trim().trim_start_matches(['v', 'V']);
-    let without_build = trimmed.split('+').next().unwrap_or(trimmed);
-    let (core, pre) = match without_build.split_once('-') {
-        Some((c, p)) => (c, p.to_string()),
-        None => (without_build, String::new()),
-    };
-    let mut parts = [0u64; 3];
-    let mut count = 0usize;
-    for seg in core.split('.') {
-        if count >= 3 {
-            break;
-        }
-        parts[count] = seg.parse::<u64>().ok()?;
-        count += 1;
-    }
-    if count == 0 {
-        return None;
-    }
-    Some((parts, pre.is_empty(), pre))
-}
-
-fn compare_prerelease(left: &str, right: &str) -> Ordering {
-    let mut l_iter = left.split('.');
-    let mut r_iter = right.split('.');
-    loop {
-        match (l_iter.next(), r_iter.next()) {
-            (None, None) => return Ordering::Equal,
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(l), Some(r)) => {
-                if l == r {
-                    continue;
-                }
-                let ord = match (l.parse::<u64>(), r.parse::<u64>()) {
-                    (Ok(ln), Ok(rn)) => ln.cmp(&rn),
-                    (Ok(_), Err(_)) => Ordering::Less,
-                    (Err(_), Ok(_)) => Ordering::Greater,
-                    (Err(_), Err(_)) => l.cmp(r),
-                };
-                if ord != Ordering::Equal {
-                    return ord;
-                }
-            }
-        }
-    }
-}
-
-fn compare_versions(left: &str, right: &str) -> Option<Ordering> {
-    let (l_num, l_stable, l_pre) = parse_version(left)?;
-    let (r_num, r_stable, r_pre) = parse_version(right)?;
-    let ord = match l_num.cmp(&r_num) {
-        Ordering::Equal => match (l_stable, r_stable) {
-            (true, true) => Ordering::Equal,
-            (true, false) => Ordering::Greater,
-            (false, true) => Ordering::Less,
-            (false, false) => compare_prerelease(&l_pre, &r_pre),
-        },
-        other => other,
-    };
-    Some(ord)
+fn parse_version(raw: &str) -> Option<Version> {
+    Version::parse(raw.strip_prefix(['v', 'V']).unwrap_or(raw)).ok()
 }
 
 pub fn is_newer(latest: &str, current: &str) -> bool {
-    matches!(compare_versions(latest, current), Some(Ordering::Greater))
-}
-
-fn allows_prerelease_updates(current_version: &str) -> bool {
-    match parse_version(current_version) {
-        Some((parts, stable, _)) => parts[0] == 0 || !stable,
-        None => true,
-    }
+    parse_version(latest)
+        .zip(parse_version(current))
+        .is_some_and(|(new, old)| new.cmp_precedence(&old).is_gt())
 }
 
 fn pick_latest_release<'a>(
     releases: &'a [GithubRelease],
     current_version: &str,
 ) -> Option<&'a GithubRelease> {
-    let include_prereleases = allows_prerelease_updates(current_version);
+    let current = parse_version(current_version)?;
+    let include_pre = current.major == 0 || !current.pre.is_empty();
     releases
         .iter()
         .filter(|r| !r.draft)
-        .filter(|r| {
-            if include_prereleases {
-                true
-            } else {
-                !r.prerelease
-                    && parse_version(&r.tag_name).is_some_and(|(_, stable, _)| stable)
-            }
+        .filter_map(|r| {
+            let v = parse_version(&r.tag_name)?;
+            (include_pre || (!r.prerelease && v.pre.is_empty())).then_some((v, r))
         })
-        .filter(|r| parse_version(&r.tag_name).is_some())
-        .max_by(|a, b| {
-            compare_versions(&a.tag_name, &b.tag_name).unwrap_or(Ordering::Equal)
-        })
+        .max_by(|a, b| a.0.cmp_precedence(&b.0))
+        .map(|(_, r)| r)
 }
 
-fn pick_installer_asset(assets: &[GithubAsset]) -> Option<&GithubAsset> {
-    let candidates: Vec<&GithubAsset> = assets
-        .iter()
-        .filter(|a| {
-            let lower = a.name.to_ascii_lowercase();
-            lower.ends_with(".exe")
-                && !lower.contains("uninstall")
-                && is_allowed_github_url(&a.browser_download_url)
+fn checksum(text: &str, name: &str) -> Option<String> {
+    let mut matching = text
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .filter_map(|line| {
+            let (hash, file) = line.split_once("  ")?;
+            (file == name).then_some(hash)
+        });
+    let hash = matching.next()?;
+    matching.next().is_none().then(|| hash.to_owned())
+}
+
+fn pick_installer_asset(
+    release: &GithubRelease,
+    fetch_sums: impl FnOnce(&str) -> Result<String, String>,
+) -> Result<Option<InstallerAsset>, String> {
+    let tag = &release.tag_name;
+    let version = parse_version(tag).ok_or("版本号无效")?;
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "x86" => "x86",
+        "aarch64" => "arm64",
+        _ => return Err("不支持当前处理器架构".into()),
+    };
+    let name = format!("Flowstrap_{version}_{arch}-setup.exe");
+    let find = |name: &str| {
+        release.assets.iter().find(|a| {
+            a.name == name && a.browser_download_url == format!("{ASSET_BASE}/{tag}/{name}")
         })
-        .collect();
-    candidates
-        .iter()
-        .copied()
-        .find(|a| {
-            let lower = a.name.to_ascii_lowercase();
-            lower.contains("setup") && (lower.contains("x64") || lower.contains("64"))
-        })
-        .or_else(|| {
-            candidates
-                .iter()
-                .copied()
-                .find(|a| a.name.to_ascii_lowercase().contains("setup"))
-        })
-        .or_else(|| candidates.first().copied())
+    };
+    // Release Please publishes the tag before the Windows build has finished.
+    let Some(asset) = find(&name) else {
+        return Ok(None);
+    };
+    if !(1024..=MAX_INSTALLER_BYTES).contains(&asset.size) {
+        return Err("安装包大小异常".into());
+    }
+    let hash = if let Some(digest) = &asset.digest {
+        digest
+            .strip_prefix("sha256:")
+            .ok_or("不支持的安装包摘要")?
+            .to_owned()
+    } else {
+        let Some(sums) = find("SHA256SUMS.txt") else {
+            return Ok(None);
+        };
+        checksum(&fetch_sums(&sums.browser_download_url)?, &name).ok_or("校验清单与安装包不符")?
+    };
+    if hash.len() != 64 || !hash.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err("安装包 SHA-256 格式无效".into());
+    }
+    let mut sha256 = [0; 32];
+    for (i, byte) in sha256.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hash[i * 2..i * 2 + 2], 16)
+            .map_err(|_| "安装包 SHA-256 格式无效")?;
+    }
+    Ok(Some(InstallerAsset {
+        name,
+        size: asset.size,
+        url: asset.browser_download_url.clone(),
+        sha256,
+    }))
 }
 
 pub fn check_latest(current_version: &str) -> Result<UpdateInfo, String> {
-    let client = http_client(current_version, Duration::from_secs(12))?;
-    let resp = client
+    let client = http_client(current_version, Duration::from_secs(15))?;
+    let response = client
         .get(RELEASES_API_URL)
         .header("Accept", "application/vnd.github+json")
         .send()
-        .map_err(|e| format!("无法连接 GitHub 检查更新：{e}"))?;
-
-    if resp.status().as_u16() == 404 {
-        return Ok(UpdateInfo {
-            current_version: current_version.to_string(),
-            latest_version: current_version.to_string(),
-            update_available: false,
-            release_url: format!("https://github.com/{GITHUB_REPO}/releases"),
-            asset_name: None,
-            download_url: None,
-            asset_size: None,
-            published_at: None,
-            notes: String::new(),
-        });
-    }
-    if !resp.status().is_success() {
-        return Err(format!("GitHub 返回异常状态：HTTP {}", resp.status().as_u16()));
-    }
-
-    let releases: Vec<GithubRelease> = resp
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| format!("检查 GitHub 版本失败：{}", e.without_url()))?;
+    let releases: Vec<GithubRelease> = response
         .json()
-        .map_err(|e| format!("解析 GitHub 版本信息失败：{e}"))?;
-
-    let Some(release) = pick_latest_release(&releases, current_version) else {
-        return Ok(UpdateInfo {
-            current_version: current_version.to_string(),
-            latest_version: current_version.to_string(),
-            update_available: false,
-            release_url: format!("https://github.com/{GITHUB_REPO}/releases"),
-            asset_name: None,
-            download_url: None,
-            asset_size: None,
-            published_at: None,
-            notes: String::new(),
-        });
-    };
-
-    let latest_clean = release.tag_name.trim().trim_start_matches(['v', 'V']).to_string();
-    let update_available = is_newer(&latest_clean, current_version);
-    let asset = pick_installer_asset(&release.assets);
-    let release_url = if is_allowed_github_url(&release.html_url) {
-        release.html_url.clone()
+        .map_err(|e| format!("解析版本信息失败：{e}"))?;
+    let release = pick_latest_release(&releases, current_version);
+    let latest_version = release
+        .map(|r| r.tag_name.trim_start_matches(['v', 'V']))
+        .unwrap_or(current_version);
+    let update_available = is_newer(latest_version, current_version);
+    let installer = if let Some(r) = release.filter(|_| update_available) {
+        pick_installer_asset(r, |url| {
+            let mut text = String::new();
+            client
+                .get(url)
+                .send()
+                .and_then(|r| r.error_for_status())
+                .map_err(|e| format!("下载校验清单失败：{}", e.without_url()))?
+                .take(65537)
+                .read_to_string(&mut text)
+                .map_err(crate::io_error)?;
+            if text.len() > 65536 {
+                return Err("校验清单过大".into());
+            }
+            Ok(text)
+        })?
     } else {
-        format!("https://github.com/{GITHUB_REPO}/releases")
+        None
     };
-
     Ok(UpdateInfo {
-        current_version: current_version.to_string(),
-        latest_version: latest_clean,
+        current_version: current_version.into(),
+        latest_version: latest_version.into(),
         update_available,
-        release_url,
-        asset_name: asset.map(|a| a.name.clone()),
-        download_url: asset.map(|a| a.browser_download_url.clone()),
-        asset_size: asset.map(|a| a.size),
-        published_at: release.published_at.clone(),
-        notes: release.body.clone().unwrap_or_default(),
+        installer,
     })
 }
 
-fn safe_exe_name(name: &str) -> String {
-    let base = Path::new(name)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("Flowstrap-setup.exe");
-    let clean: String = base
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
-        .collect();
-    if clean.to_ascii_lowercase().ends_with(".exe") && clean.len() > 4 {
-        clean
-    } else {
-        "Flowstrap-setup.exe".into()
-    }
+/// The read handle denies writes and deletion on Windows until CreateProcess.
+/// No path or hash is ever taken from an IPC argument or a previous session.
+pub struct VerifiedInstaller {
+    path: PathBuf,
+    _file: File,
 }
 
-pub fn download_installer(
-    current_version: &str,
-    download_url: &str,
-    asset_name: &str,
-    mut on_progress: impl FnMut(u64, Option<u64>) -> Result<(), String>,
-) -> Result<PathBuf, String> {
-    if !is_allowed_github_url(download_url) {
-        return Err("拒绝非 GitHub 官方域名的更新下载地址".into());
-    }
-    let client = http_client(current_version, Duration::from_secs(300))?;
-    let mut resp = client
-        .get(download_url)
-        .send()
-        .map_err(|e| format!("下载新版安装包失败：{e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("下载新版安装包失败：HTTP {}", resp.status().as_u16()));
-    }
-    let total = resp.content_length();
-    if let Some(len) = total {
-        if len == 0 || len > MAX_INSTALLER_BYTES {
-            return Err("下载的安装包大小异常，已中止".into());
+impl InstallerAsset {
+    fn verify(&self, path: &Path) -> Result<VerifiedInstaller, String> {
+        crate::guard_path(path)?;
+        let mut options = File::options();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.share_mode(1); // FILE_SHARE_READ
         }
-    }
-
-    let dir = tempfile::Builder::new()
-        .prefix("flowstrap-update-")
-        .tempdir()
-        .map_err(|e| format!("无法创建临时更新目录：{e}"))?
-        .keep();
-    let dest = dir.join(safe_exe_name(asset_name));
-    let mut file = File::create_new(&dest).map_err(|e| format!("无法创建安装包文件：{e}"))?;
-
-    let mut buf = vec![0u8; 256 * 1024];
-    let mut downloaded = 0u64;
-    let mut header = [0u8; 2];
-    let mut header_len = 0usize;
-
-    let write_res = (|| -> Result<(), String> {
+        let mut file = options.open(path).map_err(crate::io_error)?;
+        let mut header = [0; 2];
+        file.read_exact(&mut header).map_err(crate::io_error)?;
+        if header != *b"MZ" || file.metadata().map_err(crate::io_error)?.len() != self.size {
+            return Err("安装包格式或大小不符".into());
+        }
+        let mut hash = Sha256::new();
+        hash.update(header);
+        let mut buf = vec![0; 256 * 1024];
         loop {
-            let n = resp.read(&mut buf).map_err(|e| format!("读取下载流失败：{e}"))?;
+            let n = file.read(&mut buf).map_err(crate::io_error)?;
             if n == 0 {
                 break;
             }
-            if header_len < 2 {
-                let take = (2 - header_len).min(n);
-                header[header_len..header_len + take].copy_from_slice(&buf[..take]);
-                header_len += take;
-            }
-            downloaded = downloaded
-                .checked_add(n as u64)
-                .ok_or("安装包体积溢出")?;
-            if downloaded > MAX_INSTALLER_BYTES {
-                return Err("安装包体积超过安全上限，已中止".into());
-            }
-            file.write_all(&buf[..n])
-                .map_err(|e| format!("写入安装包失败：{e}"))?;
-            on_progress(downloaded, total)?;
+            hash.update(&buf[..n]);
         }
-        file.sync_all().map_err(|e| format!("刷新安装包失败：{e}"))?;
-        if downloaded < 1024 || header != *b"MZ" {
-            return Err("下载的文件不是有效的 Windows 安装程序".into());
+        if hash.finalize().as_slice() != self.sha256 {
+            return Err("安装包 SHA-256 校验失败，已停止更新".into());
         }
-        Ok(())
-    })();
-
-    if let Err(err) = write_res {
-        let _ = fs::remove_dir_all(&dir);
-        return Err(err);
+        Ok(VerifiedInstaller {
+            path: path.into(),
+            _file: file,
+        })
     }
-    Ok(dest)
 }
 
-pub fn spawn_installer(installer_exe: &Path, args: &[String]) -> Result<(), String> {
-    crate::guard_path(installer_exe)?;
-    let mut cmd = Command::new(installer_exe);
-    for arg in args {
-        cmd.arg(arg);
+impl UpdateInfo {
+    pub fn download(
+        &self,
+        data: &Path,
+        mut progress: impl FnMut(u8) -> Result<(), String>,
+    ) -> Result<VerifiedInstaller, String> {
+        let asset = self.installer.as_ref().ok_or("安装包尚未发布")?;
+        let dir = data.join("updates");
+        let dest = dir.join("Flowstrap-setup.exe");
+        crate::guard_path(&dest)?;
+        progress(0)?;
+        // Bounded cache: even a retry after an interrupted handoff needs a
+        // fresh match against the release metadata before it can run.
+        if let Ok(verified) = asset.verify(&dest) {
+            return Ok(verified);
+        }
+        fs::create_dir_all(&dir).map_err(crate::io_error)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(&dir).map_err(crate::io_error)?;
+        let client = http_client(&self.current_version, Duration::from_secs(300))?;
+        let mut resp = client
+            .get(&asset.url)
+            .send()
+            .and_then(|r| r.error_for_status())
+            .map_err(|e| format!("下载安装包失败：{}", e.without_url()))?;
+        if resp.content_length().is_some_and(|len| len != asset.size) {
+            return Err("安装包大小不符".into());
+        }
+        let mut buf = vec![0; 256 * 1024];
+        let mut downloaded = 0;
+        loop {
+            let n = resp.read(&mut buf).map_err(crate::io_error)?;
+            if n == 0 {
+                break;
+            }
+            downloaded += n as u64;
+            if downloaded > asset.size {
+                return Err("安装包超出预期大小".into());
+            }
+            tmp.write_all(&buf[..n]).map_err(crate::io_error)?;
+            progress((downloaded * 100 / asset.size) as u8)?;
+        }
+        if downloaded != asset.size {
+            return Err("安装包下载不完整".into());
+        }
+        tmp.as_file().sync_all().map_err(crate::io_error)?;
+        drop(
+            tmp.persist(&dest)
+                .map_err(|e| format!("保存安装包失败：{e}"))?,
+        );
+        asset.verify(&dest)
     }
-    cmd.spawn()
-        .map_err(|e| format!("无法启动新版安装程序：{e}"))?;
-    Ok(())
+}
+
+impl VerifiedInstaller {
+    pub fn command(&self) -> Result<Command, String> {
+        crate::guard_path(&self.path)?;
+        Ok(Command::new(&self.path))
+    }
+
+    pub fn launch_update(&self, restart: bool) -> Result<(), String> {
+        let mut cmd = self.command()?;
+        cmd.args(["/S", "/UPDATE"]);
+        if restart {
+            cmd.arg("/R");
+        }
+        cmd.spawn().map_err(|e| format!("无法启动更新程序：{e}"))?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -374,11 +345,8 @@ mod tests {
     fn sample_release(tag: &str, prerelease: bool, draft: bool) -> GithubRelease {
         GithubRelease {
             tag_name: tag.into(),
-            html_url: format!("https://github.com/Flowstrap/Flowstrap/releases/tag/{tag}"),
             draft,
             prerelease,
-            published_at: None,
-            body: None,
             assets: vec![],
         }
     }
@@ -432,21 +400,88 @@ mod tests {
         ));
     }
 
+    #[cfg(target_arch = "x86_64")]
     #[test]
-    fn installer_asset_picker_prefers_x64_setup_exe() {
-        let assets = vec![
-            GithubAsset {
-                name: "Flowstrap_0.2.0_portable.zip".into(),
-                browser_download_url: "https://github.com/Flowstrap/Flowstrap/releases/download/v0.2.0/Flowstrap_0.2.0_portable.zip".into(),
-                size: 100,
-            },
-            GithubAsset {
-                name: "Flowstrap_0.2.0_x64-setup.exe".into(),
-                browser_download_url: "https://github.com/Flowstrap/Flowstrap/releases/download/v0.2.0/Flowstrap_0.2.0_x64-setup.exe".into(),
-                size: 200,
-            },
+    fn release_must_have_a_matching_setup_and_digest() {
+        let mut r = sample_release("v0.2.0", false, false);
+        let pick =
+            |r: &GithubRelease| pick_installer_asset(r, |_| panic!("unexpected checksum fetch"));
+        assert!(pick(&r).unwrap().is_none());
+        let asset = |name: &str| GithubAsset {
+            name: name.into(),
+            browser_download_url: format!("{ASSET_BASE}/v0.2.0/{name}"),
+            size: 8192,
+            digest: Some(format!("sha256:{}", "ab".repeat(32))),
+        };
+        let name = "Flowstrap_0.2.0_x64-setup.exe";
+        r.assets = vec![
+            asset("other.exe"),
+            asset("Flowstrap_0.2.0_arm64-setup.exe"),
+            asset(name),
         ];
-        let picked = pick_installer_asset(&assets).unwrap();
-        assert_eq!(picked.name, "Flowstrap_0.2.0_x64-setup.exe");
+        r.assets[2].browser_download_url =
+            format!("https://github.com/other/repo/releases/download/v0.2.0/{name}");
+        assert!(pick(&r).unwrap().is_none());
+        r.assets[2] = asset(name);
+        assert_eq!(pick(&r).unwrap().unwrap().name, name);
+        r.assets[2].digest = Some("sha256:abc".into());
+        assert!(pick(&r).is_err());
+        r.assets[2].digest = None;
+        assert!(pick(&r).unwrap().is_none());
+        r.assets.push(asset("SHA256SUMS.txt"));
+        let sums = format!("\u{feff}{}  {name}\r\n", "df".repeat(32));
+        assert_eq!(
+            pick_installer_asset(&r, |_| Ok(sums.clone()))
+                .unwrap()
+                .unwrap()
+                .sha256,
+            [0xdf; 32]
+        );
+        assert!(checksum(&sums.repeat(2), name).is_none());
+        assert!(!is_newer("v1.0.0.9", "0.1.0"));
+        assert!(!is_newer("0.1.2+123", "0.1.2"));
+    }
+
+    #[test]
+    fn cached_setup_is_verified_and_locked_before_handoff() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("updates").join("Flowstrap-setup.exe");
+        fs::create_dir(path.parent().unwrap()).unwrap();
+        let mut data = vec![0; 4096];
+        data[..2].copy_from_slice(b"MZ");
+        let asset = InstallerAsset {
+            name: "test.exe".into(),
+            size: data.len() as u64,
+            url: String::new(),
+            sha256: Sha256::digest(&data).into(),
+        };
+        fs::write(&path, &data).unwrap();
+        let info = UpdateInfo {
+            current_version: "0.1.0".into(),
+            latest_version: "0.2.0".into(),
+            update_available: true,
+            installer: Some(asset),
+        };
+        let verified = info.download(dir.path(), |_| Ok(())).unwrap();
+        assert_eq!(verified.command().unwrap().get_program(), path.as_os_str());
+        #[cfg(windows)]
+        assert!(fs::write(&path, b"other").is_err());
+        drop(verified);
+        let asset = info.installer.unwrap();
+        data[2048] = 9;
+        fs::write(&path, &data).unwrap();
+        assert!(asset.verify(&path).is_err());
+        fs::write(&path, &data[..2048]).unwrap();
+        assert!(asset.verify(&path).is_err());
+    }
+
+    #[test]
+    #[ignore = "downloads a real release into a temporary directory, never executes it"]
+    fn verify_published_installer_without_running_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let info = check_latest("0.0.0").unwrap();
+        let staged = info.download(dir.path(), |_| Ok(())).unwrap();
+        assert!(staged.path.starts_with(dir.path()));
+        println!("Verified {}", info.installer.unwrap().name);
     }
 }

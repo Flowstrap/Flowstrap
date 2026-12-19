@@ -54,11 +54,7 @@ async function connect() {
     const progress = new Channel();
     progress.onmessage = update => api.setProgress(update);
     try {
-      await invoke('installer_download_latest', {
-        downloadUrl: event.detail.downloadUrl,
-        assetName: event.detail.assetName,
-        progress
-      });
+      await invoke('installer_download_latest', { progress });
     } catch (error) { api.fail(message(error)); }
     finally { progress.onmessage = () => {}; }
   });

@@ -111,6 +111,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
   let activityLabel = '';
   let clientStatus = { playerRunning: false, studioRunning: false };
   let launching = false;
+  let updatingPlayer = false;
   let demoTimer = null;
   let launchReady = false;
   let cancelRequested = false;
@@ -221,23 +222,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
         showSnackbar(payload.text || '已完成', payload.icon || 'checkCircle');
       });
       await listen('flowstrap:launch-result', event => finishLaunch(event.payload || {}));
-      await listen('flowstrap:update-result', event => {
-        setUpdateButtonsDisabled(false);
-        const payload = event.payload || {};
-        if (payload.channel !== state.deployment.channel) return;
-        if (Boolean(payload.localVersion) !== (selectedInstallation()?.player === 'installed')) return;
-        state.lastUpdateInfo = payload;
-        renderDeploymentStatus();
-        showSnackbar(payload.message || '已完成版本检查', payload.updateAvailable ? 'cloud' : 'checkCircle');
-      });
-      await listen('flowstrap:update-error', event => {
-        setUpdateButtonsDisabled(false);
-        if (event.payload?.channel !== state.deployment.channel) return;
-        const msg = event.payload?.message || '更新检查失败';
-        state.lastUpdateInfo = { channel: event.payload.channel, message: msg };
-        renderDeploymentStatus();
-        showSnackbar(msg, 'alert');
-      });
+      await listen('flowstrap:update-result', event => finishPlayerUpdate(event.payload, true));
+      await listen('flowstrap:update-error', event => finishPlayerUpdate(event.payload, false));
       await listen('flowstrap:allowlist-updated', event => {
         const payload = event.payload || {};
         state.playerAllowedFlags = Array.isArray(payload.flags) && payload.flags.length ? payload.flags : [...FALLBACK_ALLOWED_FLAGS];
@@ -248,11 +234,13 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
         updateKPIs();
       });
       await listen('flowstrap:app-update-progress', event => {
-        const pct = event.payload?.percent;
-        const btn = document.getElementById('installAppUpdateBtn');
-        if (btn && typeof pct === 'number') {
-          btn.textContent = pct >= 100 ? '正在启动安装程序…' : `正在下载 ${pct}%`;
-        }
+        const { percent, version } = event.payload;
+        if (!appUpdateBusy || !Number.isFinite(percent)) return;
+        const bar = document.getElementById('appUpdateProgress');
+        bar.hidden = false;
+        bar.value = percent;
+        document.getElementById('appUpdateStatusLine').textContent = percent >= 100
+          ? `正在校验 v${version} 安装包` : `正在下载 v${version} · ${percent}%`;
       });
       await listen('flowstrap:recent-games-updated', event => {
         const payload = event.payload || {};
@@ -344,11 +332,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
         await tauri.call('stop_launch');
         return true;
       }
-      if (event === 'checkUpdate') {
-        setUpdateButtonsDisabled(true);
-        showSnackbar('正在检查 Player 版本…', 'cloud');
-        return await tauri.call('check_update', { channel: payload });
-      }
+      if (event === 'checkUpdate') return await updatePlayer(payload);
       if (event === 'clearHistory') {
         await tauri.call('clear_history');
         state.recentGames = [];
@@ -387,7 +371,9 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
       }
       throw new Error(`未知操作：${event}`);
     } catch (error) {
-      if (event === 'checkUpdate') setUpdateButtonsDisabled(false);
+      if (event === 'checkUpdate' && updatingPlayer) {
+        return finishPlayerUpdate({ channel: payload, message: error?.message || String(error) }, false);
+      }
       if (event === 'stopLaunch') {
         splash.cancelFailed(error?.message || error);
         return null;
@@ -803,18 +789,16 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     const installation = selectedInstallation();
     const status = { installed: 'Player 已安装', missing: 'Player 未安装', damaged: 'Player 文件损坏' };
     const player = status[installation?.player] || (isTauri ? '正在检测客户端' : '网页预览模式');
-    const action = installation?.player === 'missing' ? ' · 启动时安装' :
-      installation?.player === 'damaged' ? ' · 启动时修复' : '';
     const studio = installation?.studio === 'installed' ? ' · Studio 已安装' :
       installation?.studio === 'damaged' ? ' · Studio 待修复' : '';
-    if (pill) pill.textContent = player + action;
-    if (heroBadge) heroBadge.textContent = player + action + studio;
+    if (pill) pill.textContent = player;
+    if (heroBadge) heroBadge.textContent = player + studio;
 
     const updateLine = document.getElementById('updateStatusLine');
     const last = state.lastUpdateInfo?.channel === channel ? state.lastUpdateInfo.message : null;
     if (updateLine) updateLine.textContent = last || (installation?.player === 'damaged'
-      ? '下次启动会自动修复客户端并重新验证数字签名。'
-      : '尚未检查更新，点击右上角按钮获取最新版本信息');
+      ? '检查更新时会自动修复客户端并验证数字签名。'
+      : '检查后自动安装或更新，不会启动游戏。');
   }
 
   function validateDiscordAppIdUI() {
@@ -885,11 +869,11 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 
     if (state.desktopReady !== false) {
       const clientLabel = clientStatus.studioRunning ? 'Studio 运行中' : clientStatus.playerRunning ? 'Player 运行中' : '';
-      const status = activityLabel || clientLabel || (launching ? '启动中' : isTauri ? (state.desktopReady ? '就绪' : '正在连接') : '网页预览');
+      const status = activityLabel || clientLabel || (updatingPlayer ? '更新中' : launching ? '启动中' : isTauri ? (state.desktopReady ? '就绪' : '正在连接') : '网页预览');
       const pill = document.getElementById('topChannelText');
       pill.textContent = `${state.deployment.channel} · ${status}`;
       pill.title = pill.textContent;
-      document.getElementById('heroTitle').textContent = launching ? '正在启动' : activityLabel ? '正在游玩' : clientStatus.studioRunning ? 'Roblox Studio 运行中' : clientStatus.playerRunning ? 'Roblox 正在运行' : state.desktopReady ? 'Flowstrap 已就绪' : 'Flowstrap';
+      document.getElementById('heroTitle').textContent = updatingPlayer ? '正在更新 Player' : launching ? '正在启动' : activityLabel ? '正在游玩' : clientStatus.studioRunning ? 'Roblox Studio 运行中' : clientStatus.playerRunning ? 'Roblox 正在运行' : state.desktopReady ? 'Flowstrap 已就绪' : 'Flowstrap';
     }
     document.querySelector('#splashPreviewBox .launch-sub').textContent = `更新渠道 · ${state.deployment.channel}`;
     renderDeploymentStatus();
@@ -1138,6 +1122,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     document.getElementById('discordAppId').value = state.integrations.discordAppId;
     applyIntegrationCapabilities();
     setSwitchState(document.getElementById('swActivityTracking'), state.integrations.activityTracking);
+    document.getElementById('hudTrackingGuide').hidden = state.integrations.activityTracking;
     setSwitchState(document.getElementById('swServerLocation'), state.integrations.serverLocation);
     setSwitchState(document.getElementById('swDiscordRpc'), state.integrations.discordRpc);
     setSwitchState(document.getElementById('swDiscordJoin'), state.integrations.discordJoin);
@@ -1165,6 +1150,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 
   function setLaunching(value) {
     launching = value;
+    setUpdateButtonsDisabled(value);
     launchReady = false;
     cancelRequested = false;
     for (const id of ['heroLaunchBtn', 'heroSplitToggle', 'saveAndLaunchBtn', 'resetConfigBtn']) {
@@ -1173,8 +1159,44 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     updateKPIs();
   }
 
+  async function updatePlayer(channel) {
+    if (launching || splash.active) return;
+    if (clientStatus.playerRunning) return showSnackbar('请先关闭 Roblox Player，再重试', 'alert');
+    updatingPlayer = true;
+    setLaunching(true);
+    const opening = splash.begin('update');
+    splash.progress({ pct: 1, title: '正在检查 Player 版本', sub: `更新渠道 · ${channel}`, logLine: `检查 Player 更新 · ${channel}` });
+    await opening;
+    if (cancelRequested) return finishPlayerUpdate({ channel, message: '更新已取消' }, false);
+    await tauri.call('check_update', { channel });
+    if (!updatingPlayer) return;
+    launchReady = true;
+    if (cancelRequested) void runOperation('stopLaunch');
+  }
+
+  function finishPlayerUpdate(payload, success) {
+    if (!updatingPlayer) return;
+    updatingPlayer = false;
+    const { channel, message } = payload;
+    const cancelled = !success && message === '更新已取消';
+    if (channel === state.deployment.channel) {
+      // The one-second disk watcher may still be reporting the old installation.
+      const installation = selectedInstallation();
+      if (success && installation) installation.player = 'installed';
+      state.lastUpdateInfo = payload;
+    }
+    setLaunching(false);
+    splash.finish({ success, cancelled, title: success ? 'Player 已就绪' : cancelled ? '更新已取消' : '更新失败', sub: message });
+    if (success) {
+      showSnackbar(message, 'checkCircle');
+      void tauri.call('scan_cache').then(items => {
+        if (items) window.FlowstrapAPI.setCacheItems(items);
+      }).catch(() => {});
+    }
+  }
+
   function finishLaunch({ started, error, warnings = [], mode, demo = false }) {
-    if (!launching) return;
+    if (!launching || updatingPlayer) return;
     clearInterval(demoTimer);
     demoTimer = null;
     if (!demo && mode !== 'studio') clearUpdateInfo();
@@ -1183,7 +1205,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     const cancelled = error === '启动流程已取消';
     const title = demo ? '预览完成' : started ? `${client} 已启动` : cancelled ? '启动已取消' : '启动失败';
     const sub = demo ? '未启动客户端' : started ? warnings.join('；') || '已检测到客户端进程' : error || '未能启动客户端';
-    splash.finish({ started, cancelled, title, sub });
+    splash.finish({ success: started, cancelled, title, sub });
     if (started && !demo && isTauri) void tauri.call('scan_cache').then(items => {
       if (items) window.FlowstrapAPI.setCacheItems(items);
     }).catch(() => {});
@@ -1334,81 +1356,67 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     void syncMaximizeButton().catch(reportError);
   }
 
-  let latestAppUpdate = null;
   let appUpdateBusy = false;
-  document.getElementById('appVersionPill').textContent = `v${appVersion}`;
+  let retryTimer;
+  let retryDelay = 60_000;
+  const appCheck = document.getElementById('checkAppUpdateBtn');
+  const appRestart = document.getElementById('installAppUpdateBtn');
+  const appStatus = document.getElementById('appUpdateStatusLine');
+  const appPill = document.getElementById('appVersionPill');
+  appPill.textContent = `v${appVersion}`;
+
+  function retryAppUpdate() {
+    retryTimer = setTimeout(() => void checkAppUpdate(true), retryDelay);
+    retryDelay = Math.min(15 * 60_000, retryDelay * 2);
+  }
 
   async function checkAppUpdate(silent = false) {
-    if (appUpdateBusy) return;
-    const statusEl = document.getElementById('appUpdateStatusLine');
-    const pillEl = document.getElementById('appVersionPill');
-    const checkBtn = document.getElementById('checkAppUpdateBtn');
-    const installBtn = document.getElementById('installAppUpdateBtn');
-    if (!isTauri) {
-      if (!silent) showSnackbar('请在 Windows 桌面版中检查 GitHub 更新', 'alert');
+    if (appUpdateBusy || !appRestart.hidden) return;
+    if (!isTauri || !state.desktopReady) {
+      if (!silent) showSnackbar('请在 Flowstrap 桌面版中检查更新', 'alert');
       return;
     }
-    appUpdateBusy = true;
-    if (checkBtn) checkBtn.disabled = true;
-    if (!silent && statusEl) statusEl.textContent = '正在连接 GitHub 检查最新版本…';
+    clearTimeout(retryTimer);
+    appUpdateBusy = appCheck.disabled = true;
+    appStatus.textContent = '正在检查启动器更新…';
     try {
-      const info = await tauri.call('check_app_update');
-      latestAppUpdate = info;
-      if (pillEl && info?.currentVersion) pillEl.textContent = `v${info.currentVersion}`;
-      if (info?.updateAvailable) {
-        if (statusEl) {
-          statusEl.textContent = info.downloadUrl
-            ? `发现新版本 v${info.latestVersion}（当前 v${info.currentVersion}），点击「下载并更新」自动获取最新安装包`
-            : `发现新版本 v${info.latestVersion}，请前往 GitHub Releases 手动下载`;
-        }
-        if (installBtn) {
-          installBtn.hidden = !info.downloadUrl;
-          installBtn.disabled = false;
-        }
-        showSnackbar(`发现 Flowstrap 新版本 v${info.latestVersion}，可在「渠道与缓存」中更新`, 'cloud');
-      } else {
-        if (statusEl) statusEl.textContent = `已是最新版本（v${info?.currentVersion || appVersion}）`;
-        if (installBtn) installBtn.hidden = true;
+      // Rust selects the release and keeps the verified installer until exit.
+      const { release, staged, managed } = await tauri.call('check_app_update');
+      appPill.textContent = `v${release.currentVersion}`;
+      if (staged) {
+        appStatus.textContent = `v${release.latestVersion} 已就绪，退出 Flowstrap 时自动安装。`;
+        appCheck.hidden = true;
+        appRestart.hidden = false;
+        if (!launching) showSnackbar(appStatus.textContent, 'checkCircle');
+      } else if (!release.updateAvailable) {
+        appStatus.textContent = '已是最新版本。下次打开时自动检查。';
         if (!silent) showSnackbar('Flowstrap 已是最新版本', 'checkCircle');
+        retryDelay = 60_000;
+      } else if (!managed) {
+        appStatus.textContent = `发现 v${release.latestVersion}。当前副本未登记安装，不会自动替换。`;
+      } else {
+        appStatus.textContent = `v${release.latestVersion} 安装包尚未就绪，稍后自动重试。`;
+        retryAppUpdate();
       }
     } catch (error) {
-      const msg = error?.message || String(error);
-      if (!silent) {
-        if (statusEl) statusEl.textContent = `检查失败：${msg}`;
-        showSnackbar(`检查启动器更新失败：${msg}`, 'alert');
-      }
+      appStatus.textContent = `启动器更新失败，稍后自动重试：${error?.message || error}`;
+      if (!silent) showSnackbar(appStatus.textContent, 'alert');
+      retryAppUpdate();
     } finally {
-      appUpdateBusy = false;
-      if (checkBtn) checkBtn.disabled = false;
+      document.getElementById('appUpdateProgress').hidden = true;
+      appUpdateBusy = appCheck.disabled = false;
     }
   }
 
   async function installAppUpdate() {
-    if (appUpdateBusy || !latestAppUpdate?.downloadUrl) return;
-    const installBtn = document.getElementById('installAppUpdateBtn');
-    const checkBtn = document.getElementById('checkAppUpdateBtn');
-    const statusEl = document.getElementById('appUpdateStatusLine');
-    appUpdateBusy = true;
-    if (installBtn) { installBtn.disabled = true; installBtn.textContent = '正在下载…'; }
-    if (checkBtn) checkBtn.disabled = true;
-    if (statusEl) statusEl.textContent = `正在从 GitHub 下载 v${latestAppUpdate.latestVersion} 安装包…`;
+    if (appUpdateBusy || appRestart.hidden || launching || splash.active) return;
+    if (state.dirty) return showSnackbar('请先保存设置，再重启更新', 'alert');
+    appUpdateBusy = appRestart.disabled = true;
     try {
-      await tauri.call('install_app_update', {
-        downloadUrl: latestAppUpdate.downloadUrl,
-        assetName: latestAppUpdate.assetName || `Flowstrap_${latestAppUpdate.latestVersion}_x64-setup.exe`
-      });
+      await tauri.call('restart_for_update');
     } catch (error) {
-      const msg = error?.message || String(error);
-      if (statusEl) statusEl.textContent = `下载失败：${msg}`;
-      showSnackbar(`下载更新失败：${msg}`, 'alert');
-      if (installBtn) {
-        installBtn.disabled = false;
-        installBtn.innerHTML = `<span class="ico sm" slot="icon" data-ico="download"></span>下载并更新`;
-        if (window.FlowstrapIcons) window.FlowstrapIcons.hydrate(installBtn);
-      }
-    } finally {
-      appUpdateBusy = false;
-      if (checkBtn) checkBtn.disabled = false;
+      appUpdateBusy = appRestart.disabled = false;
+      showSnackbar(error?.message || String(error), 'alert');
     }
   }
 
@@ -1453,8 +1461,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     document.getElementById('menuDemoLaunch').addEventListener('click', runDemoLaunchPreview);
     document.getElementById('previewSplashBtn').addEventListener('click', runDemoLaunchPreview);
     document.getElementById('checkUpdatePageBtn').addEventListener('click', () => void runOperation('checkUpdate', state.deployment.channel));
-    document.getElementById('checkAppUpdateBtn')?.addEventListener('click', () => void checkAppUpdate(false));
-    document.getElementById('installAppUpdateBtn')?.addEventListener('click', () => void installAppUpdate());
+    appCheck.addEventListener('click', () => void checkAppUpdate(false));
+    appRestart.addEventListener('click', () => void installAppUpdate());
 
     // Quick Place ID Join & Pin
     const placeInput = document.getElementById('quickPlaceInput');
@@ -1485,6 +1493,11 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     });
 
     // Integrations switches
+    document.getElementById('hudTrackingGuide').addEventListener('click', () => {
+      const control = document.getElementById('swActivityTracking');
+      control.scrollIntoView({ block: 'center' });
+      control.focus({ preventScroll: true });
+    });
     [['swActivityTracking', 'activityTracking'], ['swServerLocation', 'serverLocation'],
      ['swDiscordRpc', 'discordRpc'], ['swDiscordJoin', 'discordJoin'], ['swMultiInstance', 'multiInstance']]
       .forEach(([id, key]) => {

@@ -50,6 +50,7 @@ const PLAYER_ALLOWED_FLAGS: &[&str] = &[
 #[derive(Default)]
 pub struct RuntimeState {
     launch: Mutex<Phase>,
+    update: Mutex<Option<(app_update::UpdateInfo, app_update::VerifiedInstaller)>>,
     config: Mutex<()>,
     watcher: AtomicBool,
     tracking: Mutex<activity::Preferences>,
@@ -57,14 +58,25 @@ pub struct RuntimeState {
 }
 
 #[derive(Default, PartialEq, Debug, Clone, Copy)]
-enum Phase { #[default] Idle, Preparing, Cancelled, Submitted }
+enum Phase { #[default] Idle, Preparing, Cancelled, Submitted, Updating, UpdateCancelled, Publishing, Restarting }
 
 impl Phase {
     fn begin(&mut self) -> Result<(),String> {
-        if *self!=Self::Idle {return Err("已有启动任务正在执行".into());}
+        if *self!=Self::Idle {return Err("正在启动或更新，请稍后重试".into());}
         *self=Self::Preparing; Ok(())
     }
+    fn begin_update(&mut self) -> Result<(), String> {
+        if *self != Self::Idle { return Err("正在启动或更新，请稍后重试".into()); }
+        *self = Self::Updating;
+        Ok(())
+    }
+    fn publish_update(&mut self) -> Result<(), String> {
+        if *self != Self::Updating { return Err("更新已取消".into()); }
+        *self = Self::Publishing;
+        Ok(())
+    }
     fn cancel(&mut self)->Result<(),String> {
+        if *self == Self::Updating { *self = Self::UpdateCancelled; return Ok(()); }
         if *self!=Self::Preparing {return Err("已提交或没有等待中的启动任务，不能取消".into());}
         *self=Self::Cancelled; Ok(())
     }
@@ -340,7 +352,7 @@ fn begin_launch(state:State<'_,RuntimeState>)->Result<(),String>{lock(&state.lau
 #[tauri::command]
 fn abort_launch(state:State<'_,RuntimeState>)->Result<(),String>{
     let mut phase=lock(&state.launch);
-    if *phase==Phase::Submitted {return Err("客户端已提交，不能撤销".into());}
+    if !matches!(*phase, Phase::Preparing | Phase::Cancelled) {return Err("没有可撤销的启动任务".into());}
     *phase=Phase::Idle;
     Ok(())
 }
@@ -351,8 +363,15 @@ fn stop_launch(state:State<'_,RuntimeState>)->Result<(),String>{lock(&state.laun
 #[tauri::command]
 fn check_update(app: AppHandle, channel: String) -> Result<(), String> {
     let channel = normalize_channel(&channel)?;
-    thread::spawn(move || {
-        let result = check_update_internal(&app, &channel);
+    let handle = app.clone();
+    lock(&handle.state::<RuntimeState>().launch).begin_update()?;
+    thread::Builder::new().spawn(move || {
+        let state = app.state::<RuntimeState>();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _files = state.files.try_lock().map_err(|_| "正在操作客户端文件，请稍后重试")?;
+            tauri::async_runtime::block_on(check_update_internal(&app, &channel))
+        })).unwrap_or_else(|_| Err("客户端更新意外中断，请重试".into()));
+        *lock(&state.launch) = Phase::Idle;
         match result {
             Ok(update) => {
                 let _ = app.emit("flowstrap:update-result", update);
@@ -361,7 +380,10 @@ fn check_update(app: AppHandle, channel: String) -> Result<(), String> {
                 let _ = app.emit("flowstrap:update-error", json!({ "channel": channel, "message": error }));
             }
         }
-    });
+    }).map_err(|e| {
+        *lock(&handle.state::<RuntimeState>().launch) = Phase::Idle;
+        io_error(e)
+    })?;
     Ok(())
 }
 
@@ -424,38 +446,62 @@ fn validate_fast_flags(app: AppHandle, mode: String, flags: Value) -> Result<Fla
 
 
 #[tauri::command]
-async fn check_app_update(app: AppHandle) -> Result<app_update::UpdateInfo, String> {
-    let current = app.package_info().version.to_string();
-    tauri::async_runtime::spawn_blocking(move || app_update::check_latest(&current))
-        .await
-        .map_err(|_| "检查启动器更新任务意外中断".to_string())?
+async fn check_app_update(app: AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<RuntimeState>();
+        let mut pending = state.update.try_lock().map_err(|_| "正在检查启动器更新")?;
+        if let Some((info, _)) = pending.as_ref() {
+            return Ok(json!({"release": info, "staged": true, "managed": true}));
+        }
+        let info = app_update::check_latest(&app.package_info().version.to_string())?;
+        #[cfg(windows)]
+        let managed = installer::managed_launcher()?;
+        #[cfg(not(windows))]
+        let managed = false;
+        if managed && info.installer.is_some() {
+            let mut last = None;
+            let verified = info.download(&data_dir(&app)?, |percent| {
+                if last.replace(percent) != Some(percent) {
+                    let _ = app.emit_to("main", "flowstrap:app-update-progress",
+                        json!({"percent": percent, "version": info.latest_version}));
+                }
+                Ok(())
+            })?;
+            *pending = Some((info.clone(), verified));
+        }
+        Ok(json!({"release": info, "staged": pending.is_some(), "managed": managed}))
+    }).await.map_err(|_| "启动器更新意外中断".to_string())?
+}
+
+fn apply_pending_update(app: &AppHandle, restart: bool) -> Result<(), String> {
+    let state = app.state::<RuntimeState>();
+    // Never block shutdown on a network request or run a partial download.
+    let mut pending = state.update.try_lock().map_err(|_| "安装包尚未就绪")?;
+    let Some((_, setup)) = pending.as_ref() else {
+        return if restart { Err("安装包尚未就绪".into()) } else { Ok(()) };
+    };
+    let _files = state.files.try_lock().map_err(|_| "正在操作客户端文件，请稍后重试")?;
+    let mut phase = lock(&state.launch);
+    if *phase != Phase::Idle { return Err("请等待当前任务完成".into()); }
+    #[cfg(windows)] {
+        if !installer::managed_launcher()? { return Err("安装目录已变更，请重新检查更新".into()); }
+        if activity::running("flowstrap.exe")?.iter().any(|id| *id != std::process::id()) {
+            return Err("请先关闭其他 Flowstrap 窗口".into());
+        }
+        if restart && (overlay::capture_busy(app) || !activity::running(Target::Player.exe())?.is_empty()
+            || !activity::running(Target::Studio.exe())?.is_empty()) {
+            return Err("请先结束录制并关闭 Roblox 和 Studio".into());
+        }
+    }
+    setup.launch_update(restart)?;
+    *pending = None;
+    *phase = Phase::Restarting;
+    Ok(())
 }
 
 #[tauri::command]
-async fn install_app_update(
-    app: AppHandle,
-    download_url: String,
-    asset_name: String,
-) -> Result<(), String> {
-    let current = app.package_info().version.to_string();
-    let handle = app.clone();
-    let exe_path = tauri::async_runtime::spawn_blocking(move || {
-        app_update::download_installer(&current, &download_url, &asset_name, |downloaded, total| {
-            let percent = total
-                .filter(|&t| t > 0)
-                .map(|t| ((downloaded.saturating_mul(100)) / t).min(100) as u8)
-                .unwrap_or(0);
-            let _ = handle.emit(
-                "flowstrap:app-update-progress",
-                json!({ "percent": percent, "downloaded": downloaded, "total": total }),
-            );
-            Ok(())
-        })
-    })
-    .await
-    .map_err(|_| "下载新版安装包任务意外中断".to_string())??;
-
-    app_update::spawn_installer(&exe_path, &[])?;
+fn restart_for_update(app: AppHandle) -> Result<(), String> {
+    apply_pending_update(&app, true)?;
     app.exit(0);
     Ok(())
 }
@@ -498,7 +544,7 @@ pub fn run() {
             game_fonts::read_game_font,
             launch_window::set_launch_region,
             check_app_update,
-            install_app_update,
+            restart_for_update,
             load_backend_state,
             save_config,
             configure_activity,
@@ -540,8 +586,18 @@ pub fn run() {
             }
             handlers(invoke)
         })
-        .run(context)
-        .expect("error while running Flowstrap");
+        .build(context)
+        .expect("error while building Flowstrap")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                #[cfg(windows)]
+                overlay::stop_trace();
+                // Only a real exit, never an intercepted close, preview or minimize.
+                if let Err(error) = apply_pending_update(app, false) {
+                    eprintln!("Flowstrap 退出时未能更新：{error}");
+                }
+            }
+        });
 }
 
 fn watch_clients(app: AppHandle) {
@@ -703,7 +759,7 @@ fn local_exe(path:&Path)->bool {
 }
 
 pub(crate) fn progress(app:&AppHandle,pct:u8,title:&str,sub:&str)->Result<(),String>{
-    let cancellable = *lock(&app.state::<RuntimeState>().launch) == Phase::Preparing;
+    let cancellable = matches!(*lock(&app.state::<RuntimeState>().launch), Phase::Preparing | Phase::Updating);
     app.emit("flowstrap:launch-progress", LaunchProgress {
         visible: true, cancellable, pct, title: title.into(), sub: sub.into(),
         log_line: format!("{pct}% · {title} · {sub}"),
@@ -1139,10 +1195,10 @@ fn is_valid_flag_name(flag: &str) -> bool {
 }
 
 fn ensure_not_cancelled(app: &AppHandle) -> Result<(), String> {
-    if *lock(&app.state::<RuntimeState>().launch)==Phase::Cancelled {
-        Err("启动流程已取消".to_string())
-    } else {
-        Ok(())
+    match *lock(&app.state::<RuntimeState>().launch) {
+        Phase::Cancelled => Err("启动流程已取消".into()),
+        Phase::UpdateCancelled => Err("更新已取消".into()),
+        _ => Ok(()),
     }
 }
 

@@ -150,8 +150,8 @@ impl Signals {
     fn new() -> Self {
         Self {
             joining:Regex::new(r"\[FLog::Output\] ! Joining game '([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})' place ([1-9][0-9]{0,19}) at ([0-9.]+)").unwrap(),
-            relay:Regex::new(r"\[FLog::Network\] UDMUX Address = ([0-9.]+), Port = [0-9]+ \| RCC Server Address = ([0-9.]+),").unwrap(),
-            joined:Regex::new(r"\[FLog::Network\] serverId: ([0-9.]+)\|[0-9]+").unwrap(),
+            relay:Regex::new(r"^[^\[]*\[FLog::Network\] UDMUX Address = ([0-9.]+), Port = [0-9]+ \| RCC Server Address = ([0-9.]+),").unwrap(),
+            joined:Regex::new(r"^[^\[]*\[FLog::Network\] serverId: ([0-9.]+)\|[0-9]+").unwrap(),
             pending:None,
             clock:None,
             restricted:false,
@@ -336,6 +336,8 @@ fn record(app:&AppHandle,game:&RecentGame,new:bool)->Result<(),String>{
 struct Session {
     player: Option<u32>,
     metrics: overlay::Metrics,
+    #[cfg(windows)]
+    ping: overlay::ServerPing,
     notice_pending: Option<Instant>,
     job: String,
     announced: bool,
@@ -389,6 +391,8 @@ impl Session {
         Self {
             player, job, announced: false, entry, public_link, join_status: None,
             started, experience, location, metrics: Default::default(),
+            #[cfg(windows)]
+            ping: overlay::ServerPing::new(ip),
             notice_pending: player.map(|_| Instant::now()),
         }
     }
@@ -431,14 +435,18 @@ impl Session {
             publish(app, Some(&self.entry), if named { Change::Named } else { Change::Other });
         }
         self.metrics.expire(Utc::now().timestamp_millis());
+        #[cfg(windows)]
+        let metrics = self.ping.sample(app, self.player, self.metrics);
+        #[cfg(not(windows))]
+        let metrics = self.metrics;
         if changed || !self.announced {
             self.announced = true;
             overlay::room(app, self.player.map(|pid|overlay::Room {
                 pid, title:self.entry.title.clone(), region:self.entry.region.clone(), place_id:self.entry.id.clone(),
-                job_id:self.job.clone(), link:self.public_link.clone(), started:self.started, metrics:self.metrics,
+                job_id:self.job.clone(), link:self.public_link.clone(), started:self.started, metrics,
             }));
         } else if let Some(pid) = self.player {
-            overlay::update_metrics(app, pid, &self.job, self.metrics);
+            overlay::update_metrics(app, pid, &self.job, metrics);
         }
         // Resolve the title and optional location independently; one notice per confirmed join.
         if self.notice_pending.is_some_and(|since| {
@@ -578,6 +586,7 @@ mod tests {
         line(signals, second, &format!("[FLog::Output] ! Joining game '00000000-1111-2222-3333-444444444444' place {place} at 192.0.2.1"));
         line(signals, second, &format!("[FLog::GameJoinLoadTime] Report game_join_loadtime: placeid:{place}, join_time:13, universeid:{universe}, userid:1,"));
         assert!(line(signals, second, "[FLog::Network] serverId: 192.0.2.2|3000").is_none());
+        assert!(line(signals, second, "[FLog::Output] [FLog::Network] serverId: 192.0.2.1|3000").is_none());
         let Some(Signal::Join(game)) = line(signals, second, "[FLog::Network] serverId: 192.0.2.1|3000")
         else {
             panic!("expected a confirmed join");

@@ -61,6 +61,10 @@ LangString webview2AbortError 0 "请先安装 Microsoft Edge WebView2 运行时�
   ${IfNot} ${Errors}
     StrCpy $1 "$1 --run"
   ${EndIf}
+  ${GetOptions} $0 "/UPDATE" $2
+  ${IfNot} ${Errors}
+    StrCpy $1 "$1 --self-update"
+  ${EndIf}
   ClearErrors
   ExecWait '"$PLUGINSDIR\FlowstrapInstaller.exe" --flowstrap-${MODE} "$INSTDIR" $1' $2
   ${If} ${Errors}

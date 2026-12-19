@@ -71,6 +71,7 @@ enum Phase {
 struct Job {
     phase: Mutex<Phase>,
     launch: Mutex<Option<PathBuf>>,
+    update: Mutex<Option<crate::app_update::UpdateInfo>>,
 }
 
 impl Job {
@@ -110,11 +111,23 @@ struct Setup {
     version: String,
 }
 
+// Never silently install over a different copy, e.g. from a development build.
+pub(super) fn managed_launcher() -> Result<bool, String> {
+    let exe = std::env::current_exe().map_err(crate::io_error)?;
+    crate::guard_path(&exe)?;
+    Ok(registry::installed_path(HKCU)?.is_some_and(|dir| {
+        dir.join("flowstrap.exe")
+            .as_os_str()
+            .eq_ignore_ascii_case(exe.as_os_str())
+    }))
+}
+
 impl Setup {
     fn execute(
         &self,
         request: Request,
         job: &Job,
+        self_update: bool,
         send: impl Fn(Progress),
     ) -> Result<PathBuf, String> {
         if self.defaults.uninstall_only && matches!(request, Request::Install { .. }) {
@@ -123,6 +136,12 @@ impl Setup {
         let _lock = self.paths.acquire_lock()?;
         if registry::installed_path(HKCU)? != self.original {
             return Err("安装状态已改变，请重新打开安装程序".into());
+        }
+        if self_update
+            && (self.original.is_none()
+                || !crate::app_update::is_newer(&self.version, &registry::installed_version(HKCU)?))
+        {
+            return Err("已安装版本发生变化，已跳过更新".into());
         }
         if !crate::activity::running("flowstrap.exe")?.is_empty() {
             return Err("请先退出正在运行的 Flowstrap，再重试".into());
@@ -150,7 +169,7 @@ async fn installer_execute(
     let install = matches!(request, Request::Install { .. });
     let result = tauri::async_runtime::spawn_blocking(move || {
         let job = handle.state::<Job>();
-        handle.state::<Setup>().execute(request, &job, |p| {
+        handle.state::<Setup>().execute(request, &job, false, |p| {
             let _ = progress.send(p);
         })
     })
@@ -186,27 +205,30 @@ fn installer_launch(job: State<'_, Job>) -> Result<(), String> {
     Ok(())
 }
 
-
 #[tauri::command]
 async fn installer_check_update(
     setup: State<'_, Setup>,
+    job: State<'_, Job>,
 ) -> Result<crate::app_update::UpdateInfo, String> {
     let current = setup.version.clone();
-    tauri::async_runtime::spawn_blocking(move || crate::app_update::check_latest(&current))
-        .await
-        .map_err(|_| "检查最新版本任务意外中断".to_string())?
+    let update =
+        tauri::async_runtime::spawn_blocking(move || crate::app_update::check_latest(&current))
+            .await
+            .map_err(|_| "检查最新版本任务意外中断".to_string())??;
+    *crate::lock(&job.update) = Some(update.clone());
+    Ok(update)
 }
 
 #[tauri::command]
 async fn installer_download_latest(
     app: tauri::AppHandle,
-    download_url: String,
-    asset_name: String,
     progress: Channel<Progress>,
 ) -> Result<(), String> {
     let job = app.state::<Job>();
+    let update = crate::lock(&job.update)
+        .clone()
+        .ok_or("请先检查安装包版本")?;
     job.begin()?;
-    let current = app.state::<Setup>().version.clone();
     let handle = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let job = handle.state::<Job>();
@@ -215,31 +237,24 @@ async fn installer_download_latest(
             step_index: 0,
             cancellable: true,
         });
-        let exe = crate::app_update::download_installer(
-            &current,
-            &download_url,
-            &asset_name,
-            |downloaded, total| {
-                job.check(false)?;
-                let percent = total
-                    .filter(|&t| t > 0)
-                    .map(|t| 5 + ((downloaded.saturating_mul(88)) / t).min(88) as u8)
-                    .unwrap_or(50);
-                let _ = progress.send(Progress {
-                    percent,
-                    step_index: 0,
-                    cancellable: true,
-                });
-                Ok(())
-            },
-        )?;
+        let exe = update.download(&handle.state::<Setup>().paths.data, |pct| {
+            job.check(false)?;
+            let percent = 5 + (u16::from(pct) * 88 / 100) as u8;
+            let _ = progress.send(Progress {
+                percent,
+                step_index: 0,
+                cancellable: true,
+            });
+            Ok(())
+        })?;
         job.check(true)?;
         let _ = progress.send(Progress {
             percent: 98,
             step_index: 1,
             cancellable: false,
         });
-        crate::app_update::spawn_installer(&exe, &[])
+        exe.command()?.spawn().map_err(crate::io_error)?;
+        Ok(())
     })
     .await
     .unwrap_or_else(|_| Err("下载新版安装包任务意外中断，请重试".into()));
@@ -253,6 +268,7 @@ async fn installer_download_latest(
 pub(super) fn run(mut context: tauri::Context<tauri::Wry>, uninstall_only: bool) {
     let args: Vec<_> = std::env::args_os().skip(2).collect();
     let has = |flag: &str| args.iter().skip(1).any(|s| s == flag);
+    let self_update = !uninstall_only && has("--quiet") && has("--self-update");
     let setup = (|| -> Result<Setup, String> {
         let source = std::env::current_exe().map_err(crate::io_error)?;
         let paths = shell::Paths::current(&context.config().identifier)?;
@@ -262,12 +278,12 @@ pub(super) fn run(mut context: tauri::Context<tauri::Wry>, uninstall_only: bool)
             return Err("卸载程序与已登记的安装路径不一致，请重新打开完整安装包".into());
         }
         let mut options = paths.options(original.as_deref(), HKCU)?;
-        if let Some(path) = specified {
+        if let Some(path) = specified.filter(|_| !self_update) {
             if has("--quiet") || original.is_none() {
                 options.install_path = path;
             }
         }
-        if has("--no-shortcuts") {
+        if !self_update && has("--no-shortcuts") {
             options.desktop_shortcut = false;
             options.start_menu_shortcut = false;
         }
@@ -286,33 +302,33 @@ pub(super) fn run(mut context: tauri::Context<tauri::Wry>, uninstall_only: bool)
     })();
     if has("--quiet") {
         let result = setup.and_then(|setup| {
-            if !uninstall_only {
+            if self_update {
+                // The verified launcher package is already the chosen release.
+                // Let the old process release its executable; never kill it.
+                for _ in 0..100 {
+                    if crate::activity::running("flowstrap.exe")?.is_empty() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                }
+            } else if !uninstall_only {
                 if let Ok(info) = crate::app_update::check_latest(&setup.version) {
-                    if info.update_available {
-                        if let (Some(url), Some(name)) = (info.download_url, info.asset_name) {
-                            if let Ok(exe) = crate::app_update::download_installer(
-                                &setup.version,
-                                &url,
-                                &name,
-                                |_, _| Ok(()),
-                            ) {
-                                let mut cmd = Command::new(&exe);
-                                cmd.arg("/S");
-                                if has("--no-shortcuts") {
-                                    cmd.arg("/NS");
-                                }
-                                if has("--run") {
-                                    cmd.arg("/R");
-                                }
-                                if let Some(path) = args.first().filter(|p| !p.is_empty()) {
-                                    cmd.arg(format!("/D={}", path.to_string_lossy()));
-                                }
-                                let status = cmd
-                                    .status()
-                                    .map_err(|e| format!("无法运行新版安装程序：{e}"))?;
-                                std::process::exit(status.code().unwrap_or(1));
-                            }
+                    if let Ok(exe) = info.download(&setup.paths.data, |_| Ok(())) {
+                        let mut cmd = exe.command()?;
+                        cmd.arg("/S");
+                        if has("--no-shortcuts") {
+                            cmd.arg("/NS");
                         }
+                        if has("--run") {
+                            cmd.arg("/R");
+                        }
+                        if let Some(path) = args.first().filter(|p| !p.is_empty()) {
+                            cmd.arg(format!("/D={}", path.to_string_lossy()));
+                        }
+                        let status = cmd
+                            .status()
+                            .map_err(|e| format!("无法运行新版安装程序：{e}"))?;
+                        std::process::exit(status.code().unwrap_or(1));
                     }
                 }
             }
@@ -330,12 +346,17 @@ pub(super) fn run(mut context: tauri::Context<tauri::Wry>, uninstall_only: bool)
             };
             let job = Job::default();
             job.begin()?;
-            let dir = setup.execute(request, &job, |_| {})?;
+            let dir = setup.execute(request, &job, self_update, |_| {})?;
             if !uninstall_only && has("--run") {
                 launch(&dir)?;
             }
             Ok(())
         });
+        if self_update && has("--run") {
+            if let Err(error) = &result {
+                shell::fatal(error);
+            }
+        }
         std::process::exit(i32::from(result.is_err()));
     }
     let setup = setup.unwrap_or_else(|error| shell::fatal(&error));

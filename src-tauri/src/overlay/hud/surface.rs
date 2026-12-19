@@ -88,6 +88,7 @@ fn symbol(
     y: f32,
     size: f32,
     ink: &ID2D1SolidColorBrush,
+    stroke: &ID2D1StrokeStyle,
 ) {
     let k = size / 20.;
     let point = |a: f32, b: f32| Vector2 {
@@ -99,37 +100,37 @@ fn symbol(
         radiusX: a * k,
         radiusY: b * k,
     };
-    let line = |a, b, c, d| unsafe { dc.DrawLine(point(a, b), point(c, d), ink, 1.9 * k, None) };
+    let line = |a, b, c, d| unsafe { dc.DrawLine(point(a, b), point(c, d), ink, 1.85 * k, stroke) };
     unsafe {
         match kind {
             Icon::Record => dc.FillEllipse(&ellipse(5.5, 5.5), ink),
             Icon::Saved => {
-                line(-7., 0., -1.8, 5.);
-                line(-3., 5., 7., -5.);
+                line(-7., 0., -2., 5.);
+                line(-2., 5., 7., -5.);
             }
             Icon::World => {
-                dc.DrawEllipse(&ellipse(8., 8.), ink, 1.6 * k, None);
-                dc.DrawEllipse(&ellipse(3.6, 8.), ink, 1.4 * k, None);
-                line(-8., 0., 8., 0.);
+                dc.DrawEllipse(&ellipse(7.5, 7.5), ink, 1.75 * k, None);
+                dc.DrawEllipse(&ellipse(3.4, 7.5), ink, 1.45 * k, None);
+                line(-7.3, 0., 7.3, 0.);
             }
             Icon::Clock | Icon::Replay => {
                 dc.DrawEllipse(&ellipse(7.5, 7.5), ink, 1.75 * k, None);
-                line(0., -4.8, 0., 0.6);
-                line(-0.4, 0., 3.7, 2.5);
+                line(0., -4., 0., 0.);
+                line(0., 0., 3.4, 2.2);
                 if kind == Icon::Replay {
-                    line(-8.4, -8., -8.4, -2.5);
-                    line(-9., -3., -3., -3.);
+                    line(-7.8, -7.3, -7.8, -3.);
+                    line(-7.8, -3., -3.5, -3.);
                 }
             }
             Icon::Ping => {
-                for (i, h) in [5., 9., 13., 17.].into_iter().enumerate() {
+                for (i, h) in [5., 8.5, 12., 15.5].into_iter().enumerate() {
                     dc.FillRoundedRectangle(
                         &D2D1_ROUNDED_RECT {
                             rect: D2D_RECT_F {
                                 left: x + (i as f32 * 4.6 - 8.3) * k,
                                 right: x + (i as f32 * 4.6 - 5.5) * k,
-                                top: y + (8.5 - h) * k,
-                                bottom: y + 8.5 * k,
+                                top: y + (7.5 - h) * k,
+                                bottom: y + 7.5 * k,
                             },
                             radiusX: k,
                             radiusY: k,
@@ -139,18 +140,18 @@ fn symbol(
                 }
             }
             Icon::Fps => {
-                line(-9., 0., -5., 0.);
-                line(-5.8, 0.5, -2.2, -7.);
-                line(-3., -7., 1.5, 7.);
-                line(0.6, 7., 5., -0.5);
-                line(4., 0., 9., 0.);
+                line(-8., 0., -5., 0.);
+                line(-5., 0., -2.5, -7.);
+                line(-2.5, -7., 2.5, 7.);
+                line(2.5, 7., 5., 0.);
+                line(5., 0., 8., 0.);
             }
             Icon::Screen => {
                 dc.DrawRoundedRectangle(
                     &D2D1_ROUNDED_RECT {
                         rect: D2D_RECT_F {
                             left: x - 8. * k,
-                            top: y - 6.5 * k,
+                            top: y - 7. * k,
                             right: x + 8. * k,
                             bottom: y + 4.5 * k,
                         },
@@ -161,13 +162,13 @@ fn symbol(
                     1.75 * k,
                     None,
                 );
-                line(0., 4., 0., 7.5);
-                line(-4., 7.5, 4., 7.5);
+                line(0., 4.5, 0., 7.);
+                line(-4., 7., 4., 7.);
             }
             Icon::Play => {
-                line(-7., -7., -7., 7.);
-                line(-7.5, -6.6, 6., 0.5);
-                line(-7.5, 6.6, 6., -0.5);
+                line(-5., -7., -5., 7.);
+                line(-5., -7., 7., 0.);
+                line(-5., 7., 7., 0.);
             }
         }
     }
@@ -225,7 +226,7 @@ impl Surface {
         let height = dp(40., 32.);
         let pad = dp(14., 10.);
         let gap = dp(18., 12.);
-        let icon = dp(19., 16.);
+        let icon = dp(20., 16.);
         let advance = icon + dp(6., 4.);
         let inset = dp(4., 3.);
         let c = &pill.colors;
@@ -271,6 +272,10 @@ impl Surface {
                 .ok()?;
                 let mut bounds = DWRITE_TEXT_METRICS::default();
                 run.GetMetrics(&mut bounds).ok()?;
+                // Paragraph centering aligns line boxes, not the ink of CJK,
+                // Latin and digit runs. Center the actual glyphs on the icons.
+                let ink = run.GetOverhangMetrics().ok()?;
+                let y = (ink.top - ink.bottom) * 0.5;
                 let active = *kind == Icon::Record;
                 let start = if active {
                     inset
@@ -281,19 +286,40 @@ impl Surface {
                 };
                 let icon_left = start + if active { dp(6., 5.) } else { 0. };
                 let label = icon_left + advance;
-                let end = label + bounds.width.ceil() + if active { dp(11., 8.) } else { 0. };
+                // Reserve three tabular digits so fluctuating 99/100 readings
+                // don't shift every subsequent segment or the anchored pill.
+                let min_width = match kind {
+                    Icon::Fps => dp(52., 45.),
+                    Icon::Ping => dp(48., 42.),
+                    _ => 0.,
+                };
+                let end = label
+                    + bounds.width.ceil().max(min_width)
+                    + if active { dp(11., 8.) } else { 0. };
                 let outer = if active { inset } else { pad };
                 // Drop whole segments on narrow clients, not half a number or unit.
                 if end + outer > pill.available as f32 {
                     continue;
                 }
-                layout.push((*kind, icon_left, label, run, end, outer));
+                layout.push((*kind, icon_left, label, run, end, outer, y));
                 right = end;
             }
             let width = right + layout.last()?.5;
             let surface = Self::allocate(width as i32, height as i32)?;
             let factory: ID2D1Factory =
                 D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).ok()?;
+            let stroke = factory
+                .CreateStrokeStyle(
+                    &D2D1_STROKE_STYLE_PROPERTIES {
+                        startCap: D2D1_CAP_STYLE_ROUND,
+                        endCap: D2D1_CAP_STYLE_ROUND,
+                        lineJoin: D2D1_LINE_JOIN_ROUND,
+                        miterLimit: 1.,
+                        ..Default::default()
+                    },
+                    None,
+                )
+                .ok()?;
             let target = factory
                 .CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
                     pixelFormat: D2D1_PIXEL_FORMAT {
@@ -326,7 +352,7 @@ impl Surface {
             target.BeginDraw();
             target.Clear(Some(&color(0, 0.)));
             target.FillRoundedRectangle(&capsule(0., 0., width, height), &bg);
-            for (kind, x, label, run, end, _) in layout {
+            for (kind, x, label, run, end, _, y) in layout {
                 let (glyph, text) = if kind == Icon::Record {
                     target.FillRoundedRectangle(
                         &capsule(inset, inset, end - inset, height - 2. * inset),
@@ -336,12 +362,20 @@ impl Surface {
                 } else {
                     (&accent, &fg)
                 };
-                symbol(&target, kind, x + icon / 2., height / 2., icon, glyph);
+                symbol(
+                    &target,
+                    kind,
+                    x + icon / 2.,
+                    height / 2.,
+                    icon,
+                    glyph,
+                    &stroke,
+                );
                 target.DrawTextLayout(
-                    Vector2 { X: label, Y: 0. },
+                    Vector2 { X: label, Y: y },
                     &run,
                     text,
-                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                    D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
                 );
             }
             target.EndDraw(None, None).ok()?;
@@ -384,6 +418,58 @@ impl Surface {
 mod tests {
     use super::*;
     use Icon::*;
+
+    #[test]
+    fn icons_and_ink_share_the_pill_center_across_dpi_and_font_fallback() {
+        for (dpi, compact) in [(96, false), (120, true), (144, false), (192, true)] {
+            let mut pill = Pill {
+                items: vec![],
+                colors: Palette::from_theme(&serde_json::Value::Null),
+                dpi,
+                compact,
+                opacity: 0,
+                available: 1000,
+                left: 0,
+                anchor: crate::overlay::layout::Layout::default().hud,
+                available_height: 500,
+                top: 0,
+            };
+            for (icon, label) in [
+                (World, "新加坡"),
+                (Replay, "回放就绪"),
+                (Play, "01:24"),
+                (Fps, "143 FPS"),
+                (Ping, "36 ms"),
+                (Clock, "18:26"),
+                (Screen, "屏幕采集"),
+                (Saved, "回放已保存"),
+            ] {
+                pill.items = vec![(icon, label.to_owned())];
+                let bitmap = Surface::paint(&pill).unwrap();
+                let SIZE { cx, cy } = bitmap.size;
+                let split = ((if compact { 28. } else { 37. }) * dpi as f32 / 96.).round() as i32;
+                for (start, end) in [(0, split), (split, cx)] {
+                    let mut rows = (0..cy).filter(|&y| {
+                        (start..end).any(|x| unsafe {
+                            *bitmap.pixels.add((y * cx + x) as usize) >> 24 > 70
+                        })
+                    });
+                    let top = rows.next().unwrap();
+                    let bottom = rows.next_back().unwrap();
+                    assert!(
+                        (top + bottom + 1 - cy).abs() <= 2,
+                        "{icon:?} dpi={dpi} x={start}..{end} ink={top}..{bottom} height={cy}"
+                    );
+                }
+            }
+            let mut width = |n| {
+                pill.items = vec![(Fps, format!("{n} FPS")), (Ping, format!("{n} ms"))];
+                Surface::paint(&pill).unwrap().size.cx
+            };
+            assert_eq!(width(99), width(100));
+        }
+    }
+
     #[test]
     fn renders_measured_native_pills() {
         let dark = serde_json::json!({"hud":{"surface-container-high":"#00232E", "on-surface":"#C7EBFC", "primary":"#C5F3FF", "error":"#FF716C", "on-error":"#490006"}});
@@ -405,11 +491,11 @@ mod tests {
                 85,
                 vec![
                     (Record, "01:24"),
+                    (Fps, "143 FPS"),
+                    (Ping, "36 ms"),
                     (Replay, "回放就绪"),
                     (World, "Singapore"),
                     (Play, "12:38"),
-                    (Fps, "143 FPS"),
-                    (Ping, "36 ms"),
                     (Clock, "21:06"),
                 ],
             ),

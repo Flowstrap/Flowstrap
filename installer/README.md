@@ -72,3 +72,5 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml --lib installer::
 [NSIS 模板](../src-tauri/installer/bootstrap.nsi) 负责准备 WebView2、解包和启动向导。安装与卸载使用独立的 Tauri 窗口和权限，不启动主界面、游戏监测或叠加层。[Rust 安装模块](../src-tauri/src/installer/) 负责路径校验、文件替换、快捷方式、注册表和回滚；[协议解析模块](../src-tauri/src/protocol.rs) 负责校验体验链接。安装模块测试使用独立临时目录和临时注册表项。
 
 命令行支持 `/S` 静默安装、`/NS` 不创建快捷方式、`/R` 静默安装后启动。`/D=` 指定安装目录时放在最后。`uninstall.exe /S` 使用默认卸载选项，保留配置。
+
+启动器自动更新使用 `/S /UPDATE`，立即重启时再加 `/R`。此模式等待原进程退出，只升级已登记的当前用户安装，沿用原目录、快捷方式和协议设置，不重复检查网络版本。启动器和安装向导都只接受本仓库对应版本和架构的安装包，并按发布资源的 SHA-256 摘要或 `SHA256SUMS.txt` 校验。

@@ -51,6 +51,12 @@ pub(super) fn installed_path(root: &RegKey) -> Result<Option<PathBuf>, String> {
     Ok(Some(dir))
 }
 
+pub(super) fn installed_version(root: &RegKey) -> Result<String, String> {
+    root.open_subkey(UNINSTALL)
+        .and_then(|key| key.get_value("DisplayVersion"))
+        .map_err(crate::io_error)
+}
+
 pub(super) fn protocol(root: &RegKey) -> io::Result<Option<String>> {
     optional(root.open_subkey(COMMAND).and_then(|key| key.get_value("")))
 }

@@ -1,5 +1,8 @@
 //! A content-sized native status pill. It has no input surface, WebView or
-//! hotkey affordance. No useful status means no visible window or timer.
+//! hotkey affordance. FPS sampling can run before the first visible reading.
+mod dxgi;
+mod frames;
+pub(crate) use dxgi::stop_trace;
 mod surface;
 use super::{
     capture::Status, layout::Position, lock, native::Player, AppHandle, Manager, Overlay,
@@ -58,6 +61,7 @@ fn items(
     room: Option<&Room>,
     prefs: &Preferences,
     now: chrono::DateTime<Local>,
+    presented_fps: Option<u16>,
 ) -> Vec<(Icon, String)> {
     use Icon::*;
     let mut items = Vec::new();
@@ -77,6 +81,18 @@ fn items(
     }
     if !prefs.hud {
         return items;
+    }
+    // Reserve room for live readings before optional labels on narrow windows.
+    if prefs.hud_performance {
+        let (fps, ping) = room
+            .map(|r| r.metrics.values(now.timestamp_millis()))
+            .unwrap_or_default();
+        if let Some(fps) = presented_fps.or(fps) {
+            items.push((Fps, format!("{fps} FPS")));
+        }
+        if let Some(ping) = ping {
+            items.push((Ping, format!("{ping} ms")));
+        }
     }
     if capture {
         if status.highlight.is_some_and(|t| t.elapsed().as_secs() < 3) {
@@ -111,15 +127,6 @@ fn items(
                 items.push((Play, duration((now.timestamp() - room.started) as u64)));
             }
         }
-        if prefs.hud_performance {
-            let (fps, ping) = room.metrics.values(now.timestamp_millis());
-            if let Some(fps) = fps {
-                items.push((Fps, format!("{fps} FPS")));
-            }
-            if let Some(ping) = ping {
-                items.push((Ping, format!("{ping} ms")));
-            }
-        }
     }
     if prefs.hud_clock {
         items.push((Clock, now.format("%H:%M").to_string()));
@@ -132,6 +139,7 @@ pub(super) struct Hud {
     hwnd: HWND,
     tick: usize,
     last: Option<Pill>,
+    frames: frames::Frames,
 }
 
 impl Hud {
@@ -143,11 +151,22 @@ impl Hud {
         self.tick != 0 && self.tick == id
     }
     fn dismiss(&mut self) {
+        self.schedule(false);
+        self.hide();
+        self.frames = frames::Frames::default();
+    }
+    fn schedule(&mut self, timed: bool) {
         unsafe {
-            if self.tick != 0 {
+            if timed && self.tick == 0 {
+                self.tick = SetTimer(null_mut(), 0, 1000, None);
+            } else if !timed && self.tick != 0 {
                 KillTimer(null_mut(), self.tick);
                 self.tick = 0;
             }
+        }
+    }
+    fn hide(&mut self) {
+        unsafe {
             self.last = None;
             if !self.hwnd.is_null() {
                 DestroyWindow(std::mem::replace(&mut self.hwnd, null_mut()));
@@ -204,6 +223,13 @@ impl Hud {
             return self.dismiss();
         }
         let colors = Palette::from_theme(&settings.theme);
+        let performance = settings.prefs.hud && settings.prefs.hud_performance;
+        let fps = if performance {
+            self.frames.sample(p)
+        } else {
+            self.frames = frames::Frames::default();
+            None
+        };
         let parts = {
             let room = lock(&state.room);
             items(
@@ -212,13 +238,23 @@ impl Hud {
                     .filter(|r| settings.tracking && r.pid == p.pid),
                 &settings.prefs,
                 Local::now(),
+                fps,
             )
         };
         let dpi = unsafe { GetDpiForWindow(p.window()) }.max(96);
         let inset = dpi as i32 / 6;
         let available = r.right - r.left - 2 * inset;
-        if parts.is_empty() || available < 5 * inset || r.bottom - r.top < 5 * inset {
+        if available < 5 * inset || r.bottom - r.top < 5 * inset {
             return self.dismiss();
+        }
+        self.schedule(
+            performance
+                || parts.iter().any(|(icon, _)| {
+                    matches!(icon, Icon::Clock | Icon::Record | Icon::Saved | Icon::Play)
+                }),
+        );
+        if parts.is_empty() {
+            return self.hide();
         }
         let pill = Pill {
             opacity: settings.prefs.hud_opacity,
@@ -249,20 +285,6 @@ impl Hud {
         unsafe {
             if self.last.is_none() {
                 ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-            }
-            // One native timer only while time-dependent data is visible. The
-            // equality check skips rasterization between minute changes.
-            let timed = pill.items.iter().any(|(icon, _)| {
-                matches!(
-                    icon,
-                    Icon::Clock | Icon::Record | Icon::Saved | Icon::Play | Icon::Ping | Icon::Fps
-                )
-            });
-            if timed && self.tick == 0 {
-                self.tick = SetTimer(null_mut(), 0, 1000, None);
-            } else if !timed && self.tick != 0 {
-                KillTimer(null_mut(), self.tick);
-                self.tick = 0;
             }
         }
         self.last = Some(pill);
@@ -299,6 +321,7 @@ mod tests {
                 hwnd,
                 tick: 0,
                 last: None,
+                frames: Default::default(),
             };
             hud.dismiss();
             assert!(hud.hwnd.is_null());
@@ -315,7 +338,11 @@ mod tests {
         };
         let now = Local::now();
         let mut status = Status::default();
-        assert!(items(&status, None, &prefs, now).is_empty());
+        assert!(items(&status, None, &prefs, now, None).is_empty());
+        assert_eq!(
+            items(&status, None, &prefs, now, Some(144)),
+            vec![(Fps, "144 FPS".into())]
+        );
         let mut room = Room {
             pid: 5,
             title: "Game".into(),
@@ -327,7 +354,7 @@ mod tests {
             metrics: Default::default(),
         };
         assert_eq!(
-            items(&status, Some(&room), &prefs, now),
+            items(&status, Some(&room), &prefs, now, None),
             vec![(World, "东京".into()), (Play, "01:24".into())]
         );
         let stamp = now.to_rfc3339();
@@ -338,27 +365,27 @@ mod tests {
         ));
         prefs.hud_region = false;
         assert_eq!(
-            items(&status, Some(&room), &prefs, now),
+            items(&status, Some(&room), &prefs, now, None),
             vec![(Fps, "120 FPS".into()), (Ping, "33 ms".into())]
         );
         prefs.hud_performance = false;
-        assert!(items(&status, Some(&room), &prefs, now).is_empty());
+        assert!(items(&status, Some(&room), &prefs, now, None).is_empty());
         status.replay = true;
         status.seconds = 15;
         assert_eq!(
-            items(&status, None, &prefs, now),
+            items(&status, None, &prefs, now, None),
             vec![(Replay, "回放就绪".into())]
         );
         status.highlight = Some(Instant::now());
         assert_eq!(
-            items(&status, None, &prefs, now),
+            items(&status, None, &prefs, now, None),
             vec![(Saved, "回放已保存".into())]
         );
         status.highlight = Some(Instant::now() - Duration::from_secs(4));
         status.recording = true;
         status.started = Some(Instant::now() - Duration::from_secs(15));
         assert_eq!(
-            items(&status, None, &prefs, now)[0],
+            items(&status, None, &prefs, now, None)[0],
             (Record, "00:15".into())
         );
         assert_eq!(duration(3603), "1:00:03");
@@ -366,12 +393,12 @@ mod tests {
         prefs.hud_region = false;
         prefs.hud_clock = true;
         assert_eq!(
-            items(&status, Some(&room), &prefs, now),
+            items(&status, Some(&room), &prefs, now, None),
             vec![(Clock, now.format("%H:%M").to_string())]
         );
         prefs.hud = false;
-        assert!(items(&status, None, &prefs, now).is_empty());
+        assert!(items(&status, None, &prefs, now, None).is_empty());
         status.monitor = true;
-        assert_eq!(items(&status, None, &prefs, now)[0].0, Screen);
+        assert_eq!(items(&status, None, &prefs, now, None)[0].0, Screen);
     }
 }

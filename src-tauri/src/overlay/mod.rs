@@ -14,9 +14,15 @@ mod audio;
 mod capture;
 #[cfg(windows)]
 mod hud;
+#[cfg(windows)]
+pub(crate) use hud::stop_trace;
 pub(crate) mod layout;
 mod metrics;
 pub(crate) use metrics::Metrics;
+#[cfg(windows)]
+mod latency;
+#[cfg(windows)]
+pub(crate) use latency::ServerPing;
 #[cfg(windows)]
 mod native;
 
@@ -153,6 +159,12 @@ pub(crate) struct Overlay {
     thread: AtomicU32,
     ready: AtomicBool,
     active_key: Mutex<Option<String>>,
+}
+
+#[cfg(windows)]
+pub(crate) fn capture_busy(app: &AppHandle) -> bool {
+    let status = app.state::<Overlay>().capture.status();
+    status.recording || status.saving || status.pending
 }
 
 pub(crate) fn setup(app: &mut tauri::App) -> tauri::Result<()> {
