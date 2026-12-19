@@ -61,6 +61,6 @@ npm run tauri:build  # 打包 NSIS 安装包
 ## 许可
 
 - 本项目主体遵循 **GNU GPL v3.0** 协议（[LICENSE](LICENSE)）。
-- `src-tauri/rb-linker-rs` 遵循 **PolyForm Noncommercial 1.0.0**（[LICENSE](src-tauri/rb-linker-rs/LICENSE)）— `Copyright (c) 2026 RB-Linker contributors`。
+- `src-tauri/rb-linker-rs` 同样遵循 **GNU GPL v3.0** 协议（[LICENSE](src-tauri/rb-linker-rs/LICENSE)）。
 - `public/fonts/` 内置字体（Inter / Noto Sans SC / JetBrains Mono）遵循各自目录中的 SIL OFL 授权。
 - Windows 安装包内置的 `ffmpeg.exe` 采用 **FFmpeg-Builds LGPL** 构建，遵循 **GNU LGPL v2.1+**（安装后位于 `licenses/ffmpeg.txt`）。

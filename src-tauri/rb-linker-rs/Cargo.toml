@@ -3,7 +3,7 @@ name = "rb-linker-rs"
 version = "0.2.0"
 edition = "2021"
 publish = false
-license-file = "LICENSE"
+license = "GPL-3.0-only"
 
 [lib]
 name = "rb_linker"
