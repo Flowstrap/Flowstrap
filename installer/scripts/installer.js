@@ -171,7 +171,7 @@
       if (showBanner) {
         document.getElementById('updateBannerTitle').textContent = `发现新版本 v${latestUpdate.latestVersion}`;
         document.getElementById('updateBannerDesc').textContent =
-          `当前安装包为 v${installerVersion || latestUpdate.currentVersion}，将先下载最新安装包确保安装最新版本。`;
+          '自动选择 GitHub 直连或 GH Proxy 加速，校验通过后启动新版安装程序。';
       }
     }
     document.getElementById('welcomeSplitToggle').hidden = uninstallOnly;

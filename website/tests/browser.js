@@ -199,10 +199,12 @@ try {
     await page.waitForSelector(`[data-status=${state}]`);
     await checkLayout(page);
     assert.equal(await page.isVisible('#asset'),state==='ready');
+    assert.equal(await page.isVisible('#stable-release .proxy-asset'),state==='ready');
     assert.equal(await page.isVisible('#build-guide'),state==='unpublished');
     if(state==='error') {await page.click('#retry');await page.waitForSelector('[data-status=ready]')}
     if(state==='ready'||state==='error') {
       assert.equal(await page.locator('#asset').getAttribute('href'),fixtures.ready.url);
+      assert.equal(await page.locator('#stable-release .proxy-asset').getAttribute('href'),`https://gh-proxy.org/${fixtures.ready.url}`);
       assert.equal(await page.locator('#stable-release .hash code').textContent(),fixtures.ready.sha256);
       await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText: async value=>window.testDigest=value}}));
       await page.click('.hash button');
@@ -223,6 +225,10 @@ try {
       assert.equal(await page.isVisible('#build-guide'),false);
       assert.equal(await page.locator('.all-releases:visible').count(),1);
       assert.equal(await page.locator('#preview-asset').getAttribute('href'),alpha.url);
+      const proxy=page.locator('#preview-release .proxy-asset');
+      assert.equal(await proxy.getAttribute('href'),`https://gh-proxy.org/${alpha.url}`);
+      assert.equal(await proxy.getAttribute('referrerpolicy'),'no-referrer');
+      assert.equal(await proxy.innerText(),path.startsWith('/en/')?'GH Proxy mirror':'GH Proxy 加速');
       assert.equal(await page.locator('#preview-asset').innerText(),path.startsWith('/en/')?'Download preview':'下载测试版');
       assert.equal(await page.locator('#preview-release .release-notes').getAttribute('href'),alpha.page);
       assert.ok((await page.locator('#preview-title').innerText()).includes(alpha.tag));
@@ -232,6 +238,7 @@ try {
       assert.equal(await page.evaluate(()=>window.testDigest),alpha.sha256);
       if (both) {
         assert.equal(await page.locator('#asset').getAttribute('href'),fixtures.ready.url);
+        assert.equal(await page.locator('#stable-release .proxy-asset').getAttribute('href'),`https://gh-proxy.org/${fixtures.ready.url}`);
         await page.click('#stable-release .hash button');
         assert.equal(await page.evaluate(()=>window.testDigest),fixtures.ready.sha256);
       }
@@ -244,6 +251,14 @@ try {
     await page.close();
   }
   console.log('Preview-only and dual-channel downloads, localized labels, links and independent checksums OK');
+  for (const invalid of [{sha256:null},{url:alpha.url+'?extra=1'},{url:alpha.url.replace('github.com','other.example')}]) {
+    const page=await create(320,720,'light','reduce','unpublished',{...alpha,...invalid});
+    await open(page,'/download/');
+    await page.waitForSelector('#preview-asset');
+    assert.equal(await page.isVisible('.proxy-asset'), false);
+    assert.equal(await page.locator('.proxy-asset[href]').count(),0);
+    await page.close();
+  }
   assert.deepEqual(errors,[]);
   console.log('No JS/console errors or axe WCAG A/AA violations in audited views.');
 } finally {

@@ -1,12 +1,13 @@
 //! Only the native release resolver chooses the executable, size and digest.
 //! Both the launcher and the NSIS wizard use this exact download path.
+mod download;
 use reqwest::blocking::Client;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
@@ -14,6 +15,7 @@ use std::{
 
 const RELEASES_API_URL: &str =
     "https://api.github.com/repos/Flowstrap/Flowstrap/releases?per_page=20";
+const RELEASE_FEED: &str = "https://github.com/Flowstrap/Flowstrap/releases.atom";
 const ASSET_BASE: &str = "https://github.com/Flowstrap/Flowstrap/releases/download";
 const MAX_INSTALLER_BYTES: u64 = 512 * 1024 * 1024;
 
@@ -61,15 +63,19 @@ fn http_client(current_version: &str, timeout: Duration) -> Result<Client, Strin
         .user_agent(format!("Flowstrap/{current_version}"))
         .https_only(true)
         .timeout(timeout)
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            if attempt.previous().len() >= 5 || !is_allowed_github_url(attempt.url().as_str()) {
-                attempt.error("更新地址重定向异常")
-            } else {
-                attempt.follow()
-            }
-        }))
+        .redirect(github_redirects())
         .build()
         .map_err(|e| format!("初始化网络客户端失败：{e}"))
+}
+
+fn github_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 || !is_allowed_github_url(attempt.url().as_str()) {
+            attempt.error("更新地址重定向异常")
+        } else {
+            attempt.follow()
+        }
+    })
 }
 
 fn is_allowed_github_url(url: &str) -> bool {
@@ -130,11 +136,7 @@ fn checksum(text: &str, name: &str) -> Option<String> {
     matching.next().is_none().then(|| hash.to_owned())
 }
 
-fn pick_installer_asset(
-    release: &GithubRelease,
-    fetch_sums: impl FnOnce(&str) -> Result<String, String>,
-) -> Result<Option<InstallerAsset>, String> {
-    let tag = &release.tag_name;
+fn installer_name(tag: &str) -> Result<String, String> {
     let version = parse_version(tag).ok_or("版本号无效")?;
     let arch = match std::env::consts::ARCH {
         "x86_64" => "x64",
@@ -142,7 +144,15 @@ fn pick_installer_asset(
         "aarch64" => "arm64",
         _ => return Err("不支持当前处理器架构".into()),
     };
-    let name = format!("Flowstrap_{version}_{arch}-setup.exe");
+    Ok(format!("Flowstrap_{version}_{arch}-setup.exe"))
+}
+
+fn pick_installer_asset(
+    release: &GithubRelease,
+    fetch_sums: impl FnOnce(&str) -> Result<String, String>,
+) -> Result<Option<InstallerAsset>, String> {
+    let tag = &release.tag_name;
+    let name = installer_name(tag)?;
     let find = |name: &str| {
         release.assets.iter().find(|a| {
             a.name == name && a.browser_download_url == format!("{ASSET_BASE}/{tag}/{name}")
@@ -182,17 +192,102 @@ fn pick_installer_asset(
     }))
 }
 
-pub fn check_latest(current_version: &str) -> Result<UpdateInfo, String> {
-    let client = http_client(current_version, Duration::from_secs(15))?;
-    let response = client
+fn release_list(client: &Client) -> Result<Vec<GithubRelease>, String> {
+    client
         .get(RELEASES_API_URL)
         .header("Accept", "application/vnd.github+json")
         .send()
         .and_then(|r| r.error_for_status())
-        .map_err(|e| format!("检查 GitHub 版本失败：{}", e.without_url()))?;
-    let releases: Vec<GithubRelease> = response
-        .json()
-        .map_err(|e| format!("解析版本信息失败：{e}"))?;
+        .and_then(|r| r.json())
+        .map_err(|e| format!("检查 GitHub 版本失败：{}", e.without_url()))
+}
+
+fn feed_tags(feed: &str) -> Vec<GithubRelease> {
+    // Match only GitHub's own entry links, not text in escaped release notes.
+    let links = regex::Regex::new(r#"(?m)^[ \t]*<link rel="alternate" type="text/html" href="https://github\.com/Flowstrap/Flowstrap/releases/tag/([vV]?[0-9][0-9A-Za-z.+-]{0,79})"\s*/>"#).unwrap();
+    links
+        .captures_iter(feed)
+        .filter_map(|c| {
+            parse_version(&c[1])?;
+            Some(GithubRelease {
+                tag_name: c[1].to_owned(),
+                draft: false,
+                prerelease: true,
+                assets: vec![],
+            })
+        })
+        .collect()
+}
+
+// Shared networks can exhaust the public REST quota. The GitHub release feed
+// doesn't mark prereleases, so never use it for stable-only channels. Rebuild
+// URLs locally and still require GitHub's own size and checksum, not a mirror's.
+fn feed_fallback(client: &Client, current: &str) -> Result<Vec<GithubRelease>, String> {
+    let mut text = String::new();
+    client
+        .get(RELEASE_FEED)
+        .send()
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| e.without_url().to_string())?
+        .take(2 * 1024 * 1024 + 1)
+        .read_to_string(&mut text)
+        .map_err(crate::io_error)?;
+    if text.len() > 2 * 1024 * 1024 {
+        return Err("版本列表过大".into());
+    }
+    let candidates = feed_tags(&text);
+    let tag = &pick_latest_release(&candidates, current)
+        .ok_or("未能确认 GitHub 版本")?
+        .tag_name;
+    let mut release = GithubRelease {
+        tag_name: tag.clone(),
+        draft: false,
+        prerelease: true,
+        assets: Vec::new(),
+    };
+    if is_newer(tag, current) {
+        let name = installer_name(tag)?;
+        let url = format!("{ASSET_BASE}/{tag}/{name}");
+        let response = client
+            .head(&url)
+            .send()
+            .map_err(|e| e.without_url().to_string())?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(vec![release]);
+        }
+        let response = response
+            .error_for_status()
+            .map_err(|e| e.without_url().to_string())?;
+        let size = response
+            .headers()
+            .get("Content-Length")
+            .and_then(|v| v.to_str().ok()?.parse().ok())
+            .ok_or("无法确认安装包大小")?;
+        release.assets.push(GithubAsset {
+            name,
+            browser_download_url: url,
+            size,
+            digest: None,
+        });
+        release.assets.push(GithubAsset {
+            name: "SHA256SUMS.txt".into(),
+            browser_download_url: format!("{ASSET_BASE}/{tag}/SHA256SUMS.txt"),
+            size: 0,
+            digest: None,
+        });
+    }
+    Ok(vec![release])
+}
+
+pub fn check_latest(current_version: &str) -> Result<UpdateInfo, String> {
+    let client = http_client(current_version, Duration::from_secs(15))?;
+    let releases = release_list(&client).or_else(|error| {
+        if parse_version(current_version).is_some_and(|v| v.major == 0 || !v.pre.is_empty()) {
+            feed_fallback(&client, current_version).map_err(|_| error)
+        } else {
+            Err(error)
+        }
+    })?;
     let release = pick_latest_release(&releases, current_version);
     let latest_version = release
         .map(|r| r.tag_name.trim_start_matches(['v', 'V']))
@@ -243,6 +338,14 @@ impl InstallerAsset {
             options.share_mode(1); // FILE_SHARE_READ
         }
         let mut file = options.open(path).map_err(crate::io_error)?;
+        self.check_contents(&mut file)?;
+        Ok(VerifiedInstaller {
+            path: path.into(),
+            _file: file,
+        })
+    }
+
+    fn check_contents(&self, file: &mut File) -> Result<(), String> {
         let mut header = [0; 2];
         file.read_exact(&mut header).map_err(crate::io_error)?;
         if header != *b"MZ" || file.metadata().map_err(crate::io_error)?.len() != self.size {
@@ -261,10 +364,7 @@ impl InstallerAsset {
         if hash.finalize().as_slice() != self.sha256 {
             return Err("安装包 SHA-256 校验失败，已停止更新".into());
         }
-        Ok(VerifiedInstaller {
-            path: path.into(),
-            _file: file,
-        })
+        Ok(())
     }
 }
 
@@ -285,33 +385,13 @@ impl UpdateInfo {
             return Ok(verified);
         }
         fs::create_dir_all(&dir).map_err(crate::io_error)?;
-        let mut tmp = tempfile::NamedTempFile::new_in(&dir).map_err(crate::io_error)?;
-        let client = http_client(&self.current_version, Duration::from_secs(300))?;
-        let mut resp = client
-            .get(&asset.url)
-            .send()
-            .and_then(|r| r.error_for_status())
-            .map_err(|e| format!("下载安装包失败：{}", e.without_url()))?;
-        if resp.content_length().is_some_and(|len| len != asset.size) {
-            return Err("安装包大小不符".into());
-        }
-        let mut buf = vec![0; 256 * 1024];
-        let mut downloaded = 0;
-        loop {
-            let n = resp.read(&mut buf).map_err(crate::io_error)?;
-            if n == 0 {
-                break;
-            }
-            downloaded += n as u64;
-            if downloaded > asset.size {
-                return Err("安装包超出预期大小".into());
-            }
-            tmp.write_all(&buf[..n]).map_err(crate::io_error)?;
-            progress((downloaded * 100 / asset.size) as u8)?;
-        }
-        if downloaded != asset.size {
-            return Err("安装包下载不完整".into());
-        }
+        let tmp = tauri::async_runtime::block_on(download::fetch(
+            asset,
+            &self.current_version,
+            &dir,
+            &mut progress,
+        ))?;
+        progress(100)?;
         tmp.as_file().sync_all().map_err(crate::io_error)?;
         drop(
             tmp.persist(&dest)
@@ -382,6 +462,24 @@ mod tests {
         ];
         let picked_stable = pick_latest_release(&stable_releases, "1.0.0").unwrap();
         assert_eq!(picked_stable.tag_name, "v1.0.0");
+    }
+
+    #[test]
+    fn github_feed_fallback_never_promotes_an_unmarked_build_to_stable() {
+        let tags = feed_tags(
+            r#"<feed>
+          <link rel="alternate" type="text/html" href="https://github.com/Flowstrap/Flowstrap/releases/tag/v0.4.2-alpha"/>
+          <link rel="alternate" type="text/html" href="https://github.com/Flowstrap/Flowstrap/releases/tag/v0.4.3"/>
+          <link rel="alternate" type="text/html" href="https://github.com/other/repo/releases/tag/v8.0.0"/>
+          <link rel="alternate" type="text/html" href="https://github.com/Flowstrap/Flowstrap/releases/tag/v9.0.0?x=1"/>
+        </feed>"#,
+        );
+        assert_eq!(tags.len(), 2);
+        assert_eq!(
+            pick_latest_release(&tags, "0.1.0").unwrap().tag_name,
+            "v0.4.3"
+        );
+        assert!(pick_latest_release(&tags, "1.0.0").is_none());
     }
 
     #[test]

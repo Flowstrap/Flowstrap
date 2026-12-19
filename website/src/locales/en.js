@@ -43,6 +43,7 @@ export const en = {
     title: 'Download Flowstrap', subtitle: 'Windows 10 / 11 · x64', installerAlt: 'Welcome screen of the Flowstrap setup wizard',
     loading: 'Checking available versions…', ready: 'Latest stable release', unpublished: 'No stable release yet', missing: 'No x64 installer available', error: 'Couldn’t check for updates',
     preview: 'Latest preview', previewDirect: 'Download preview', previewWarning: 'Try new features early. This preview may be unstable.',
+    proxy: 'GH Proxy mirror', proxyNote: 'If GitHub is slow, try the third-party GH Proxy mirror. Check the SHA-256 below before running the installer.',
     unpublishedBody: 'The Windows installer will appear here after the first stable release. You can also check GitHub Releases for prereleases or build from source.',
     missingBody: 'This release doesn’t include a Windows x64 installer. Check the release history on GitHub.', errorBody: 'Try again later or go directly to GitHub to find available installers.',
     retry: 'Try again', build: 'Build guide', direct: 'Download installer', release: 'Release notes', copy: 'Copy checksum', copied: 'Copied', manual: 'Select the checksum and copy it manually',

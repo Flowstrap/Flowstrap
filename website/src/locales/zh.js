@@ -43,6 +43,7 @@ export const zh = {
     title: '下载 Flowstrap', subtitle: 'Windows 10 / 11 · x64', installerAlt: 'Flowstrap 安装向导的开始页面',
     loading: '正在检查可用版本…', ready: '最新正式版', unpublished: '正式版本尚未发布', missing: '暂无 x64 安装包', error: '暂时无法获取版本信息',
     preview: '最新测试版', previewDirect: '下载测试版', previewWarning: '测试版可能存在稳定性问题，适合想提前体验新功能的用户。',
+    proxy: 'GH Proxy 加速', proxyNote: 'GitHub 下载慢时可用 GH Proxy。通过第三方下载后，请核对下方的 SHA-256。',
     unpublishedBody: '正式版发布后，这里会提供 Windows 安装包。你也可以在 GitHub Releases 查看预发布版本，或从源码构建。',
     missingBody: '此版本未提供 Windows x64 安装程序。请查看 GitHub 上的版本记录。', errorBody: '请稍后重试，或直接前往 GitHub 查看可用的安装包。',
     retry: '重新获取', build: '构建指南', direct: '下载安装包', release: '更新说明', copy: '复制校验值', copied: '已复制', manual: '请选中校验值并手动复制',

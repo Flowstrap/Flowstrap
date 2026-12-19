@@ -13,6 +13,15 @@ function fillBlock(block, data, preview = false) {
   const asset = block.querySelector(preview ? '#preview-asset' : '#asset');
   asset.hidden = !ready;
   if (ready) asset.href = data.url;
+  else asset.removeAttribute('href');
+  // No third-party preflight or URL supplied by the mirror. Only enable the
+  // optional link for an official release with an independent GitHub digest.
+  const proxy = block.querySelector('.proxy-asset');
+  const canMirror = ready && /^[a-f0-9]{64}$/i.test(sha256) && /^v?\d[\w.+-]{0,79}$/i.test(tag) &&
+    data.url === `https://github.com/Flowstrap/Flowstrap/releases/download/${tag}/Flowstrap_${tag.replace(/^v/i,'')}_x64-setup.exe`;
+  proxy.hidden = block.querySelector('.proxy-note').hidden = !canMirror;
+  if (canMirror) proxy.href = `https://gh-proxy.org/${data.url}`;
+  else proxy.removeAttribute('href');
   const notes = block.querySelector('.release-notes');
   notes.hidden = !tag;
   if (tag) notes.href = data.page;

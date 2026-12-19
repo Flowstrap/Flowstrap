@@ -120,10 +120,14 @@ function releaseBlock(d, preview = false) {
         <a id="asset" class="button primary" hidden>${icon('download')}${d.direct}</a>
         <button id="retry" type="button" class="button primary" hidden>${icon('refresh')}${d.retry}</button>
         <a id="build-guide" class="button primary" href="${repo}#快速构建" hidden>${icon('book')}${d.build}</a>`}
-      ${link(releases,'GitHub Releases','button tonal all-releases')}
+      <a class="button tonal proxy-asset" hidden rel="noreferrer noopener" referrerpolicy="no-referrer" aria-describedby="${title} ${channel}-proxy-note">${icon('gauge')}${d.proxy}</a>
     </div>
+    <p class="proxy-note" id="${channel}-proxy-note" hidden>${d.proxyNote}</p>
     <div class="hash" hidden><b>SHA-256</b><code></code><button type="button" class="tool" aria-label="${d.copy}" aria-describedby="${title}">${icon('copy')}</button><span role="status"></span></div>
-    <a hidden class="text-link release-notes" aria-describedby="${title}">${d.release}${icon('external')}</a>
+    <div class="release-links">
+      <a hidden class="text-link release-notes" aria-describedby="${title}">${d.release}${icon('external')}</a>
+      ${link(releases,'GitHub Releases','text-link all-releases')}
+    </div>
   </section>`;
 }
 

@@ -10,7 +10,9 @@
 #stable-release:not([hidden]) + #preview-release .all-releases { display:none }
 #release-panel .actions { margin-top:1.7rem; gap:.7rem }
 #release-panel .button { padding:.84rem 1.45rem; font-size:1rem; min-height:3.4rem }
-.release-notes { margin-top:.75rem }
+.release-links { display:flex; align-items:center; flex-wrap:wrap; gap:0 1.25rem; margin-top:.75rem }
+.proxy-note { color:var(--dim); font-size:.9rem; line-height:1.6; margin-top:.8rem; max-width:33rem }
+.proxy-note:not([hidden]) + .hash { margin-top:.8rem }
 .hash { margin-top:1.5rem; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:.32rem .65rem; padding:1rem 1.25rem; background:var(--secondary); border-radius:1.5rem; max-width:33rem }
 .hash b { font-size:.9rem; grid-column:1/-1 }
 .hash code { overflow-wrap:anywhere; font:500 .94rem/1.45 var(--mono); user-select:all }
