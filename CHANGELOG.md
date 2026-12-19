@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.1.4-alpha](https://github.com/Flowstrap/Flowstrap/compare/v0.1.3-alpha...v0.1.4-alpha) (2026-12-19)
+
+
+### 新功能
+
+* **deployment:** add custom Roblox version picker and downloader ([388e80a](https://github.com/Flowstrap/Flowstrap/commit/388e80a7d621ef3dfafb8a800622b1d7c7c21840))
+
+
+### 文档更新
+
+* simplify README tone and remove defensive caveats ([053c35c](https://github.com/Flowstrap/Flowstrap/commit/053c35cb648d5e7b345bd7ce8b1af8b1b17adfac))
+
+
+### 杂项
+
+* **release:** bump patch version while preserving -alpha suffix ([593099e](https://github.com/Flowstrap/Flowstrap/commit/593099e60e81018b85e57a00be364f39f54c16e2))
+* **release:** use alpha1 prerelease numbering ([14cfc1e](https://github.com/Flowstrap/Flowstrap/commit/14cfc1eb7ea6ea908fbfeeb318e1074af12d7074))
+
 ## [0.1.3-alpha](https://github.com/Flowstrap/Flowstrap/compare/v0.1.2...v0.1.3-alpha) (2026-12-19)
 
 
