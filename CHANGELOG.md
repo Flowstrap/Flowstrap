@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.5-alpha](https://github.com/Flowstrap/Flowstrap/compare/v0.1.4-alpha...v0.1.5-alpha) (2026-12-19)
+
+
+### 问题修复
+
+* 为启动器、安装向导和官网下载接入 GH Proxy 加速与直连回退 ([f70de8f](https://github.com/Flowstrap/Flowstrap/commit/f70de8fd649a98d5d327e403f4dbbdc0df05ddb2))
+* 修复 B 站扫码登录与状态反馈，区分 HUD 实时 Ping 和建连耗时 ([e57a2e4](https://github.com/Flowstrap/Flowstrap/commit/e57a2e4115108818fc6d83a22d4542e146788df5))
+
 ## [0.1.4-alpha](https://github.com/Flowstrap/Flowstrap/compare/v0.1.3-alpha...v0.1.4-alpha) (2026-12-19)
 
 
