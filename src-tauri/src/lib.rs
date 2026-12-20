@@ -53,7 +53,8 @@ const PLAYER_ALLOWED_FLAGS: &[&str] = &[
 #[derive(Default)]
 pub struct RuntimeState {
     launch: Mutex<Phase>,
-    update: Mutex<Option<(app_update::UpdateInfo, app_update::VerifiedInstaller)>>,
+    update: Mutex<app_update::Updates>,
+    update_download: Mutex<()>,
     config: Mutex<()>,
     watcher: AtomicBool,
     tracking: Mutex<activity::Preferences>,
@@ -265,6 +266,7 @@ async fn load_backend_state(app: AppHandle, legacy_config: Option<Value>) -> Res
                     // A web preview must not silently opt the user into running local programs.
                     legacy["modCatalog"]=default_config()["modCatalog"].clone();
                     legacy["customApps"]=json!([]);
+                    legacy["appUpdateChannel"]=config["appUpdateChannel"].clone();
                     legacy["overlay"]=json!(overlay::Preferences::default());
                     legacy["integrations"]=default_config()["integrations"].clone();
                     config=normalize_config(legacy)?;
@@ -272,6 +274,7 @@ async fn load_backend_state(app: AppHandle, legacy_config: Option<Value>) -> Res
                 }
             }
             state.keep_in_background.store(config["keepInBackground"].as_bool().unwrap_or(false), Ordering::Release);
+            lock(&state.update).select(app_update::Channel::from_config(&config)?);
             config
         };
         let mods=scan_mods_internal(&app,&config)?;
@@ -296,6 +299,7 @@ fn save_config(app: AppHandle, config: Value) -> Result<(),String> {
     config["schemaVersion"]=json!(3);
     config["updatedAt"]=json!(Utc::now().to_rfc3339());
     write_config(&app,&config)?;
+    lock(&state.update).select(app_update::Channel::from_config(&config)?);
     state.keep_in_background.store(config["keepInBackground"].as_bool().unwrap_or(false), Ordering::Release);
     activity::configure(&app,&config);
     Ok(())
@@ -522,41 +526,76 @@ fn validate_fast_flags(app: AppHandle, mode: String, flags: Value) -> Result<Fla
 }
 
 
+// Save only this choice, not the uncommitted edits on other settings pages.
 #[tauri::command]
-async fn check_app_update(app: AppHandle) -> Result<Value, String> {
+fn set_app_update_channel(app: AppHandle, channel: app_update::Channel) -> Result<(), String> {
+    let state = app.state::<RuntimeState>();
+    let _guard = lock(&state.config);
+    let mut config = read_config(&app)?;
+    config["appUpdateChannel"] = json!(channel);
+    config["updatedAt"] = json!(Utc::now().to_rfc3339());
+    write_config(&app, &config)?;
+    lock(&state.update).select(channel);
+    Ok(())
+}
+
+#[tauri::command]
+async fn check_app_update(app: AppHandle, request_id: u32) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<RuntimeState>();
-        let mut pending = state.update.try_lock().map_err(|_| "正在检查启动器更新")?;
-        if let Some((info, _)) = pending.as_ref() {
-            return Ok(json!({"release": info, "staged": true, "managed": true}));
-        }
-        let info = app_update::check_latest(&app.package_info().version.to_string())?;
+        let (channel, generation) = {
+            let updates = lock(&state.update);
+            if let Some((info, _)) = &updates.pending {
+                return Ok(json!({"release": info, "staged": true, "managed": true}));
+            }
+            (updates.channel, updates.generation)
+        };
+        let info = app_update::check_channel(&app.package_info().version.to_string(), channel)?;
         #[cfg(windows)]
         let managed = installer::managed_launcher()?;
         #[cfg(not(windows))]
         let managed = false;
-        if managed && info.installer.is_some() {
+        let stage = managed && info.installer.is_some();
+        if stage {
+            // Only transfers sharing the cache path are serialized. A channel
+            // change never waits for HTTP and invalidates even an A→B→A check.
+            let _download = lock(&state.update_download);
+            {
+                let updates = lock(&state.update);
+                updates.ensure_current(generation)?;
+                if let Some((ready, _)) = &updates.pending {
+                    return Ok(json!({"release": ready, "staged": true, "managed": true}));
+                }
+            }
             let mut last = None;
             let verified = info.download(&data_dir(&app)?, |percent| {
+                lock(&state.update).ensure_current(generation)?;
                 if last.replace(percent) != Some(percent) {
                     let _ = app.emit_to("main", "flowstrap:app-update-progress",
-                        json!({"percent": percent, "version": info.latest_version}));
+                        json!({"requestId": request_id, "percent": percent, "version": info.latest_version}));
                 }
                 Ok(())
             })?;
-            *pending = Some((info.clone(), verified));
+            let mut updates = lock(&state.update);
+            updates.ensure_current(generation)?;
+            updates.pending = Some((info.clone(), verified));
         }
-        Ok(json!({"release": info, "staged": pending.is_some(), "managed": managed}))
+        Ok(json!({"release": info, "staged": stage, "managed": managed}))
     }).await.map_err(|_| "启动器更新意外中断".to_string())?
 }
 
 fn apply_pending_update(app: &AppHandle, restart: bool) -> Result<(), String> {
     let state = app.state::<RuntimeState>();
     // Never block shutdown on a network request or run a partial download.
-    let mut pending = state.update.try_lock().map_err(|_| "安装包尚未就绪")?;
-    let Some((_, setup)) = pending.as_ref() else {
+    // Take locks in the same order as the setting writer.
+    let _config = state.config.try_lock().map_err(|_| "正在保存设置")?;
+    let mut updates = state.update.try_lock().map_err(|_| "安装包尚未就绪")?;
+    let Some((info, setup)) = &updates.pending else {
         return if restart { Err("安装包尚未就绪".into()) } else { Ok(()) };
     };
+    if info.channel != app_update::Channel::from_config(&read_config(app)?)? {
+        return Err("更新频道已更改，请重新检查更新".into());
+    }
     let _files = state.files.try_lock().map_err(|_| "正在操作客户端文件，请稍后重试")?;
     let mut phase = lock(&state.launch);
     if *phase != Phase::Idle { return Err("请等待当前任务完成".into()); }
@@ -571,7 +610,7 @@ fn apply_pending_update(app: &AppHandle, restart: bool) -> Result<(), String> {
         }
     }
     setup.launch_update(restart)?;
-    *pending = None;
+    updates.pending = None;
     *phase = Phase::Restarting;
     Ok(())
 }
@@ -628,6 +667,7 @@ pub fn run() {
             game_fonts::import_game_font,
             game_fonts::read_game_font,
             launch_window::set_launch_region,
+            set_app_update_channel,
             check_app_update,
             restart_for_update,
             load_backend_state,
@@ -887,6 +927,7 @@ pub(crate) fn default_config() -> Value {
     json!({
         "schemaVersion": 3,
         "keepInBackground": false,
+        "appUpdateChannel": app_update::Channel::default(),
         "theme": {
             "color": "#00AEC9",
             "scheme": "dark",
@@ -947,11 +988,15 @@ fn mods_root(app: &AppHandle) -> Result<PathBuf, String> {
 
 fn read_config(app: &AppHandle) -> Result<Value, String> {
     let path = config_path(app)?;
-    if !path.exists() {
-        return Ok(default_config());
+    let mut parsed = if path.exists() {
+        let text = fs::read_to_string(&path).map_err(|e| format!("读取配置失败: {e}"))?;
+        serde_json::from_str::<Value>(&text).map_err(|e|format!("配置损坏，保留原文件 {}：{e}",path.display()))?
+    } else { json!({}) };
+    // Actions stamps the Tauri package, not Cargo.toml. An explicit choice
+    // survives both a manual install and upgrades between release stages.
+    if parsed.is_object() && parsed.get("appUpdateChannel").is_none() {
+        parsed["appUpdateChannel"] = json!(app_update::Channel::for_version(&app.package_info().version));
     }
-    let text = fs::read_to_string(&path).map_err(|e| format!("读取配置失败: {e}"))?;
-    let parsed=serde_json::from_str::<Value>(&text).map_err(|e|format!("配置损坏，保留原文件 {}：{e}",path.display()))?;
     normalize_config(parsed)
 }
 
@@ -976,6 +1021,7 @@ fn normalize_config(mut cfg:Value)->Result<Value,String>{
     }
     let assign_chat_key = cfg["overlay"].get("chatShortcut").is_none();
     let mut cfg=merge_defaults(default_config(),cfg);
+    app_update::Channel::from_config(&cfg)?;
     for field in ["theme","engine","integrations","deployment","fastFlags"]{
         if !cfg[field].is_object(){return Err(format!("配置项 {field} 必须是对象"));}
     }

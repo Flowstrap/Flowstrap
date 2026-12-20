@@ -4,6 +4,7 @@ import './components.js';
 import { createModCatalog } from './mod-catalog.js';
 import { bindLinker } from './linker.js';
 import { createOverlaySettings, overlayDefaults } from './overlay-settings.js';
+import { bindChoice } from './overlay-controls.js';
 import './icons.js';
 import './monet.js';
 import { createGameFonts, fontLabel, fontMetadata } from './game-fonts.js';
@@ -34,6 +35,12 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     zintegration: 'zintegration 为内部集成分支，仅建议排查兼容性时使用'
   };
 
+  const APP_CHANNELS = {
+    daily: { hint: '跟随主分支每次通过检查的 GitHub Actions 构建。', empty: '暂无可用的 Daily 构建。' },
+    alpha: { hint: '接收 Alpha 预发布版。', empty: '暂未发布 Alpha 版。' },
+    stable: { hint: '只接收正式版。', empty: '暂未发布正式版，保留当前版本。' }
+  };
+
   const FALLBACK_ALLOWED_FLAGS = [
     'DFIntCSGLevelOfDetailSwitchingDistance',
     'DFIntCSGLevelOfDetailSwitchingDistanceL12',
@@ -59,6 +66,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     activePage: 'home',
     sidebarCollapsed: false,
     keepInBackground: false,
+    appUpdateChannel: appVersion.includes('+daily.') ? 'daily' : appVersion.split('+')[0].includes('-') ? 'alpha' : 'stable',
     dirty: false,
     theme: {
       color: '#00AEC9',
@@ -242,10 +250,11 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
         updateKPIs();
       });
       await listen('flowstrap:app-update-progress', event => {
-        const { percent, version } = event.payload;
-        if (!appUpdateBusy || !Number.isFinite(percent)) return;
+        const { requestId, percent, version } = event.payload;
+        if (!appUpdateBusy || requestId !== updateTicket || !Number.isFinite(percent)) return;
         const bar = document.getElementById('appUpdateProgress');
         bar.hidden = false;
+        appStatus.setAttribute('aria-busy', 'true');
         bar.value = percent;
         document.getElementById('appUpdateStatusLine').textContent = percent >= 100
           ? `正在校验 v${version} 安装包` : `正在下载 v${version} · ${percent}%`;
@@ -340,6 +349,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
           launchReady = true;
           if (cancelRequested) throw new Error('启动流程已取消');
         }
+        // A launch can have awaited begin_launch since this snapshot was taken.
+        config.appUpdateChannel = state.appUpdateChannel;
         await tauri.call('save_config', { config });
         if (snapshot === revision) markDirty(false);
         if (event === 'saveConfig') {
@@ -476,6 +487,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
         next[key] = { ...next[key], ...value };
       } else next[key] = value;
     }
+    if (!Object.hasOwn(APP_CHANNELS, next.appUpdateChannel)) throw new Error('启动器更新频道无效');
     if (!config?.fontScope && ['Inter', 'Noto Sans SC', 'JetBrains Mono'].includes(next.font)) next.fontScope = 'builder';
     if (!['all', 'builder'].includes(next.fontScope) || (next.font === 'Custom' && !next.customFont)) throw new Error('游戏字体设置不完整');
     next.fastFlags = flagsToRows(config?.fastFlags || {});
@@ -1437,6 +1449,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
   function getConfig() {
     return {
       keepInBackground: state.keepInBackground,
+      appUpdateChannel: state.appUpdateChannel,
       theme: clone(state.theme),
       integrations: clone(state.integrations),
       overlay: clone(state.overlay),
@@ -1526,6 +1539,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
   }
 
   let appUpdateBusy = false;
+  let channelSaving = false;
+  let updateTicket = 0;
   let retryTimer;
   let retryDelay = 60_000;
   const appCheck = document.getElementById('checkAppUpdateBtn');
@@ -1533,6 +1548,43 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
   const appStatus = document.getElementById('appUpdateStatusLine');
   const appPill = document.getElementById('appVersionPill');
   appPill.textContent = `v${appVersion}`;
+  const selectAppChannel = bindChoice(document.getElementById('appUpdateChannel'), changeAppChannel);
+
+  function renderAppChannel() {
+    selectAppChannel(state.appUpdateChannel);
+    document.getElementById('appChannelHint').textContent = APP_CHANNELS[state.appUpdateChannel].hint;
+    document.getElementById('appUpdateSource').textContent = state.appUpdateChannel === 'daily'
+      ? '通过 nightly.link 下载，按 GitHub 公布的 SHA-256 校验。'
+      : '自动选择 GitHub 或 GH Proxy 下载，校验 SHA-256。';
+  }
+
+  function refreshAppChannel() {
+    ++updateTicket;
+    clearTimeout(retryTimer);
+    retryDelay = 60_000;
+    appRestart.hidden = true;
+    appCheck.hidden = appCheck.disabled = appUpdateBusy = false;
+    appStatus.removeAttribute('aria-busy');
+    appStatus.textContent = '打开时自动检查并下载，退出时安装。';
+    document.getElementById('appUpdateProgress').hidden = true;
+    renderAppChannel();
+    void checkAppUpdate(true);
+  }
+
+  async function changeAppChannel(channel) {
+    if (channelSaving || appRestart.disabled || (isTauri && !state.desktopReady)) return renderAppChannel();
+    channelSaving = true;
+    try {
+      if (isTauri) await tauri.call('set_app_update_channel', { channel });
+      state.appUpdateChannel = channel;
+      refreshAppChannel();
+    } catch (error) {
+      renderAppChannel();
+      showSnackbar(`无法切换更新频道：${error?.message || error}`, 'alert');
+    } finally {
+      channelSaving = false;
+    }
+  }
 
   function retryAppUpdate() {
     retryTimer = setTimeout(() => void checkAppUpdate(true), retryDelay);
@@ -1546,20 +1598,27 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
       return;
     }
     clearTimeout(retryTimer);
+    const requestId = ++updateTicket;
     appUpdateBusy = appCheck.disabled = true;
     appStatus.textContent = '正在检查启动器更新…';
     try {
       // Rust selects the release and keeps the verified installer until exit.
-      const { release, staged, managed } = await tauri.call('check_app_update');
+      const { release, staged, managed } = await tauri.call('check_app_update', { requestId });
+      if (requestId !== updateTicket || release.channel !== state.appUpdateChannel) return;
       appPill.textContent = `v${release.currentVersion}`;
       if (staged) {
         appStatus.textContent = `v${release.latestVersion} 已就绪，退出 Flowstrap 时自动安装。`;
         appCheck.hidden = true;
         appRestart.hidden = false;
         if (!launching) showSnackbar(appStatus.textContent, 'checkCircle');
+      } else if (!release.published) {
+        appStatus.textContent = APP_CHANNELS[release.channel].empty;
+        if (!silent) showSnackbar(appStatus.textContent);
+        retryDelay = 60_000;
       } else if (!release.updateAvailable) {
-        appStatus.textContent = '已是最新版本。下次打开时自动检查。';
-        if (!silent) showSnackbar('Flowstrap 已是最新版本', 'checkCircle');
+        appStatus.textContent = release.currentVersion === release.latestVersion
+          ? '已是最新版本。下次打开时自动检查。' : `频道最新版本为 v${release.latestVersion}，保留当前版本。`;
+        if (!silent) showSnackbar(appStatus.textContent, 'checkCircle');
         retryDelay = 60_000;
       } else if (!managed) {
         appStatus.textContent = `发现 v${release.latestVersion}。当前副本未登记安装，不会自动替换。`;
@@ -1568,17 +1627,21 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
         retryAppUpdate();
       }
     } catch (error) {
+      if (requestId !== updateTicket) return;
       appStatus.textContent = `启动器更新失败，稍后自动重试：${error?.message || error}`;
       if (!silent) showSnackbar(appStatus.textContent, 'alert');
       retryAppUpdate();
     } finally {
-      document.getElementById('appUpdateProgress').hidden = true;
-      appUpdateBusy = appCheck.disabled = false;
+      if (requestId === updateTicket) {
+        appStatus.removeAttribute('aria-busy');
+        document.getElementById('appUpdateProgress').hidden = true;
+        appUpdateBusy = appCheck.disabled = false;
+      }
     }
   }
 
   async function installAppUpdate() {
-    if (appUpdateBusy || appRestart.hidden || launching || splash.active) return;
+    if (channelSaving || appUpdateBusy || appRestart.hidden || launching || splash.active) return;
     if (state.dirty) return showSnackbar('请先保存设置，再重启更新', 'alert');
     appUpdateBusy = appRestart.disabled = true;
     try {
@@ -2043,6 +2106,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
       document.getElementById('ffSearchInput').value = '';
       selectSegment('ffFilterChips', segment => segment.dataset.cat === 'all');
       initRender();
+      if (previous.appUpdateChannel !== state.appUpdateChannel) refreshAppChannel();
       if (!isTauri) showSnackbar('已重置界面配置');
     });
 
@@ -2092,6 +2156,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
   }
 
   function initRender() {
+    renderAppChannel();
     hydrateIcons();
     populateAllowlistDatalist();
     applyTheme();

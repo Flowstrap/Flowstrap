@@ -50,8 +50,8 @@ jobs:
       - name: Prepare bundled LGPL FFmpeg
         run: npm run prepare:ffmpeg
 
-      # Stamp only this checkout, not Release Please builds. The updater ignores
-      # SemVer build metadata when comparing a CI build to the matching release.
+      # Keep the release version unchanged. Daily builds are ordered by run and
+      # attempt, even when several successful builds share a calendar date.
       - name: Stamp Actions build date (UTC+8)
         id: stamp
         shell: pwsh
@@ -64,7 +64,10 @@ jobs:
             throw 'Expected matching frontend and Tauri versions'
           }
           $separator = if ($package.version.Contains('+')) { '.' } else { '+' }
-          $version = "$($package.version)$separator$day"
+          $stamp = if ($env:GITHUB_REF -eq 'refs/heads/main' -and ($env:GITHUB_EVENT_NAME -in 'push','workflow_dispatch')) {
+            "daily.$($env:GITHUB_RUN_NUMBER).$($env:GITHUB_RUN_ATTEMPT).$day"
+          } else { $day }
+          $version = "$($package.version)$separator$stamp"
           $package.version = $version
           $tauri.version = $version
           $package | ConvertTo-Json -Depth 100 | Set-Content -Encoding utf8 package.json
@@ -82,12 +85,10 @@ jobs:
 
       - name: Run Rust unit tests
         run: |
-          cargo test --manifest-path src-tauri/Cargo.toml --lib app_update::
-          cargo test --manifest-path src-tauri/Cargo.toml --lib installer::
-          cargo test --manifest-path src-tauri/Cargo.toml --lib deployment::
-          cargo test --manifest-path src-tauri/Cargo.toml --lib relay::
-          cargo test --manifest-path src-tauri/Cargo.toml --lib linker::
-          cargo test --manifest-path src-tauri/Cargo.toml --lib overlay::
+          foreach ($suite in 'app_update', 'installer', 'deployment', 'relay', 'linker', 'overlay') {
+            cargo test --manifest-path src-tauri/Cargo.toml --lib "${suite}::"
+            if ($LASTEXITCODE -ne 0) { throw "Failed Rust tests: $suite" }
+          }
 
       - name: Build Windows NSIS installer
         run: npm run tauri:build

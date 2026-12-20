@@ -1021,12 +1021,23 @@
                     </m3e-button>
                   </div>
                 </div>
-                <div class="m3e-list">
+                <div class="m3e-list" id="appUpdateSettings">
+                  <div class="m3e-list-item">
+                    <div class="item-copy">
+                      <div class="item-title" id="appChannelLabel">更新频道</div>
+                      <div class="item-desc" id="appChannelHint"></div>
+                    </div>
+                    <m3e-button-group id="appUpdateChannel" variant="connected" aria-labelledby="appChannelLabel" aria-describedby="appChannelHint">
+                      <m3e-button variant="tonal" toggle value="daily">Daily</m3e-button>
+                      <m3e-button variant="tonal" toggle value="alpha" selected>Alpha</m3e-button>
+                      <m3e-button variant="tonal" toggle value="stable">Stable</m3e-button>
+                    </m3e-button-group>
+                  </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">自动更新</div>
-                      <div class="item-desc" id="appUpdateStatusLine">打开时自动检查并下载，退出时安装。</div>
-                      <div class="item-desc">安装包自动选择 GitHub 直连或 GH Proxy 加速，下载后校验 SHA-256。</div>
+                      <div class="item-desc" id="appUpdateStatusLine" role="status">打开时自动检查并下载，退出时安装。</div>
+                      <div class="item-desc" id="appUpdateSource"></div>
                       <m3e-linear-progress-indicator id="appUpdateProgress" aria-label="启动器下载进度" max="100" value="0" hidden></m3e-linear-progress-indicator>
                     </div>
                     <span class="version-pill" id="appVersionPill"></span>

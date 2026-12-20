@@ -30,6 +30,72 @@ try {
   assert.equal((await config()).overlay.chatOpacity, 0);
   await page.locator('#chatOpacityThumb').press('End');
   assert.equal((await config()).overlay.chatOpacity, 100);
+  // The launcher checks the persisted channel on startup. Simulate an old
+  // check finishing after a switch and a staged package being superseded.
+  const launcher = await browser.newPage({ viewport: { width: 960, height: 680 }, reducedMotion: 'reduce' });
+  launcher.setDefaultTimeout(10000);
+  launcher.on('pageerror', error => { errors.push(error.message); console.error(error.message); });
+  await launcher.addInitScript(() => {
+    let channel = 'alpha';
+    window.channelWrites = [];
+    window.__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
+      transformCallback: callback => callback,
+      async invoke(cmd, args) {
+        if (cmd === 'plugin:event|listen') {
+          if (args.event === 'flowstrap:app-update-progress') window.updateProgress = args.handler;
+          return 1;
+        }
+        if (cmd === 'load_backend_state') return { config: { appUpdateChannel: channel } };
+        if (cmd === 'plugin:window|is_maximized') return false;
+        if (cmd === 'rb_linker_get_config') return { config: {} };
+        if (cmd === 'rb_linker_status') return { running: false };
+        if (cmd === 'roblox_storage') return { path: 'D:/Roblox', bytes: 1024 };
+        if (cmd === 'configure_overlay') return;
+        if (cmd === 'set_app_update_channel') {
+          if (window.failSave) throw new Error('保存失败');
+          window.channelWrites.push(args.channel);
+          channel = args.channel;
+          return;
+        }
+        if (cmd === 'check_app_update') {
+          const result = { managed: true, staged: channel !== 'stable', release: {
+            channel, published: channel !== 'stable', currentVersion: '0.1.6-alpha', latestVersion: '0.1.7-alpha'
+          }};
+          if (channel !== 'alpha') return result;
+          return new Promise(resolve => { window.finishOldCheck = () => {
+            window.updateProgress({ payload: { requestId: args.requestId, version: 'old', percent: 66 } });
+            resolve(result);
+          }; });
+        }
+        throw new Error(`Unexpected launcher command ${cmd}`);
+      }
+    };
+  });
+  await launcher.goto(origin);
+  await launcher.waitForFunction(() => Boolean(window.finishOldCheck));
+  await launcher.locator('#desktopNav [data-page="deployment"]').click();
+  const channelButton = value => launcher.locator(`#appUpdateChannel m3e-button[value="${value}"]`);
+  assert.equal(await channelButton('alpha').evaluate(el => el.selected), true);
+  await channelButton('alpha').press('ArrowRight');
+  await launcher.waitForFunction(() => document.querySelector('#appUpdateStatusLine').textContent.includes('暂未发布正式版'));
+  await launcher.evaluate(() => window.finishOldCheck());
+  assert.equal(await launcher.locator('#installAppUpdateBtn').isVisible(), false);
+  assert.match(await launcher.locator('#appUpdateStatusLine').innerText(), /暂未发布正式版/);
+  await channelButton('daily').click();
+  await launcher.locator('#installAppUpdateBtn').waitFor();
+  assert.match(await launcher.locator('#appChannelHint').innerText(), /GitHub Actions/);
+  await channelButton('stable').click();
+  await launcher.locator('#installAppUpdateBtn').waitFor({ state: 'hidden' });
+  await launcher.evaluate(() => { window.failSave = true; });
+  await channelButton('daily').click();
+  assert.equal(await channelButton('stable').evaluate(el => el.selected), true);
+  assert.deepEqual(await launcher.evaluate(() => window.channelWrites), ['stable', 'daily', 'stable']);
+  const saved = await launcher.evaluate(() => window.FlowstrapAPI.getConfig());
+  assert.deepEqual([saved.appUpdateChannel, saved.deployment.channel], ['stable', 'LIVE']);
+  assert.ok(await launcher.locator('#appUpdateSettings').evaluate(el => el.scrollWidth <= el.clientWidth));
+  await launcher.close();
+
   await page.setViewportSize({ width: 384, height: 276 });
   await page.addInitScript(() => {
     window.sent = [];

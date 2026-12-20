@@ -1,5 +1,6 @@
 //! Only the native release resolver chooses the executable, size and digest.
 //! Both the launcher and the NSIS wizard use this exact download path.
+mod daily;
 mod download;
 use reqwest::blocking::Client;
 use semver::Version;
@@ -15,13 +16,74 @@ use std::{
 
 const RELEASES_API_URL: &str =
     "https://api.github.com/repos/Flowstrap/Flowstrap/releases?per_page=20";
+const STABLE_API_URL: &str = "https://api.github.com/repos/Flowstrap/Flowstrap/releases/latest";
 const RELEASE_FEED: &str = "https://github.com/Flowstrap/Flowstrap/releases.atom";
 const ASSET_BASE: &str = "https://github.com/Flowstrap/Flowstrap/releases/download";
 const MAX_INSTALLER_BYTES: u64 = 512 * 1024 * 1024;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Channel {
+    Daily,
+    Alpha,
+    Stable,
+}
+
+impl Default for Channel {
+    fn default() -> Self {
+        if env!("CARGO_PKG_VERSION_PRE").is_empty() {
+            Self::Stable
+        } else {
+            Self::Alpha
+        }
+    }
+}
+impl Channel {
+    pub fn for_version(version: &Version) -> Self {
+        if daily::build(version).is_some() {
+            Self::Daily
+        } else if version.pre.is_empty() {
+            Self::Stable
+        } else {
+            Self::Alpha
+        }
+    }
+
+    pub fn from_config(config: &serde_json::Value) -> Result<Self, String> {
+        serde_json::from_value(config["appUpdateChannel"].clone())
+            .map_err(|_| "启动器更新频道无效".into())
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Updates {
+    pub channel: Channel,
+    pub generation: u64,
+    pub pending: Option<(UpdateInfo, VerifiedInstaller)>,
+}
+impl Updates {
+    pub fn ensure_current(&self, generation: u64) -> Result<(), String> {
+        if self.generation == generation {
+            Ok(())
+        } else {
+            Err("更新频道已更改".into())
+        }
+    }
+
+    pub fn select(&mut self, channel: Channel) {
+        if self.channel != channel {
+            self.channel = channel;
+            self.generation += 1;
+            self.pending = None;
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateInfo {
+    pub channel: Channel,
+    pub published: bool,
     current_version: String,
     pub latest_version: String,
     pub update_available: bool,
@@ -104,21 +166,33 @@ fn parse_version(raw: &str) -> Option<Version> {
 pub fn is_newer(latest: &str, current: &str) -> bool {
     parse_version(latest)
         .zip(parse_version(current))
-        .is_some_and(|(new, old)| new.cmp_precedence(&old).is_gt())
+        .is_some_and(|(new, old)| match new.cmp_precedence(&old) {
+            std::cmp::Ordering::Greater => true,
+            std::cmp::Ordering::Less => false,
+            // Only a Daily stamp participates in ordering. The NSIS handoff
+            // uses this same check against the registered installed version.
+            std::cmp::Ordering::Equal => daily::build(&new) > daily::build(&old),
+        })
 }
 
-fn pick_latest_release<'a>(
-    releases: &'a [GithubRelease],
-    current_version: &str,
-) -> Option<&'a GithubRelease> {
-    let current = parse_version(current_version)?;
-    let include_pre = current.major == 0 || !current.pre.is_empty();
+fn pick_latest_release(releases: &[GithubRelease], channel: Channel) -> Option<&GithubRelease> {
     releases
         .iter()
         .filter(|r| !r.draft)
         .filter_map(|r| {
             let v = parse_version(&r.tag_name)?;
-            (include_pre || (!r.prerelease && v.pre.is_empty())).then_some((v, r))
+            if daily::build(&v).is_some() {
+                return None;
+            }
+            let allowed = match channel {
+                Channel::Stable => !r.prerelease && v.pre.is_empty(),
+                Channel::Alpha => {
+                    v.pre.split('.').next() == Some("alpha")
+                        || (v.major == 0 && v.pre.is_empty() && r.prerelease)
+                }
+                Channel::Daily => false,
+            };
+            allowed.then_some((v, r))
         })
         .max_by(|a, b| a.0.cmp_precedence(&b.0))
         .map(|(_, r)| r)
@@ -176,6 +250,16 @@ fn pick_installer_asset(
         };
         checksum(&fetch_sums(&sums.browser_download_url)?, &name).ok_or("校验清单与安装包不符")?
     };
+    let sha256 = parse_digest(&hash)?;
+    Ok(Some(InstallerAsset {
+        name,
+        size: asset.size,
+        url: asset.browser_download_url.clone(),
+        sha256,
+    }))
+}
+
+fn parse_digest(hash: &str) -> Result<[u8; 32], String> {
     if hash.len() != 64 || !hash.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err("安装包 SHA-256 格式无效".into());
     }
@@ -184,12 +268,22 @@ fn pick_installer_asset(
         *byte = u8::from_str_radix(&hash[i * 2..i * 2 + 2], 16)
             .map_err(|_| "安装包 SHA-256 格式无效")?;
     }
-    Ok(Some(InstallerAsset {
-        name,
-        size: asset.size,
-        url: asset.browser_download_url.clone(),
-        sha256,
-    }))
+    Ok(sha256)
+}
+
+fn stable_release(client: &Client) -> Result<Vec<GithubRelease>, String> {
+    let response = client
+        .get(STABLE_API_URL)
+        .send()
+        .map_err(|e| e.without_url().to_string())?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(vec![]);
+    }
+    let release = response
+        .error_for_status()
+        .and_then(|r| r.json::<GithubRelease>())
+        .map_err(|e| format!("检查正式版失败：{}", e.without_url()))?;
+    Ok(vec![release])
 }
 
 fn release_list(client: &Client) -> Result<Vec<GithubRelease>, String> {
@@ -208,7 +302,9 @@ fn feed_tags(feed: &str) -> Vec<GithubRelease> {
     links
         .captures_iter(feed)
         .filter_map(|c| {
-            parse_version(&c[1])?;
+            if parse_version(&c[1])?.pre.is_empty() {
+                return None;
+            }
             Some(GithubRelease {
                 tag_name: c[1].to_owned(),
                 draft: false,
@@ -235,10 +331,13 @@ fn feed_fallback(client: &Client, current: &str) -> Result<Vec<GithubRelease>, S
     if text.len() > 2 * 1024 * 1024 {
         return Err("版本列表过大".into());
     }
+    // The feed does not expose GitHub's prerelease flag. Only an explicit
+    // Alpha tag is safe to classify when the REST quota is exhausted.
     let candidates = feed_tags(&text);
-    let tag = &pick_latest_release(&candidates, current)
-        .ok_or("未能确认 GitHub 版本")?
-        .tag_name;
+    let Some(candidate) = pick_latest_release(&candidates, Channel::Alpha) else {
+        return Ok(vec![]);
+    };
+    let tag = &candidate.tag_name;
     let mut release = GithubRelease {
         tag_name: tag.clone(),
         draft: false,
@@ -279,16 +378,21 @@ fn feed_fallback(client: &Client, current: &str) -> Result<Vec<GithubRelease>, S
     Ok(vec![release])
 }
 
+// The standalone setup has no launcher config. Stay on its own track.
 pub fn check_latest(current_version: &str) -> Result<UpdateInfo, String> {
+    let version = parse_version(current_version).ok_or("当前版本无效")?;
+    check_channel(current_version, Channel::for_version(&version))
+}
+
+pub(crate) fn check_channel(current_version: &str, channel: Channel) -> Result<UpdateInfo, String> {
     let client = http_client(current_version, Duration::from_secs(15))?;
-    let releases = release_list(&client).or_else(|error| {
-        if parse_version(current_version).is_some_and(|v| v.major == 0 || !v.pre.is_empty()) {
-            feed_fallback(&client, current_version).map_err(|_| error)
-        } else {
-            Err(error)
-        }
-    })?;
-    let release = pick_latest_release(&releases, current_version);
+    let releases = match channel {
+        Channel::Daily => return daily::check(&client, current_version),
+        Channel::Stable => stable_release(&client)?,
+        Channel::Alpha => release_list(&client)
+            .or_else(|error| feed_fallback(&client, current_version).map_err(|_| error))?,
+    };
+    let release = pick_latest_release(&releases, channel);
     let latest_version = release
         .map(|r| r.tag_name.trim_start_matches(['v', 'V']))
         .unwrap_or(current_version);
@@ -313,6 +417,8 @@ pub fn check_latest(current_version: &str) -> Result<UpdateInfo, String> {
         None
     };
     Ok(UpdateInfo {
+        channel,
+        published: release.is_some(),
         current_version: current_version.into(),
         latest_version: latest_version.into(),
         update_available,
@@ -379,25 +485,32 @@ impl UpdateInfo {
         let dest = dir.join("Flowstrap-setup.exe");
         crate::guard_path(&dest)?;
         progress(0)?;
-        // Bounded cache: even a retry after an interrupted handoff needs a
-        // fresh match against the release metadata before it can run.
-        if let Ok(verified) = asset.verify(&dest) {
-            return Ok(verified);
-        }
         fs::create_dir_all(&dir).map_err(crate::io_error)?;
-        let tmp = tauri::async_runtime::block_on(download::fetch(
-            asset,
-            &self.current_version,
-            &dir,
-            &mut progress,
-        ))?;
+        let (tmp, installer) = if self.channel == Channel::Daily {
+            daily::download(asset, &self.current_version, &dir, &mut progress)?
+        } else {
+            // The release digest covers the EXE directly. Daily's digest
+            // covers the whole archive and must never validate an EXE cache.
+            if let Ok(verified) = asset.verify(&dest) {
+                return Ok(verified);
+            }
+            (
+                tauri::async_runtime::block_on(download::fetch(
+                    asset,
+                    &self.current_version,
+                    &dir,
+                    &mut progress,
+                ))?,
+                asset.clone(),
+            )
+        };
         progress(100)?;
         tmp.as_file().sync_all().map_err(crate::io_error)?;
         drop(
             tmp.persist(&dest)
                 .map_err(|e| format!("保存安装包失败：{e}"))?,
         );
-        asset.verify(&dest)
+        installer.verify(&dest)
     }
 }
 
@@ -447,21 +560,80 @@ mod tests {
     }
 
     #[test]
-    fn release_picker_includes_prereleases_before_1_0_and_skips_after() {
+    fn daily_builds_are_ordered_without_downgrading_releases() {
+        let first = "0.1.6-alpha+daily.98.1.2026-12-21";
+        let rerun = "0.1.6-alpha+daily.98.2.2026-12-21";
+        let next = "0.1.6-alpha+daily.100.1.2026-12-21";
+        for (new, old) in [
+            (first, "0.1.6-alpha"),
+            (first, "0.1.6-alpha+2026-12-21"),
+            (rerun, first),
+            (next, rerun),
+            ("0.1.6", next),
+            ("0.1.7-alpha", next),
+        ] {
+            assert!(is_newer(new, old));
+            assert!(!is_newer(old, new));
+            assert!(!is_newer(new, new));
+        }
+        assert!(!is_newer("0.1.6-alpha+123", "0.1.6-alpha"));
+        for (raw, expected) in [
+            (next, Channel::Daily),
+            ("0.1.6-alpha", Channel::Alpha),
+            ("1.0.0", Channel::Stable),
+        ] {
+            assert_eq!(
+                Channel::for_version(&Version::parse(raw).unwrap()),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn channel_settings_are_validated_independently_of_roblox() {
+        use serde_json::json;
+        let old = crate::normalize_config(json!({"deployment":{"channel":"LIVE"}})).unwrap();
+        assert_eq!(Channel::from_config(&old).unwrap(), Channel::default());
+        for name in ["daily", "alpha", "stable"] {
+            let config = crate::normalize_config(json!({"appUpdateChannel": name})).unwrap();
+            assert_eq!(config["deployment"]["channel"], "LIVE");
+            assert_eq!(config["appUpdateChannel"], name);
+        }
+        for invalid in [json!("beta"), json!("LIVE"), json!(true), json!(null)] {
+            assert!(crate::normalize_config(json!({"appUpdateChannel":invalid})).is_err());
+        }
+    }
+
+    #[test]
+    fn channels_are_explicit_and_never_silently_fall_back() {
         let releases = vec![
             sample_release("v0.1.1-alpha.1", true, false),
             sample_release("v0.1.1-alpha.2", true, false),
             sample_release("v0.2.0-alpha.1", true, true),
         ];
-        let picked = pick_latest_release(&releases, "0.1.0").unwrap();
+        let picked = pick_latest_release(&releases, Channel::Alpha).unwrap();
         assert_eq!(picked.tag_name, "v0.1.1-alpha.2");
 
         let stable_releases = vec![
             sample_release("v1.0.0", false, false),
             sample_release("v1.1.0-alpha.1", true, false),
         ];
-        let picked_stable = pick_latest_release(&stable_releases, "1.0.0").unwrap();
+        let picked_stable = pick_latest_release(&stable_releases, Channel::Stable).unwrap();
         assert_eq!(picked_stable.tag_name, "v1.0.0");
+        assert!(pick_latest_release(&releases, Channel::Stable).is_none());
+        assert!(pick_latest_release(&stable_releases, Channel::Daily).is_none());
+        assert_eq!(
+            pick_latest_release(&stable_releases, Channel::Alpha)
+                .unwrap()
+                .tag_name,
+            "v1.1.0-alpha.1"
+        );
+        let stable = [
+            sample_release("v1.1.1", false, false),
+            sample_release("v1.1.2-beta", true, false),
+            sample_release("v2.0.0-alpha+daily.1.1.2026-12-21", true, false),
+        ];
+        assert!(pick_latest_release(&stable, Channel::Alpha).is_none());
     }
 
     #[test]
@@ -474,12 +646,12 @@ mod tests {
           <link rel="alternate" type="text/html" href="https://github.com/Flowstrap/Flowstrap/releases/tag/v9.0.0?x=1"/>
         </feed>"#,
         );
-        assert_eq!(tags.len(), 2);
+        assert_eq!(tags.len(), 1);
         assert_eq!(
-            pick_latest_release(&tags, "0.1.0").unwrap().tag_name,
-            "v0.4.3"
+            pick_latest_release(&tags, Channel::Alpha).unwrap().tag_name,
+            "v0.4.2-alpha"
         );
-        assert!(pick_latest_release(&tags, "1.0.0").is_none());
+        assert!(pick_latest_release(&tags, Channel::Stable).is_none());
     }
 
     #[test]
@@ -555,6 +727,8 @@ mod tests {
         };
         fs::write(&path, &data).unwrap();
         let info = UpdateInfo {
+            channel: Channel::Stable,
+            published: true,
             current_version: "0.1.0".into(),
             latest_version: "0.2.0".into(),
             update_available: true,
@@ -564,7 +738,18 @@ mod tests {
         assert_eq!(verified.command().unwrap().get_program(), path.as_os_str());
         #[cfg(windows)]
         assert!(fs::write(&path, b"other").is_err());
-        drop(verified);
+        let mut updates = Updates {
+            channel: Channel::Stable,
+            pending: Some((info.clone(), verified)),
+            ..Updates::default()
+        };
+        let original = updates.generation;
+        updates.select(Channel::Stable);
+        assert!(updates.ensure_current(original).is_ok() && updates.pending.is_some());
+        updates.select(Channel::Daily);
+        assert!(updates.pending.is_none());
+        updates.select(Channel::Stable);
+        assert!(updates.ensure_current(original).is_err());
         let asset = info.installer.unwrap();
         data[2048] = 9;
         fs::write(&path, &data).unwrap();
