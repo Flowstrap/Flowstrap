@@ -602,6 +602,12 @@ m3e-theme {
 }
 #page-deployment [hidden] { display: none; }
 #appUpdateProgress { margin-block-start: 10px; }
+#gameStorage .m3e-list-item { flex-wrap: wrap; gap: 14px; }
+#gameStorage .item-copy { flex-basis: 320px; }
+#gameFolderPath { overflow-wrap: anywhere; user-select: text; }
+#gameMoveDialog[open] { width: min(460px, 100% - 40px); }
+#gameMoveDialog .modal-heading { gap: 14px; }
+#gameMovePercent { font-variant-numeric: tabular-nums; }
 
 .m3e-list {
   display: flex;

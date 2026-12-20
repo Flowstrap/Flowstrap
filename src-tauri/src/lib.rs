@@ -12,7 +12,7 @@ mod protocol;
 mod relay;
 mod resources;
 use chrono::Utc;
-use deployment::{normalize_channel, check_update_internal, Target};
+use deployment::{normalize_channel, check_update_internal, storage, Target};
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -61,9 +61,12 @@ pub struct RuntimeState {
 }
 
 #[derive(Default, PartialEq, Debug, Clone, Copy)]
-enum Phase { #[default] Idle, Preparing, Cancelled, Submitted, Updating, UpdateCancelled, Publishing, Restarting }
+enum Phase { #[default] Idle, Preparing, Cancelled, Submitted, Updating, UpdateCancelled, Publishing, Moving, MoveCancelled, FinishingMove, Restarting }
 
 impl Phase {
+    fn moving(&self) -> bool {
+        matches!(self, Self::Moving | Self::MoveCancelled | Self::FinishingMove)
+    }
     fn begin(&mut self) -> Result<(),String> {
         if *self!=Self::Idle {return Err("正在启动或更新，请稍后重试".into());}
         *self=Self::Preparing; Ok(())
@@ -374,6 +377,7 @@ fn check_update(app: AppHandle, channel: String) -> Result<(), String> {
         let state = app.state::<RuntimeState>();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _files = state.files.try_lock().map_err(|_| "正在操作客户端文件，请稍后重试")?;
+            let _lease = storage::lease(&app)?;
             tauri::async_runtime::block_on(check_update_internal(&app, &channel))
         })).unwrap_or_else(|_| Err("客户端更新意外中断，请重试".into()));
         *lock(&state.launch) = Phase::Idle;
@@ -437,6 +441,7 @@ async fn install_roblox_version(
         if *lock(&state.launch) != Phase::Idle {
             return Err("已有启动任务正在执行，请稍后再下载版本".into());
         }
+        let _lease = storage::lease(&handle)?;
         tauri::async_runtime::block_on(deployment::install_custom(
             &handle,
             target,
@@ -459,6 +464,7 @@ async fn clean_cache(app: AppHandle, ids: Vec<String>) -> Result<Vec<CacheItem>,
     tauri::async_runtime::spawn_blocking(move || {
         let state=app.state::<RuntimeState>();
         let _files=state.files.try_lock().map_err(|_|"正在操作客户端文件，请稍后重试")?;
+        let _lease = storage::lease(&app)?;
         if ids.is_empty(){return Err("请先选择要清理的目录".into());}
         for (_,path) in cache_candidates(&app) {
             if !ids.contains(&stable_id(&path)) || !path.exists() { continue; }
@@ -620,6 +626,9 @@ pub fn run() {
             launch,
             stop_launch,
             check_update,
+            storage::roblox_storage,
+            storage::relocate_roblox,
+            storage::cancel_roblox_move,
             list_roblox_versions,
             install_roblox_version,
             scan_cache,
@@ -643,6 +652,10 @@ pub fn run() {
                 main.on_window_event(move |event| {
                     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                         let state = handle.state::<RuntimeState>();
+                        if lock(&state.launch).moving() {
+                            api.prevent_close();
+                            return;
+                        }
                         if state.keep_in_background.load(Ordering::Acquire)
                             && !state.exiting.load(Ordering::Acquire)
                         {
@@ -671,6 +684,7 @@ pub fn run() {
                             }
                         }
                         "tray_quit" => {
+                            if lock(&app.state::<RuntimeState>().launch).moving() { return; }
                             app.state::<RuntimeState>().exiting.store(true, Ordering::Release);
                             app.exit(0);
                         }
@@ -766,6 +780,7 @@ fn launch_argument(mode:&str, place:Option<&str>)->Result<Option<String>,String>
 fn launch_worker(app:&AppHandle,request:LaunchRequest)->Result<LaunchResult,String>{
     let state=app.state::<RuntimeState>();
     let _files=lock(&state.files);
+    let _lease=storage::lease(app)?;
     let config=&request.config;
     let studio=request.mode=="studio";
     let target=if studio {Target::Studio}else{Target::Player};
@@ -837,7 +852,7 @@ fn apply_client_settings(app: &AppHandle, target: Target, channel: &str, dir: &P
     warnings.extend(validation.warnings.iter().cloned());
     progress(app,81,"正在准备客户端设置",&format!("{} 项 FastFlags",object_len(&validation.accepted)))?;
     let data=data_dir(app)?;
-    let backup=data.join("backups").join(target.api()).join(channel).join(dir.file_name().ok_or("版本目录无效")?);
+    let backup=storage::root(app)?.join("backups").join(target.api()).join(channel).join(dir.file_name().ok_or("版本目录无效")?);
     let settings_path=resources::flags(dir,&backup,&validation.accepted)?;
     if !studio {
         ensure_not_cancelled(app)?;
@@ -1095,7 +1110,7 @@ fn cache_candidates(app:&AppHandle)->Vec<(String,PathBuf)>{
     if let Some(root)=roblox_root(){
         for (name,dir) in [("Roblox 日志","logs"),("Roblox 下载缓存","Downloads")] {candidates.push((name.into(),root.join(dir)));}
     }
-    if let Ok(dir)=data_dir(app){candidates.push(("Flowstrap 安装包缓存".into(),dir.join("packages")));}
+    if let Ok(dir)=storage::root(app){candidates.push(("Flowstrap 安装包缓存".into(),dir.join("packages")));}
     candidates
 }
 

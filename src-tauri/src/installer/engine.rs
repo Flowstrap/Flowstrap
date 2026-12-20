@@ -17,7 +17,7 @@ const LICENSE: &str = r"licenses\rb-linker-rs.txt";
 const FFMPEG_LICENSE: &str = r"licenses\ffmpeg.txt";
 const LOADER: &str = "WebView2Loader.dll";
 
-pub(super) fn check_directory(dir: &Path) -> Result<(), String> {
+pub(crate) fn check_directory(dir: &Path) -> Result<(), String> {
     let mut parts = dir.components();
     let local =
         matches!(parts.next(), Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::Disk(_)));

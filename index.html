@@ -955,6 +955,29 @@
                 </div>
               </div>
 
+              <div class="group-wrap" id="gameStorage">
+                <div class="group-heading">
+                  <span>Roblox 安装位置</span>
+                  <span class="version-pill" id="gameFolderSize" hidden></span>
+                </div>
+                <div class="m3e-list">
+                  <div class="m3e-list-item">
+                    <div class="item-copy">
+                      <div class="item-title" id="gameFolderPath" dir="auto">正在读取安装位置…</div>
+                      <div class="item-desc">更改位置时，会一起迁移 Player、Studio、安装包缓存和资源备份。</div>
+                      <div class="item-desc" id="gameFolderStatus" role="status" hidden></div>
+                    </div>
+                    <div class="heading-actions">
+                      <m3e-button variant="text" id="retryGameFolder" hidden>重试</m3e-button>
+                      <m3e-button variant="text" id="resetGameFolder" hidden>恢复默认</m3e-button>
+                      <m3e-button variant="tonal" id="changeGameFolder" disabled>
+                        <span class="ico sm" slot="icon" data-ico="folder"></span>更改位置
+                      </m3e-button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <div class="group-wrap">
                 <div class="group-heading">
                   <span>更新渠道</span>
@@ -1211,6 +1234,16 @@
         <m3e-button variant="tonal" id="copyJsonBtn">复制</m3e-button>
         <m3e-button variant="filled" id="applyJsonImportBtn">应用导入</m3e-button>
       </div>
+    </dialog>
+
+    <dialog class="modal-dialog" id="gameMoveDialog" closedby="none" aria-labelledby="gameMoveStep" aria-describedby="gameMoveHelp">
+      <div class="modal-heading">
+        <h1 id="gameMoveStep" role="status">正在迁移 Roblox</h1>
+        <span class="version-pill" id="gameMovePercent">0%</span>
+      </div>
+      <m3e-linear-progress-indicator id="gameMoveProgress" aria-label="Roblox 迁移进度" max="100" value="0"></m3e-linear-progress-indicator>
+      <div class="item-desc" id="gameMoveHelp">校验通过后才会清理原文件。迁移期间请勿启动 Roblox 或断开磁盘。</div>
+      <div class="modal-actions"><m3e-button variant="tonal" id="cancelGameMove">取消迁移</m3e-button></div>
     </dialog>
 
     <div class="snackbar" id="snackbar" role="status" aria-live="polite">

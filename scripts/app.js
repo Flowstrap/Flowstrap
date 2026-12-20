@@ -6,6 +6,7 @@ import { createOverlaySettings, overlayDefaults } from './overlay-settings.js';
 import './icons.js';
 import './monet.js';
 import { createGameFonts, fontLabel, fontMetadata } from './game-fonts.js';
+import { createRobloxStorage } from './roblox-storage.js';
 import { createLaunchWindow } from './launch-window.js';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -209,6 +210,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     async bindEvents() {
       if (!isTauri) return;
       await overlay.events();
+      await listen('flowstrap:storage-progress', event => storage.progress(event.payload));
       await listen('flowstrap:launch-progress', event => setLaunchProgress(event.payload || {}));
       await listen('flowstrap:client-state', event => {
         const before = selectedInstallation();
@@ -263,6 +265,20 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
       });
     }
   };
+
+  const storage = createRobloxStorage({
+    desktop: isTauri, call: tauri.call.bind(tauri), notify: showSnackbar,
+    busy() {
+      if (launching || splash.active || downloadingCustomVersion) return '请等待当前任务完成';
+      if (clientStatus.playerRunning || clientStatus.studioRunning) return '请先关闭 Roblox Player 和 Studio';
+    },
+    onMoved() {
+      clearUpdateInfo();
+      window.FlowstrapAPI.setCacheItems([]);
+      void tauri.call('scan_cache').then(items => window.FlowstrapAPI.setCacheItems(items))
+        .catch(() => showSnackbar('安装位置已更新，请重新扫描缓存', 'alert'));
+    }
+  });
 
   function setUpdateButtonsDisabled(disabled) {
     for (const id of ['menuCheckUpdate', 'checkUpdatePageBtn']) {
@@ -355,6 +371,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
         state.cacheItems = await tauri.call('clean_cache', { ids: payload.map(c => c.id) }) || [];
         renderCacheItems();
         updateKPIs();
+        void storage.refresh();
         showSnackbar('已清理选中的缓存');
         return state.cacheItems;
       }
@@ -564,6 +581,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     document.querySelectorAll('.page-view').forEach(v => v.classList.toggle('active', v.id === 'page-' + pageId));
     document.querySelectorAll('#desktopNav .rail-item').forEach(b => b.classList.toggle('active', b.dataset.page === pageId));
     document.querySelectorAll('#mobileNav .mobile-btn').forEach(b => b.classList.toggle('active', b.dataset.page === pageId));
+    if (pageId === 'deployment' && state.desktopReady) void storage.refresh();
   }
 
   function upsertFastFlag(name, value, category) {
@@ -789,7 +807,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     if (heroChannel) heroChannel.textContent = `${channel} 分支`;
 
     const installation = selectedInstallation();
-    const status = { installed: 'Player 已安装', missing: 'Player 未安装', damaged: 'Player 文件损坏' };
+    const status = { installed: 'Player 已安装', missing: 'Player 未安装', damaged: 'Player 文件损坏', unavailable: '安装目录不可用' };
     const player = status[installation?.player] || (isTauri ? '正在检测客户端' : '网页预览模式');
     const studio = installation?.studio === 'installed' ? ' · Studio 已安装' :
       installation?.studio === 'damaged' ? ' · Studio 待修复' : '';
@@ -1264,6 +1282,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
       }
       if (matched) matched.installed = true;
       await runOperation('saveConfig', getConfig());
+      void storage.refresh();
       showSnackbar(`已安装并锁定 ${res?.version || hash}`);
     } catch (error) {
       showSnackbar(`下载指定版本失败：${error}`, 'alert');
@@ -1329,6 +1348,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     splash.finish({ success, cancelled, title: success ? 'Player 已就绪' : cancelled ? '更新已取消' : '更新失败', sub: message });
     if (success) {
       showSnackbar(message, 'checkCircle');
+      void storage.refresh();
       void tauri.call('scan_cache').then(items => {
         if (items) window.FlowstrapAPI.setCacheItems(items);
       }).catch(() => {});

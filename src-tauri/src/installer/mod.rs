@@ -1,6 +1,7 @@
 //! Only loaded by the NSIS wrapper. Never expose install commands in the
 //! launcher or reuse its profile, config migration, overlay, or game watcher.
 mod engine;
+pub(crate) use engine::check_directory;
 mod registry;
 mod shell;
 

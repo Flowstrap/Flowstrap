@@ -1,5 +1,6 @@
 //! A version is visible to the launcher only after a complete, verified extraction.
 mod installation;
+pub(crate) mod storage;
 use super::*;
 use md5::{Digest, Md5};
 use std::future::Future;
@@ -131,7 +132,7 @@ pub fn list_history(
     limit: usize,
 ) -> Result<Vec<HistoryEntry>, String> {
     let channel = normalize_channel(channel)?;
-    let root = data_dir(app)?.join("clients").join(target.api()).join(&channel);
+    let root = storage::root(app)?.join("clients").join(target.api()).join(&channel);
     let http = Client::builder()
         .https_only(true)
         .connect_timeout(Duration::from_secs(8))
@@ -204,10 +205,10 @@ fn local(root: &Path, target: Target) -> Option<Version> {
 // This is deliberately local and cheap. It runs independently of tracking and
 // also covers channel changes that haven't been saved to config.json yet.
 pub fn installations(app: &AppHandle) -> Result<Value, String> {
-    let clients = data_dir(app)?.join("clients");
+    let clients = storage::root(app).map(|p| p.join("clients"));
     let mut result = Map::new();
     for channel in ["LIVE", "zlive", "zcanary", "zintegration"] {
-        let status = |target: Target| installation::status(&clients.join(target.api()).join(channel), target);
+        let status = |target: Target| clients.as_ref().map_or("unavailable", |base| installation::status(&base.join(target.api()).join(channel), target));
         result.insert(channel.into(), json!({"player": status(Target::Player), "studio": status(Target::Studio)}));
     }
     Ok(Value::Object(result))
@@ -217,7 +218,7 @@ pub fn installations(app: &AppHandle) -> Result<Value, String> {
 // Fetch once and never use the offline fallback here: it cannot prove freshness.
 pub async fn check_update_internal(app: &AppHandle, channel: &str) -> Result<UpdateResult, String> {
     let target = Target::Player;
-    let root = data_dir(app)?.join("clients").join(target.api()).join(channel);
+    let root = storage::root(app)?.join("clients").join(target.api()).join(channel);
     guard_path(&root.join("current.json"))?;
     require_stopped(target)?;
     progress(app, 3, "正在检查 Player 版本", channel)?;
@@ -555,7 +556,7 @@ async fn install(app: &AppHandle, http: &reqwest::Client, root: &Path, target: T
     })?;
     ensure_not_cancelled(app)?;
     let staged = if !reused {
-        let data = data_dir(app)?;
+        let data = storage::root(app)?;
         let cache = &data.join("packages");
         let backup = data.join("backups").join(target.api()).join(channel).join(upload);
         let repair = dest.exists() || backup.exists() ||
@@ -627,7 +628,7 @@ async fn install(app: &AppHandle, http: &reqwest::Client, root: &Path, target: T
 }
 
 pub async fn prepare(app:&AppHandle,target:Target,channel:&str,auto:bool,pinned:Option<&str>,warnings:&mut Vec<String>)->Result<PreparedClient,String> {
-    let data=data_dir(app)?;
+    let data=storage::root(app)?;
     let root=data.join("clients").join(target.api()).join(channel);
     guard_path(&root.join("current.json"))?;
     let current = installation::current(&root);
@@ -673,7 +674,7 @@ pub async fn install_custom(
     if hash.is_empty() {
         return Err("请先选择或输入要下载的 Roblox 版本哈希".into());
     }
-    let data = data_dir(app)?;
+    let data = storage::root(app)?;
     let root = data.join("clients").join(target.api()).join(&channel);
     guard_path(&root.join("current.json"))?;
     let http = client()?;
