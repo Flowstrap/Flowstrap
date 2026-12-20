@@ -56,6 +56,8 @@ pub struct RuntimeState {
     watcher: AtomicBool,
     tracking: Mutex<activity::Preferences>,
     files: Mutex<()>,
+    keep_in_background: AtomicBool,
+    exiting: AtomicBool,
 }
 
 #[derive(Default, PartialEq, Debug, Clone, Copy)]
@@ -268,6 +270,7 @@ async fn load_backend_state(app: AppHandle, legacy_config: Option<Value>) -> Res
         let recent_games=recent_games_from_config(&config);
         let fast_flags=config["fastFlags"].clone();
         let (player_allowed_flags, player_allowlist_updated_at)=load_cached_allowlist(&app);
+        state.keep_in_background.store(config["keepInBackground"].as_bool().unwrap_or(false), Ordering::Release);
         activity::configure(&app,&config);
         refresh_player_allowlist_background(app.clone());
         let capabilities=json!({"protocolLaunch":protocol::startup().map(|link|link.is_some()),"platform":std::env::consts::OS,"playerFastFlags":"pass-through", "installations":deployment::installations(&app)?,
@@ -285,6 +288,7 @@ fn save_config(app: AppHandle, config: Value) -> Result<(),String> {
     config["schemaVersion"]=json!(3);
     config["updatedAt"]=json!(Utc::now().to_rfc3339());
     write_config(&app,&config)?;
+    state.keep_in_background.store(config["keepInBackground"].as_bool().unwrap_or(false), Ordering::Release);
     activity::configure(&app,&config);
     Ok(())
 }
@@ -633,6 +637,64 @@ pub fn run() {
         .manage(linker::Linker::default())
         .setup(|app| {
             overlay::setup(app)?;
+            if let Some(main) = app.get_webview_window("main") {
+                let win = main.clone();
+                let handle = app.handle().clone();
+                main.on_window_event(move |event| {
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        let state = handle.state::<RuntimeState>();
+                        if state.keep_in_background.load(Ordering::Acquire)
+                            && !state.exiting.load(Ordering::Acquire)
+                        {
+                            api.prevent_close();
+                            let _ = win.hide();
+                        }
+                    }
+                });
+            }
+            {
+                use tauri::menu::{Menu, MenuItem};
+                use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+                let show_item = MenuItem::with_id(app, "tray_show", "显示 Flowstrap", true, None::<&str>)?;
+                let quit_item = MenuItem::with_id(app, "tray_quit", "退出 Flowstrap", true, None::<&str>)?;
+                let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
+                let mut builder = TrayIconBuilder::with_id("main")
+                    .tooltip("Flowstrap")
+                    .menu(&menu)
+                    .show_menu_on_left_click(false)
+                    .on_menu_event(|app, event| match event.id.as_ref() {
+                        "tray_show" => {
+                            if let Some(main) = app.get_webview_window("main") {
+                                let _ = main.unminimize();
+                                let _ = main.show();
+                                let _ = main.set_focus();
+                            }
+                        }
+                        "tray_quit" => {
+                            app.state::<RuntimeState>().exiting.store(true, Ordering::Release);
+                            app.exit(0);
+                        }
+                        _ => {}
+                    })
+                    .on_tray_icon_event(|tray, event| {
+                        if let TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        } = event
+                        {
+                            if let Some(main) = tray.app_handle().get_webview_window("main") {
+                                let _ = main.unminimize();
+                                let _ = main.show();
+                                let _ = main.set_focus();
+                            }
+                        }
+                    });
+                if let Some(icon) = app.default_window_icon().cloned() {
+                    builder = builder.icon(icon);
+                }
+                let _ = builder.build(app);
+            }
             let handle=app.handle().clone();
             thread::spawn(move ||watch_clients(handle));
             Ok(())
@@ -657,7 +719,8 @@ pub fn run() {
                 #[cfg(windows)]
                 overlay::stop_trace();
                 // Only a real exit, never an intercepted close, preview or minimize.
-                if let Err(error) = apply_pending_update(app, false) {
+                app.state::<RuntimeState>().exiting.store(true, Ordering::Release);
+    if let Err(error) = apply_pending_update(app, false) {
                     eprintln!("Flowstrap 退出时未能更新：{error}");
                 }
             }
@@ -665,15 +728,25 @@ pub fn run() {
 }
 
 fn watch_clients(app: AppHandle) {
+    let mut was_player_running = false;
     loop {
         let mut snapshot = json!({});
         if let Ok(installations) = deployment::installations(&app) {
             snapshot["installations"] = installations;
         }
+        let mut player_running = false;
         for (target, key) in [(Target::Player, "playerRunning"), (Target::Studio, "studioRunning")] {
             if let Ok(ids) = activity::running(target.exe()) {
-                snapshot[key] = json!(!ids.is_empty());
+                let running = !ids.is_empty();
+                snapshot[key] = json!(running);
+                if matches!(target, Target::Player) {
+                    player_running = running;
+                }
             }
+        }
+        if player_running != was_player_running {
+            was_player_running = player_running;
+            overlay::notify_update(&app);
         }
         let _ = app.emit("flowstrap:client-state", snapshot);
         thread::sleep(Duration::from_secs(1));
@@ -842,6 +915,7 @@ fn toast(app:&AppHandle,text:&str){
 pub(crate) fn default_config() -> Value {
     json!({
         "schemaVersion": 3,
+        "keepInBackground": false,
         "theme": {
             "color": "#00AEC9",
             "scheme": "dark",

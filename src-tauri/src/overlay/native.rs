@@ -509,6 +509,9 @@ pub(super) fn start(app: AppHandle) {
                 }
             }
             drawer.handle(&app, &msg);
+            if prefs.enabled && target.is_some() && !drawer.active() {
+                drawer.warm(&app);
+            }
             hud.update(
                 &app,
                 target.filter(|_| {

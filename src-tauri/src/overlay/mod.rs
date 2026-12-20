@@ -294,9 +294,15 @@ pub(crate) fn update_metrics(app: &AppHandle, pid: u32, job: &str, metrics: Metr
     }
 }
 
-fn changed(app: &AppHandle) {
+pub(crate) fn notify_update(app: &AppHandle) {
     #[cfg(windows)]
     native::notify(app, native::UPDATE);
+    #[cfg(not(windows))]
+    let _ = app;
+}
+
+fn changed(app: &AppHandle) {
+    notify_update(app);
     let _ = app.emit_to("overlay", "flowstrap:overlay-update", ());
 }
 

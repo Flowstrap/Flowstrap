@@ -1142,6 +1142,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 
     document.getElementById('selChannel').value = state.deployment.channel;
     setSwitchState(document.getElementById('swAutoUpdate'), state.deployment.autoUpdate);
+    const keepBg = document.getElementById('swKeepInBackground');
+    if (keepBg) setSwitchState(keepBg, Boolean(state.keepInBackground));
     renderDeploymentStatus();
     renderCustomVersionUI();
   }
@@ -1894,6 +1896,11 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     document.getElementById('swAutoUpdate').addEventListener('change', e => {
       state.deployment.autoUpdate = getSwitchState(e.target);
       markDirty(true);
+    });
+    document.getElementById('swKeepInBackground')?.addEventListener('change', e => {
+      state.keepInBackground = getSwitchState(e.target);
+      markDirty(true);
+      showSnackbar(state.keepInBackground ? '关闭窗口后将保留在系统托盘（记得保存配置）' : '关闭窗口后将直接退出 Flowstrap');
     });
     document.getElementById('fetchVersionsBtn')?.addEventListener('click', () => void fetchRobloxVersions());
     document.getElementById('selVersionTarget')?.addEventListener('change', e => {
