@@ -206,13 +206,15 @@ $('volume').addEventListener('input', () => {
 for (const id of ['record', 'save']) $(id).addEventListener('click', () => action(id));
 
 function enter() {
-  if (visible || !drawer.open || drawer.hasAttribute('data-closing')) return;
+  if (visible || !drawer.open) return;
+  drawer.removeAttribute('data-closing');
   visible = true;
   drawer.setAttribute('data-shown', '');
   if (desktop) {
     clearTimeout(enterTimer);
     enterTimer = setTimeout(() => {
       if (!visible) return;
+      void refresh().catch(fail);
       void audio();
       void loadIcon();
     }, 320);

@@ -121,6 +121,7 @@ enum Phase {
     #[default]
     Absent,
     Loading,
+    Warm,
     Open,
     Exiting,
     Destroying,
@@ -149,7 +150,7 @@ impl Drawer {
         self.hwnd != 0 && self.hwnd == hwnd as usize
     }
     pub fn active(&self) -> bool {
-        self.phase != Phase::Absent
+        matches!(self.phase, Phase::Open | Phase::Exiting)
     }
     pub fn interactive(&self) -> bool {
         self.phase == Phase::Open
@@ -232,7 +233,7 @@ impl Drawer {
             self.stop_vsync();
             self.slide = None;
             if self.phase == Phase::Exiting {
-                return self.dispose(app);
+                return self.park(app);
             }
         }
         self.frame(app, None);
@@ -271,19 +272,68 @@ impl Drawer {
     }
     fn start(&mut self, app: &AppHandle) {
         self.progress = 0.;
+        self.last_x = None;
         self.phase = Phase::Loading;
         self.arm(6000);
         build(app.clone());
+    }
+    pub fn warm(&mut self, app: &AppHandle) {
+        if self.phase == Phase::Absent {
+            self.start(app);
+        }
+    }
+    fn open_now(&mut self, app: &AppHandle, player: Player) -> bool {
+        let Some(menu) = app.get_webview_window("overlay") else {
+            return false;
+        };
+        self.progress = 0.;
+        self.last_x = None;
+        self.phase = Phase::Open;
+        self.anchor = lock(&app.state::<Overlay>().layout).menu;
+        present(menu, player, self.anchor).is_ok()
+    }
+    fn park(&mut self, app: &AppHandle) {
+        self.arm(0);
+        self.stop_vsync();
+        self.slide = None;
+        self.progress = 0.;
+        self.last_x = None;
+        self.wanted = None;
+        if self.hwnd == 0 {
+            self.phase = Phase::Absent;
+            return;
+        }
+        self.phase = Phase::Warm;
+        let id = self.hwnd;
+        let _ = app.emit_to("overlay", "flowstrap:overlay-close", ());
+        if let Some(menu) = app.get_webview_window("overlay") {
+            let _ = app.run_on_main_thread(move || unsafe {
+                if let Ok(handle) = menu.hwnd() {
+                    if handle.0 as usize == id {
+                        ShowWindow(handle.0, SW_HIDE);
+                    }
+                }
+            });
+        }
     }
     pub fn toggle(&mut self, app: &AppHandle, player: Player) {
         if self.wanted.is_some() {
             self.close(app);
         } else {
             self.wanted = Some(player);
-            if !self.active() {
-                self.start(app);
-            } else if self.phase == Phase::Loading {
-                self.arm(6000);
+            match self.phase {
+                Phase::Absent => self.start(app),
+                Phase::Loading => self.arm(6000),
+                Phase::Warm => {
+                    if !self.open_now(app, player) {
+                        self.discard(app);
+                    }
+                }
+                Phase::Exiting => {
+                    self.phase = Phase::Open;
+                    self.animate(app, true);
+                }
+                Phase::Open | Phase::Destroying => (),
             }
         }
     }
@@ -345,10 +395,6 @@ impl Drawer {
                     return;
                 }
                 self.hwnd = id;
-                if self.wanted.is_none() {
-                    self.dispose(app);
-                    return;
-                }
             }
             READY if self.phase == Phase::Loading => self.ready = id,
             PRESENTED if id == self.hwnd && self.interactive() => self.animate(app, true),
@@ -357,10 +403,8 @@ impl Drawer {
                 self.discard(app);
             }
             DISMISSED if id == self.hwnd => {
-                if self.phase == Phase::Exiting {
-                    self.dispose(app);
-                } else if self.interactive() {
-                    self.discard(app);
+                if self.phase == Phase::Exiting || self.interactive() {
+                    self.park(app);
                 }
             }
             DESTROYED if id == self.hwnd => {
@@ -376,7 +420,9 @@ impl Drawer {
                 }
             }
             WM_TIMER if self.timer(id) && self.phase == Phase::Loading => {
-                crate::toast(app, "游戏内菜单加载超时，请重试");
+                if self.wanted.is_some() {
+                    crate::toast(app, "游戏内菜单加载超时，请重试");
+                }
                 self.discard(app);
             }
             TICK if self.vsync.is_some() && id == self.vsync_gen => self.tick(app),
@@ -387,14 +433,14 @@ impl Drawer {
         // WebView2 may deliver its first IPC before the builder returns.
         if self.phase == Phase::Loading && self.hwnd != 0 && self.ready == self.hwnd {
             self.arm(0);
-            if let (Some(p), Some(menu)) = (self.wanted, app.get_webview_window("overlay")) {
-                self.phase = Phase::Open;
-                self.anchor = lock(&app.state::<Overlay>().layout).menu;
-                if present(menu, p, self.anchor).is_ok() {
+            if let Some(p) = self.wanted {
+                if self.open_now(app, p) {
                     return;
                 }
+                self.discard(app);
+            } else {
+                self.phase = Phase::Warm;
             }
-            self.discard(app);
         }
     }
 }

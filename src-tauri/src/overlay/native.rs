@@ -484,8 +484,13 @@ pub(super) fn start(app: AppHandle) {
             // truncate it. Switching outside the pair always disposes at once.
             if !eligible {
                 drawer.discard(&app);
-            } else if msg.message == FOREGROUND && !in_menu && drawer.interactive() {
-                drawer.close(&app);
+            } else {
+                if msg.message == FOREGROUND && !in_menu && drawer.interactive() {
+                    drawer.close(&app);
+                }
+                if target.is_some() && !drawer.active() {
+                    drawer.warm(&app);
+                }
             }
             if toggle {
                 if let Some(p) = target {

@@ -374,6 +374,9 @@ impl Presenter {
             DONE if self.hwnd == id && self.phase == Phase::Showing => {
                 self.arm(0);
                 self.phase = Phase::Idle;
+                if let Some(window) = app.get_webview_window(LABEL) {
+                    let _ = window.hide();
+                }
             }
             DESTROYED if self.hwnd == id => {
                 self.arm(0);
@@ -421,14 +424,14 @@ impl Presenter {
         if matches!(self.phase, Phase::Closing | Phase::Loading) {
             return;
         }
-        let greeting = key.filter(|_| !self.greeted);
-        if greeting.is_none() && lock(&state.notices).is_empty() {
-            return self.dismiss(app);
-        }
         if self.phase == Phase::Absent {
             self.phase = Phase::Loading;
             self.arm(10000);
             build(app.clone());
+            return;
+        }
+        let greeting = key.filter(|_| !self.greeted);
+        if greeting.is_none() && lock(&state.notices).is_empty() {
             return;
         }
         let notice = if let Some(shortcut) = greeting {
