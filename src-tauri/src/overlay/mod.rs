@@ -126,7 +126,7 @@ impl Preferences {
         }
         if self.chat_x > 100
             || self.chat_y > 100
-            || !(55..=100).contains(&self.chat_opacity)
+            || self.chat_opacity > 100
             || !matches!(self.chat_lines, 3 | 5 | 7)
         {
             return Err("直播间弹幕的显示设置无效".into());
@@ -267,6 +267,18 @@ pub(crate) fn chat_snapshot(window: WebviewWindow) -> Option<Value> {
     #[cfg(windows)]
     if window.label() == "chat" {
         return native::chat::snapshot(&window);
+    }
+    None
+}
+
+#[tauri::command]
+pub(crate) async fn chat_avatar(window: WebviewWindow, epoch: u32, seq: u64) -> Option<String> {
+    #[cfg(windows)]
+    if window.label() == "chat" {
+        let session = native::chat::avatar_session(&window, epoch)?;
+        let chat = window.state::<Overlay>().chat.clone();
+        let image = chat.avatar(session, seq).await?;
+        return (native::chat::avatar_session(&window, epoch) == Some(session)).then_some(image);
     }
     None
 }
@@ -669,7 +681,7 @@ mod tests {
         assert_eq!(old["overlay"]["chatLines"], 5);
         assert_eq!(old["overlay"]["chatOpacity"], 85);
         for invalid in [
-            json!({"chatOpacity": 54}),
+            json!({"chatOpacity": 101}),
             json!({"chatLines": 4}),
             json!({"chatY": 101}),
             json!({"chatShortcut": "Shift+Alt+S"}),

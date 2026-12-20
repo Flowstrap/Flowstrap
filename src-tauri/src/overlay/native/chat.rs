@@ -105,6 +105,13 @@ pub(in crate::overlay) fn snapshot(window: &WebviewWindow) -> Option<Value> {
     }))
 }
 
+pub(in crate::overlay) fn avatar_session(window: &WebviewWindow, epoch: u32) -> Option<u64> {
+    let view = access(window)?;
+    let state = window.state::<Overlay>();
+    let enabled = lock(&state.settings).prefs.chat_avatars;
+    (view.epoch == epoch && enabled).then_some(view.owner.session)
+}
+
 pub(in crate::overlay) fn reply_session(window: &WebviewWindow, epoch: u32) -> Result<u64, String> {
     access(window)
         .filter(|a| a.replying && a.epoch == epoch)
@@ -139,7 +146,7 @@ fn build(app: AppHandle) {
             tauri::WebviewUrl::App("chat.html".into()),
         )
         .title("")
-        .inner_size(384., 307.)
+        .inner_size(384., 276.)
         .transparent(true)
         .background_color(tauri::window::Color(0, 0, 0, 0))
         .decorations(false)
@@ -183,11 +190,11 @@ fn build(app: AppHandle) {
 
 fn bounds(client: RECT, dpi: u32, prefs: &Preferences, replying: bool) -> RECT {
     let px = |n: i32| (n * dpi.max(96) as i32 + 48) / 96;
-    let line = if prefs.chat_avatars { 40 } else { 35 };
+    let line = if prefs.chat_avatars { 42 } else { 34 };
     let height = if replying {
         442
     } else {
-        107 + i32::from(prefs.chat_lines) * line
+        66 + i32::from(prefs.chat_lines) * line
     };
     let width = px(384).min(client.right - client.left);
     let height = px(height).min(client.bottom - client.top);

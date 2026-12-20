@@ -1,6 +1,7 @@
 //! A bounded, in-memory projection of the authenticated RB-Linker socket.
 //! Only text, display names and opaque sequence numbers leave the engine.
 use crate::{
+    bilibili::avatar::Avatar,
     bilibili::room::{get_room_info, send_danmaku, RoomInfo},
     models::BiliCredential,
 };
@@ -21,6 +22,8 @@ const EXPIRED: &str = "直播状态已变化，未发送";
 #[derive(Clone, Serialize)]
 pub struct Line {
     seq: u64,
+    #[serde(skip)]
+    avatar: Arc<Avatar>,
     name: String,
     text: String,
     own: bool,
@@ -189,7 +192,32 @@ impl Chat {
         self.0.control.send_replace(());
         self.0.status.send_replace(());
     }
-    pub(crate) fn push(&self, name: &str, text: &str, own: bool, moderator: bool) {
+    pub async fn avatar(&self, session: u64, seq: u64) -> Option<String> {
+        let avatar = {
+            let s = self.state();
+            if !s.live() || s.generation != session {
+                return None;
+            }
+            s.lines.iter().find(|line| line.seq == seq)?.avatar.clone()
+        };
+        let mut revoked = self.subscribe();
+        if self.session() != Some(session) {
+            return None;
+        }
+        tokio::select! {
+            _ = revoked.changed() => None,
+            data = avatar.image() => data,
+        }
+    }
+    pub(crate) fn push(
+        &self,
+        uid: u64,
+        face: Option<&str>,
+        name: &str,
+        text: &str,
+        own: bool,
+        moderator: bool,
+    ) {
         let mut s = self.state();
         if !s.live() {
             return;
@@ -207,11 +235,19 @@ impl Chat {
         }
         s.seq += 1;
         let seq = s.seq;
+        let avatar = s
+            .lines
+            .iter()
+            .rev()
+            .find(|l| l.avatar.matches(uid, face))
+            .map(|l| l.avatar.clone())
+            .unwrap_or_else(|| Arc::new(Avatar::new(uid, face)));
         if s.lines.len() >= MAX_LINES {
             s.lines.pop_front();
         }
         s.lines.push_back(Line {
             seq,
+            avatar,
             name: clean(name, 32),
             text,
             own,
@@ -369,7 +405,7 @@ mod tests {
         assert!(chat.session().is_none());
         confirm(&chat, Phase::Live, &tx);
         let old = chat.session().unwrap();
-        chat.push("昵称", "消息", false, false);
+        chat.push(77, None, "昵称", "消息", false, false);
         confirm(&chat, Phase::Live, &tx);
         assert_eq!(chat.snapshot(old, 5).unwrap().len(), 1);
         chat.broadcast_changed(false);
@@ -401,12 +437,12 @@ mod tests {
         let (tx, _rx) = mpsc::channel(1);
         chat.enable(true);
         chat.connected(true);
-        chat.push("昵称", "未开播", false, false);
+        chat.push(77, None, "昵称", "未开播", false, false);
         confirm(&chat, Phase::Live, &tx);
         let session = chat.session().unwrap();
         assert!(chat.snapshot(session, 5).unwrap().is_empty());
         for _ in 0..52 {
-            chat.push("\n昵称\0", &"字".repeat(200), false, true);
+            chat.push(77, None, "\n昵称\0", &"字".repeat(200), false, true);
         }
         assert_eq!(chat.snapshot(session, 99).unwrap().len(), MAX_LINES);
         let lines = chat.snapshot(session, 3).unwrap();
@@ -415,6 +451,11 @@ mod tests {
         assert_eq!(lines[0].name, "昵称");
         assert_eq!(lines[0].text.chars().count(), 160);
         assert!(lines[0].moderator);
+        assert!(Arc::ptr_eq(&lines[0].avatar, &lines[1].avatar));
+        assert!(serde_json::to_value(&lines[0])
+            .unwrap()
+            .get("avatar")
+            .is_none());
     }
 
     #[tokio::test]

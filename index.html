@@ -352,7 +352,7 @@
                   <div class="m3e-list-item hud-style">
                     <div class="hud-alpha">
                       <div class="item-title" id="chatOpacityLabel">背景不透明度</div>
-                      <m3e-slider id="chatOpacity" min="55" max="100" step="5" size="small">
+                      <m3e-slider id="chatOpacity" min="0" max="100" step="1" size="small">
                         <m3e-slider-thumb id="chatOpacityThumb" aria-labelledby="chatOpacityLabel" value="85"></m3e-slider-thumb>
                       </m3e-slider>
                       <span id="chatOpacityValue">85%</span>
@@ -366,7 +366,7 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title" id="chatAvatarsLabel">显示头像</div>
-                      <div class="item-desc">按昵称分配本地图案，不加载外部图片。</div>
+                      <div class="item-desc">使用观众的 B 站头像，加载失败时显示昵称首字。</div>
                     </div>
                     <m3e-switch id="chatAvatars" icons="selected" aria-labelledby="chatAvatarsLabel"></m3e-switch>
                   </div>

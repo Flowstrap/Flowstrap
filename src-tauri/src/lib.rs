@@ -617,6 +617,7 @@ pub fn run() {
             overlay::island_signal,
             overlay::chat_signal,
             overlay::chat_snapshot,
+            overlay::chat_avatar,
             overlay::chat_send,
             overlay::configure_overlay,
             overlay::overlay_snapshot,
@@ -669,10 +670,10 @@ pub fn run() {
         })
         .invoke_handler(move |invoke| {
             let allowed = match invoke.message.webview_ref().label() {
-                "main" => !matches!(invoke.message.command(), "chat_signal" | "chat_snapshot" | "chat_send" | "island_signal" | "save_overlay_layout" | "overlay_room_icon"),
+                "main" => !matches!(invoke.message.command(), "chat_signal" | "chat_snapshot" | "chat_avatar" | "chat_send" | "island_signal" | "save_overlay_layout" | "overlay_room_icon"),
                 "overlay" => matches!(invoke.message.command(), "overlay_snapshot" | "overlay_room_icon" | "overlay_audio" | "overlay_action" | "save_overlay_layout"),
                 "island" => invoke.message.command() == "island_signal",
-                "chat" => matches!(invoke.message.command(), "chat_signal" | "chat_snapshot" | "chat_send"),
+                "chat" => matches!(invoke.message.command(), "chat_signal" | "chat_snapshot" | "chat_avatar" | "chat_send"),
                 _ => false,
             };
             if !allowed {

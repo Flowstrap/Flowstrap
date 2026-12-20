@@ -180,6 +180,19 @@ fn decode_packets(data: &[u8]) -> Vec<DecodedPacket> {
 
 // Project onto the private chat before handing the event to the bot. This
 // shares its authenticated socket without waiting for keyword/gift replies.
+fn viewer_face(val: &Value) -> Option<&str> {
+    let meta = &val["info"][0][15];
+    [
+        &meta["user"]["base"]["face"],
+        &meta["uinfo"]["base"]["face"],
+        &val["data"]["uinfo"]["base"]["face"],
+        &meta["user"]["face"],
+    ]
+    .into_iter()
+    .filter_map(Value::as_str)
+    .find(|s| !s.is_empty())
+}
+
 fn project_event(val: &Value, chat: &Chat, uid: u64) -> Option<LiveEvent> {
     match val["cmd"].as_str()?.split(':').next()? {
         "LIVE" => chat.broadcast_changed(true),
@@ -193,7 +206,14 @@ fn project_event(val: &Value, chat: &Chat, uid: u64) -> Option<LiveEvent> {
                 moderator,
             } = &event
             {
-                chat.push(username, text, *sender == uid, *moderator);
+                chat.push(
+                    *sender,
+                    viewer_face(val),
+                    username,
+                    text,
+                    *sender == uid,
+                    *moderator,
+                );
             }
             return Some(event);
         }
@@ -242,6 +262,15 @@ fn parse_live_event(val: &Value) -> Option<LiveEvent> {
 mod tests {
     use super::*;
     use crate::chat::Phase;
+
+    #[test]
+    fn danmaku_face_comes_from_the_speaker() {
+        let mut header = vec![Value::Null; 16];
+        header[15] = json!({"user":{"base":{"face":"//i0.hdslb.com/bfs/face/abc.jpg"}}});
+        let msg = json!({"info":[header,"hello",[22,"user"]]});
+        assert_eq!(viewer_face(&msg), Some("//i0.hdslb.com/bfs/face/abc.jpg"));
+        assert!(viewer_face(&json!({"info":[[],"hello",[22,"user"]]})).is_none());
+    }
 
     #[test]
     fn broadcast_events_revoke_but_never_grant_visibility() {

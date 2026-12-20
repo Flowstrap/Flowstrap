@@ -1,6 +1,8 @@
 import './release-guard.js';
 import '@m3e/web/theme';
 import '@m3e/web/icon-button';
+import '@m3e/web/avatar';
+import '@m3e/web/button';
 import '@m3e/web/shape';
 import './icons.js';
 import './monet.js';
@@ -10,8 +12,6 @@ import { listen } from '@tauri-apps/api/event';
 
 const $ = id => document.getElementById(id);
 const chat = $('chat'), input = $('msg'), list = $('list');
-const avatars = $('avatars').content.children;
-const colors = ['primary', 'secondary', 'tertiary'];
 let view, target, themeKey, unread = 0, busy = false, composing = false;
 
 function tip(text, error = false) {
@@ -46,33 +46,56 @@ function select(line) {
   input.focus({ preventScroll: true });
 }
 
+// Request only visible rows, by sequence number. The backend resolves the
+// speaker in this broadcast and shares one image across their recent lines.
+const faces = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    const avatar = entry.target;
+    faces.unobserve(avatar);
+    if (!avatar.isConnected || !view?.avatars) continue;
+    const epoch = view.epoch, seq = Number(avatar.closest('.row').dataset.seq);
+    void invoke('chat_avatar', { epoch, seq }).then(async src => {
+      if (!/^data:image\/(webp|jpeg|png);base64,/.test(src)) return;
+      const image = new Image(32, 32);
+      image.alt = '';
+      image.draggable = false;
+      image.src = src;
+      await image.decode();
+      if (avatar.isConnected && epoch === view?.epoch) avatar.replaceChildren(image);
+    }).catch(() => { /* Leave the initial in place. */ });
+  }
+}, { root: list });
+
 function makeRow(line) {
   const interactive = view.replying && !line.own;
   const row = document.createElement(interactive ? 'button' : 'div');
   row.className = line.own ? 'row own' : 'row';
   row.dataset.seq = String(line.seq);
-  // A consistent local avatar avoids leaking viewer names to an image service.
-  let hash = 0;
-  for (const c of line.name) hash = (hash * 31 + c.codePointAt(0)) >>> 0;
-  row.style.setProperty('--nick', `var(--sys-${colors[hash % colors.length]})`);
   if (view.avatars) {
-    const face = document.createElement('span');
-    face.className = 'face';
-    face.setAttribute('aria-hidden', 'true');
-    face.append(avatars[hash % avatars.length].cloneNode(true));
-    row.append(face);
+    const avatar = document.createElement('m3e-avatar');
+    avatar.setAttribute('aria-hidden', 'true');
+    avatar.textContent = Array.from(line.name)[0] || '观';
+    row.append(avatar);
+    faces.observe(avatar);
   }
   const copy = document.createElement('span');
   copy.className = 'copy';
+  const author = document.createElement('span');
+  author.className = 'author';
+  const name = document.createElement('bdi');
+  name.textContent = line.name;
+  author.append(name);
   if (line.own || line.moderator) {
     const badge = document.createElement('span');
     badge.className = 'badge';
     badge.textContent = line.own ? '主播' : '房管';
-    copy.append(badge);
+    author.append(badge);
   }
-  const name = document.createElement('b');
-  name.textContent = line.name;
-  copy.append(name, document.createTextNode(line.text));
+  const text = document.createElement('span');
+  text.className = 'message';
+  text.textContent = line.text;
+  copy.append(author, text);
   row.append(copy);
   if (interactive) {
     row.type = 'button';
@@ -91,9 +114,11 @@ function catchUp() {
 function renderLines(reset) {
   const newest = Number(list.lastElementChild?.dataset.seq || 0);
   const follow = reset || !view.replying || list.scrollHeight - list.scrollTop - list.clientHeight < 18;
-  if (reset) list.replaceChildren();
+  if (reset) { faces.disconnect(); list.replaceChildren(); }
   const oldest = view.lines[0]?.seq ?? Infinity;
   while (list.firstElementChild && Number(list.firstElementChild.dataset.seq) < oldest) {
+    const avatar = list.firstElementChild.querySelector('m3e-avatar');
+    if (avatar) faces.unobserve(avatar);
     list.firstElementChild.remove();
   }
   for (const line of view.lines) {
@@ -125,6 +150,7 @@ async function paint(next) {
   view = next;
   if (!view) {
     chat.hidden = true;
+    faces.disconnect();
     list.replaceChildren();
     resetComposer();
     return;
@@ -135,14 +161,14 @@ async function paint(next) {
     themeKey = key;
   }
   if (changed) resetComposer();
-  chat.style.setProperty('--opacity', `${view.opacity}%`);
+  chat.style.setProperty('--panel-opacity', String(view.opacity / 100));
   chat.classList.toggle('no-avatars', !view.avatars);
   chat.toggleAttribute('data-open', view.replying);
   $('compose').hidden = $('exit').hidden = input.disabled = !view.replying;
   $('hint').hidden = view.replying;
   $('keyHint').hidden = !view.shortcut;
   $('keyHint').textContent = view.shortcut?.replaceAll('+', ' + ') || '';
-  $('keyLabel').textContent = view.shortcut ? '回复弹幕' : '回复快捷键不可用';
+  $('keyLabel').textContent = view.shortcut ? '回复' : '快捷键不可用';
   chat.hidden = false;
   renderLines(rebuild);
   if (view.replying && changed) input.focus({ preventScroll: true });
@@ -205,6 +231,7 @@ document.addEventListener('keydown', event => {
   if (event.isComposing || composing || event.keyCode === 229 || !view?.replying) return;
   if (event.key === 'Escape') { event.preventDefault(); leave(); }
 });
+$('send').addEventListener('click', () => $('compose').requestSubmit());
 $('exit').addEventListener('click', leave);
 $('clear').addEventListener('click', () => select(null));
 $('unread').addEventListener('click', catchUp);

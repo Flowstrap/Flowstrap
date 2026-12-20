@@ -26,7 +26,11 @@ try {
   await page.keyboard.press('Alt+k');
   assert.equal((await config()).overlay.chatShortcut, 'Alt+K');
 
-  await page.setViewportSize({ width: 384, height: 307 });
+  await page.locator('#chatOpacityThumb').press('Home');
+  assert.equal((await config()).overlay.chatOpacity, 0);
+  await page.locator('#chatOpacityThumb').press('End');
+  assert.equal((await config()).overlay.chatOpacity, 100);
+  await page.setViewportSize({ width: 384, height: 276 });
   await page.addInitScript(() => {
     window.sent = [];
     window.__TAURI_INTERNALS__ = {
@@ -40,6 +44,13 @@ try {
         if (cmd === 'overlay_action') { window.drawerAction = args.action; return; }
         if (cmd === 'chat_signal') { window.signal = args.signal; return; }
         if (cmd === 'chat_snapshot') return window.snapshot;
+        if (cmd === 'chat_avatar') {
+          if (args.seq !== 1) return null;
+          const image = document.createElement('canvas');
+          image.width = image.height = 32;
+          image.getContext('2d').fillRect(0, 0, 32, 32);
+          return image.toDataURL();
+        }
         if (cmd === 'chat_send') {
           if (window.rejectSend) throw new Error('发送失败');
           window.sent.push(args);
@@ -64,11 +75,21 @@ try {
   await update(read);
   await page.locator('#chat').waitFor();
   assert.equal(await page.locator('.row').count(), 5);
-  assert.equal(await page.locator('.row img').count(), 0);
+  await page.locator('m3e-avatar img').first().waitFor();
+  assert.equal(await page.locator('.copy img').count(), 0);
+  assert.equal(await page.locator('m3e-avatar').nth(1).textContent(), '用');
+  const alpha = () => page.evaluate(() => [getComputedStyle(document.body).backgroundColor,
+    getComputedStyle(document.querySelector('#chat'), '::before').opacity,
+    getComputedStyle(document.querySelector('.message')).opacity]);
+  assert.deepEqual(await alpha(), ['rgba(0, 0, 0, 0)', '0.85', '1']);
+  await update({ ...read, avatars: false, opacity: 0 });
+  assert.equal(await page.locator('m3e-avatar').count(), 0);
+  assert.deepEqual(await alpha(), ['rgba(0, 0, 0, 0)', '0', '1']);
   assert.equal(await page.locator('#chat').evaluate(el => getComputedStyle(el).pointerEvents), 'none');
   assert.equal(await page.locator('#msg').isEnabled(), false);
   await page.setViewportSize({ width: 384, height: 442 });
-  await update({ ...read, replying: true, epoch: 8 });
+  await update({ ...read, replying: true, epoch: 8, opacity: 36, theme: { ...read.theme, scheme: 'light', contrast: 'high' } });
+  assert.deepEqual(await alpha(), ['rgba(0, 0, 0, 0)', '0.36', '1']);
   assert.equal(await page.evaluate(() => document.activeElement.id), 'msg');
   await page.locator('button.row').last().click();
   await page.fill('#msg', '收到');

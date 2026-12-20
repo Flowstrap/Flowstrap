@@ -96,6 +96,8 @@ export function createOverlaySettings({ desktop, state, dirty, error, rejoin, rp
     }
     $('chatOpacityThumb').value = prefs.chatOpacity;
     $('chatOpacityValue').textContent = `${prefs.chatOpacity}%`;
+    $('chatOpacityThumb').setAttribute('aria-valuetext', `${prefs.chatOpacity}%`);
+    $('chatMarker').style.setProperty('--panel-opacity', String(prefs.chatOpacity / 100));
     selectLines?.(String(prefs.chatLines));
     drawAnchor(prefs);
     for (const control of $('hudSettings').querySelectorAll('m3e-checkbox, m3e-slider, m3e-button')) {
