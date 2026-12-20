@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.1.6-alpha](https://github.com/Flowstrap/Flowstrap/compare/v0.1.5-alpha...v0.1.6-alpha) (2026-12-20)
+
+
+### 新功能
+
+* **linker:** add configurable accelerator process relay for RB-Linker ([923706c](https://github.com/Flowstrap/Flowstrap/commit/923706cdea44911c6dfa2f2a1487328c24efb706))
+* **mods:** 支持社区资源浏览、安装、更新和自定义清单源 ([fc1cfa1](https://github.com/Flowstrap/Flowstrap/commit/fc1cfa18331cefbd2f046aaaf56050a31020d155))
+* **tray:** add keep-in-background tray mode and re-arm overlay on restart ([6218e12](https://github.com/Flowstrap/Flowstrap/commit/6218e124ca594ee4fad0281eef5cf563ad89c208))
+* 支持自定义 Roblox 安装位置与跨盘迁移 ([b887468](https://github.com/Flowstrap/Flowstrap/commit/b887468ed9b5827adfc6045a113da36301643f57))
+
+
+### 问题修复
+
+* **overlay:** animate drawer exit when clicking back into game ([6707c02](https://github.com/Flowstrap/Flowstrap/commit/6707c0299173bd92c9e5180d6341df86219975c3))
+* **overlay:** 每秒复查前台窗口状态，补偿遗漏的窗口事件 ([fbb6ff8](https://github.com/Flowstrap/Flowstrap/commit/fbb6ff83655e5c4d11879482ddae177d41cab939))
+
+
+### 性能优化
+
+* **overlay:** keep drawer and island WebViews warm while game runs ([184240a](https://github.com/Flowstrap/Flowstrap/commit/184240a51a47f09a94f7e43a022e435af988541b))
+* **overlay:** pace drawer slide with DWM vsync and defer startup IPC ([af475eb](https://github.com/Flowstrap/Flowstrap/commit/af475eb999e8bb4938f81c1ea2f050eaf08014ca))
+
 ## [0.1.5-alpha](https://github.com/Flowstrap/Flowstrap/compare/v0.1.4-alpha...v0.1.5-alpha) (2026-12-19)
 
 
