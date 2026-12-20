@@ -12,6 +12,7 @@ mod overlay;
 mod protocol;
 mod relay;
 mod resources;
+mod tray;
 use chrono::Utc;
 use deployment::{normalize_channel, check_update_internal, storage, Target};
 use reqwest::blocking::Client;
@@ -270,6 +271,7 @@ async fn load_backend_state(app: AppHandle, legacy_config: Option<Value>) -> Res
                     write_config(&app,&config)?;
                 }
             }
+            state.keep_in_background.store(config["keepInBackground"].as_bool().unwrap_or(false), Ordering::Release);
             config
         };
         let mods=scan_mods_internal(&app,&config)?;
@@ -277,7 +279,6 @@ async fn load_backend_state(app: AppHandle, legacy_config: Option<Value>) -> Res
         let recent_games=recent_games_from_config(&config);
         let fast_flags=config["fastFlags"].clone();
         let (player_allowed_flags, player_allowlist_updated_at)=load_cached_allowlist(&app);
-        state.keep_in_background.store(config["keepInBackground"].as_bool().unwrap_or(false), Ordering::Release);
         activity::configure(&app,&config);
         refresh_player_allowlist_background(app.clone());
         let capabilities=json!({"protocolLaunch":protocol::startup().map(|link|link.is_some()),"platform":std::env::consts::OS,"playerFastFlags":"pass-through", "installations":deployment::installations(&app)?,
@@ -627,6 +628,7 @@ pub fn run() {
             restart_for_update,
             load_backend_state,
             save_config,
+            tray::set_keep_in_background,
             configure_activity,
             clear_history,
             begin_launch,
@@ -657,69 +659,7 @@ pub fn run() {
         .manage(linker::Linker::default())
         .setup(|app| {
             overlay::setup(app)?;
-            if let Some(main) = app.get_webview_window("main") {
-                let win = main.clone();
-                let handle = app.handle().clone();
-                main.on_window_event(move |event| {
-                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                        let state = handle.state::<RuntimeState>();
-                        if lock(&state.launch).moving() {
-                            api.prevent_close();
-                            return;
-                        }
-                        if state.keep_in_background.load(Ordering::Acquire)
-                            && !state.exiting.load(Ordering::Acquire)
-                        {
-                            api.prevent_close();
-                            let _ = win.hide();
-                        }
-                    }
-                });
-            }
-            {
-                use tauri::menu::{Menu, MenuItem};
-                use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-                let show_item = MenuItem::with_id(app, "tray_show", "显示 Flowstrap", true, None::<&str>)?;
-                let quit_item = MenuItem::with_id(app, "tray_quit", "退出 Flowstrap", true, None::<&str>)?;
-                let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
-                let mut builder = TrayIconBuilder::with_id("main")
-                    .tooltip("Flowstrap")
-                    .menu(&menu)
-                    .show_menu_on_left_click(false)
-                    .on_menu_event(|app, event| match event.id.as_ref() {
-                        "tray_show" => {
-                            if let Some(main) = app.get_webview_window("main") {
-                                let _ = main.unminimize();
-                                let _ = main.show();
-                                let _ = main.set_focus();
-                            }
-                        }
-                        "tray_quit" => {
-                            if lock(&app.state::<RuntimeState>().launch).moving() { return; }
-                            app.state::<RuntimeState>().exiting.store(true, Ordering::Release);
-                            app.exit(0);
-                        }
-                        _ => {}
-                    })
-                    .on_tray_icon_event(|tray, event| {
-                        if let TrayIconEvent::Click {
-                            button: MouseButton::Left,
-                            button_state: MouseButtonState::Up,
-                            ..
-                        } = event
-                        {
-                            if let Some(main) = tray.app_handle().get_webview_window("main") {
-                                let _ = main.unminimize();
-                                let _ = main.show();
-                                let _ = main.set_focus();
-                            }
-                        }
-                    });
-                if let Some(icon) = app.default_window_icon().cloned() {
-                    builder = builder.icon(icon);
-                }
-                let _ = builder.build(app);
-            }
+            tray::setup(app.handle());
             let handle=app.handle().clone();
             thread::spawn(move ||watch_clients(handle));
             Ok(())

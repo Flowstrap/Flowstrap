@@ -58,6 +58,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
   const DEFAULT_STATE = {
     activePage: 'home',
     sidebarCollapsed: false,
+    keepInBackground: false,
     dirty: false,
     theme: {
       color: '#00AEC9',
@@ -1435,6 +1436,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 
   function getConfig() {
     return {
+      keepInBackground: state.keepInBackground,
       theme: clone(state.theme),
       integrations: clone(state.integrations),
       overlay: clone(state.overlay),
@@ -1924,10 +1926,22 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
       state.deployment.autoUpdate = getSwitchState(e.target);
       markDirty(true);
     });
-    document.getElementById('swKeepInBackground')?.addEventListener('change', e => {
-      state.keepInBackground = getSwitchState(e.target);
-      markDirty(true);
-      showSnackbar(state.keepInBackground ? '关闭窗口后将保留在系统托盘（记得保存配置）' : '关闭窗口后将直接退出 Flowstrap');
+    document.getElementById('swKeepInBackground').addEventListener('change', async e => {
+      const control = e.currentTarget;
+      const previous = state.keepInBackground;
+      const enabled = getSwitchState(control);
+      state.keepInBackground = enabled;
+      control.disabled = true;
+      try {
+        if (isTauri) await tauri.call('set_keep_in_background', { enabled });
+        showSnackbar(enabled ? '关闭窗口后将保留在系统托盘' : '关闭窗口后将退出 Flowstrap');
+      } catch (error) {
+        state.keepInBackground = previous;
+        setSwitchState(control, previous);
+        showSnackbar(String(error), 'alert');
+      } finally {
+        control.disabled = false;
+      }
     });
     document.getElementById('fetchVersionsBtn')?.addEventListener('click', () => void fetchRobloxVersions());
     document.getElementById('selVersionTarget')?.addEventListener('change', e => {

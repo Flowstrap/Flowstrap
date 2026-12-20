@@ -1,0 +1,113 @@
+//! Closing the launcher must never leave a hidden process with no way back.
+use crate::{lock, read_config, toast, write_config, RuntimeState};
+use std::sync::atomic::Ordering;
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Manager,
+};
+
+const ID: &str = "main";
+
+fn show(app: &AppHandle) {
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.show();
+        let _ = main.unminimize();
+        let _ = main.set_focus();
+    }
+}
+
+fn ensure(app: &AppHandle) -> tauri::Result<()> {
+    // Tauri retains a registered icon in its resource table. On Windows the
+    // initial Shell_NotifyIcon(NIM_ADD) can fail even when build() succeeded
+    // (e.g. Explorer restarting). A tooltip update checks the actual Shell entry.
+    if let Some(tray) = app.tray_by_id(ID) {
+        if tray.set_tooltip(Some("Flowstrap")).is_ok() {
+            return tray.set_visible(true);
+        }
+        app.remove_tray_by_id(ID);
+    }
+    let open = MenuItem::with_id(app, "tray_show", "显示 Flowstrap", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "tray_quit", "退出 Flowstrap", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &quit])?;
+    let tray = TrayIconBuilder::with_id(ID)
+        .icon(tauri::include_image!("icons/icon.png"))
+        .tooltip("Flowstrap")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_tray_icon_event(|tray, event| {
+            if matches!(
+                event,
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                }
+            ) {
+                show(tray.app_handle());
+            }
+        })
+        .build(app)?;
+    tray.set_tooltip(Some("Flowstrap"))
+}
+
+pub(crate) fn setup(app: &AppHandle) {
+    app.on_menu_event(|app, event| match event.id.as_ref() {
+        "tray_show" => show(app),
+        "tray_quit" => {
+            let state = app.state::<RuntimeState>();
+            if !lock(&state.launch).moving() {
+                state.exiting.store(true, Ordering::Release);
+                app.exit(0);
+            }
+        }
+        _ => {}
+    });
+    if let Err(error) = ensure(app) {
+        eprintln!("Flowstrap: 初始化系统托盘失败：{error}");
+    }
+    let Some(main) = app.get_webview_window("main") else {
+        return;
+    };
+    let app = app.clone();
+    main.on_window_event(move |event| {
+        let tauri::WindowEvent::CloseRequested { api, .. } = event else {
+            return;
+        };
+        let state = app.state::<RuntimeState>();
+        if lock(&state.launch).moving() {
+            api.prevent_close();
+            return;
+        }
+        if state.keep_in_background.load(Ordering::Acquire)
+            && !state.exiting.load(Ordering::Acquire)
+        {
+            api.prevent_close();
+            if let Some(main) = app.get_webview_window("main") {
+                if let Err(error) = ensure(&app).and_then(|_| main.hide()) {
+                    toast(
+                        &app,
+                        &format!("无法最小化到托盘，请重试或关闭后台驻留：{error}"),
+                    );
+                }
+            }
+        }
+    });
+}
+
+// Write only this setting. Closing immediately after a toggle must work without
+// committing any unrelated, unsaved edits on the other settings pages.
+#[tauri::command]
+pub(crate) fn set_keep_in_background(app: AppHandle, enabled: bool) -> Result<(), String> {
+    if enabled {
+        ensure(&app).map_err(|e| format!("无法启用系统托盘：{e}"))?;
+    }
+    let state = app.state::<RuntimeState>();
+    let _guard = lock(&state.config);
+    let mut config = read_config(&app)?;
+    config["keepInBackground"] = enabled.into();
+    config["updatedAt"] = chrono::Utc::now().to_rfc3339().into();
+    write_config(&app, &config)?;
+    state.keep_in_background.store(enabled, Ordering::Release);
+    Ok(())
+}
