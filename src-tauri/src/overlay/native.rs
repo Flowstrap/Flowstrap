@@ -482,8 +482,10 @@ pub(super) fn start(app: AppHandle) {
                 && eligible;
             // A normal return to Player during the exit animation must not
             // truncate it. Switching outside the pair always disposes at once.
-            if !eligible || (msg.message == FOREGROUND && !in_menu && drawer.interactive()) {
+            if !eligible {
                 drawer.discard(&app);
+            } else if msg.message == FOREGROUND && !in_menu && drawer.interactive() {
+                drawer.close(&app);
             }
             if toggle {
                 if let Some(p) = target {

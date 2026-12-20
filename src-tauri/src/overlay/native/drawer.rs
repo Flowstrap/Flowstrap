@@ -287,7 +287,7 @@ impl Drawer {
             }
         }
     }
-    fn close(&mut self, app: &AppHandle) {
+    pub fn close(&mut self, app: &AppHandle) {
         let player = self.wanted.take();
         if !self.interactive() {
             if self.phase == Phase::Loading {
