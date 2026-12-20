@@ -27,6 +27,7 @@ pub(super) const UPDATE: u32 = WM_APP + 20;
 pub(super) const CLOSE: u32 = UPDATE + 1;
 pub(super) const QUIT: u32 = UPDATE + 2;
 pub(super) const LAYOUT: u32 = UPDATE + 14;
+pub(super) const TICK: u32 = UPDATE + 15;
 const FOREGROUND: u32 = UPDATE + 3;
 const GAME_WINDOW: u32 = UPDATE + 4;
 const MENU: i32 = 1;
@@ -404,6 +405,11 @@ pub(super) fn start(app: AppHandle) {
                     continue;
                 }
                 GAME_WINDOW if !target.is_some_and(|p: Player| p.hwnd == msg.wParam) => continue,
+                TICK => {
+                    // VSync-paced animation tick; skip foreground/hook reconciliation.
+                    drawer.handle(&app, &msg);
+                    continue;
+                }
                 WM_TIMER if drawer.timer(msg.wParam) => {
                     // A short-lived animation clock is not a foreground poll.
                     drawer.handle(&app, &msg);

@@ -54,13 +54,17 @@ unsafe fn mask(width: i32, height: i32, x: i32, dpi: u32, anchor: u8) -> HRGN {
 
 // Called on the owning UI thread. Both changes use the same physical pixel
 // offset, so there is no second CSS animation or per-frame IPC to drift behind.
+pub(super) fn pixel_offset(width: i32, progress: f64, anchor: u8) -> i32 {
+    let x = ((1. - progress.clamp(0., 1.)) * f64::from(width)).round() as i32;
+    if anchor < 50 { -x } else { x }
+}
+
 pub(super) unsafe fn apply(menu: &WebviewWindow, hwnd: HWND, progress: f64, anchor: u8) -> bool {
     let mut client = RECT::default();
     if GetClientRect(hwnd, &mut client) == 0 || client.right <= 0 || client.bottom <= 0 {
         return false;
     }
-    let x = ((1. - progress.clamp(0., 1.)) * f64::from(client.right)).round() as i32;
-    let x = if anchor < 50 { -x } else { x };
+    let x = pixel_offset(client.right, progress, anchor);
     let clip = mask(
         client.right,
         client.bottom,
@@ -71,7 +75,8 @@ pub(super) unsafe fn apply(menu: &WebviewWindow, hwnd: HWND, progress: f64, anch
     if clip.is_null() {
         return false;
     }
-    if SetWindowRgn(hwnd, clip, 1) == 0 {
+    // bRedraw = FALSE avoids synchronous GDI full-window repaint churn on every frame.
+    if SetWindowRgn(hwnd, clip, 0) == 0 {
         DeleteObject(clip);
         return false;
     }
@@ -126,7 +131,7 @@ impl Slide {
         }
         let t = elapsed.as_secs_f64() / self.duration.as_secs_f64();
         let progress = if self.opening {
-            1. - (1. - self.from) * (1. - t).powi(4)
+            1. - (1. - self.from) * (1. - t).powi(3)
         } else {
             self.from * (1. - t * t)
         };
@@ -198,5 +203,15 @@ mod tests {
         assert_eq!(close.at(Duration::ZERO), (middle, false));
         assert_eq!(close.at(Duration::from_millis(180)), (0., true));
         assert_eq!(open.at(Duration::from_millis(310)), (1., true));
+    }
+
+    #[test]
+    fn pixel_offset_clamps_and_mirrors_anchor() {
+        assert_eq!(pixel_offset(384, 0., 100), 384);
+        assert_eq!(pixel_offset(384, 1., 100), 0);
+        assert_eq!(pixel_offset(384, 0., 0), -384);
+        assert_eq!(pixel_offset(384, 1., 0), 0);
+        assert_eq!(pixel_offset(384, 1.5, 100), 0);
+        assert_eq!(pixel_offset(384, -0.5, 0), -384);
     }
 }

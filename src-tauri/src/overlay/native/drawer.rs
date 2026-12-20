@@ -140,6 +140,9 @@ pub(super) struct Drawer {
     // on the next opening, never underneath the mouse during Save.
     anchor: layout::Position,
     slide: Option<slide::Slide>,
+    vsync: Option<std::sync::Arc<AtomicBool>>,
+    vsync_gen: usize,
+    last_x: Option<i32>,
 }
 impl Drawer {
     pub fn owns(&self, hwnd: HWND) -> bool {
@@ -154,6 +157,38 @@ impl Drawer {
     pub fn timer(&self, id: usize) -> bool {
         self.timeout != 0 && self.timeout == id
     }
+    fn stop_vsync(&mut self) {
+        if let Some(active) = self.vsync.take() {
+            active.store(false, Ordering::Release);
+        }
+    }
+    fn start_vsync(&mut self, app: &AppHandle) -> bool {
+        self.stop_vsync();
+        let thread = app.state::<Overlay>().thread.load(Ordering::Acquire);
+        if thread == 0 {
+            return false;
+        }
+        self.vsync_gen = self.vsync_gen.wrapping_add(1);
+        let gen = self.vsync_gen;
+        let active = std::sync::Arc::new(AtomicBool::new(true));
+        self.vsync = Some(std::sync::Arc::clone(&active));
+        std::thread::spawn(move || unsafe {
+            while active.load(Ordering::Acquire) {
+                let start = std::time::Instant::now();
+                let hr = DwmFlush();
+                if hr < 0 || start.elapsed() < std::time::Duration::from_millis(1) {
+                    std::thread::sleep(std::time::Duration::from_millis(4));
+                }
+                if !active.load(Ordering::Acquire) {
+                    break;
+                }
+                if PostThreadMessageW(thread, TICK, gen, 0) == 0 {
+                    break;
+                }
+            }
+        });
+        true
+    }
     fn arm(&mut self, ms: u32) {
         unsafe {
             if self.timeout != 0 {
@@ -167,16 +202,21 @@ impl Drawer {
         }
     }
     fn animate(&mut self, app: &AppHandle, opening: bool) {
+        self.last_x = None;
         if slide::enabled() && (opening || self.progress > 0.) {
             let expressive =
                 lock(&app.state::<Overlay>().settings).theme["expressiveMotion"] != false;
             self.slide = Some(slide::Slide::new(self.progress, opening, expressive));
+            if self.start_vsync(app) {
+                return;
+            }
             self.arm(USER_TIMER_MINIMUM);
             if self.timeout != 0 {
                 return;
             }
         }
         // Reduced motion or timer allocation failure: commit the endpoint.
+        self.stop_vsync();
         self.slide = None;
         self.tick(app);
     }
@@ -189,6 +229,7 @@ impl Drawer {
         self.progress = progress;
         if done {
             self.arm(0);
+            self.stop_vsync();
             self.slide = None;
             if self.phase == Phase::Exiting {
                 return self.dispose(app);
@@ -196,13 +237,26 @@ impl Drawer {
         }
         self.frame(app, None);
     }
-    fn frame(&self, app: &AppHandle, resize: Option<Player>) {
+    fn frame(&mut self, app: &AppHandle, resize: Option<Player>) {
         let id = self.hwnd;
         let progress = self.progress;
         let anchor = self.anchor;
         let Some(menu) = app.get_webview_window("overlay") else {
             return;
         };
+        if resize.is_none() {
+            let hwnd = id as HWND;
+            let mut client = RECT::default();
+            if unsafe { GetClientRect(hwnd, &mut client) } != 0 && client.right > 0 {
+                let x = slide::pixel_offset(client.right, progress, anchor.x);
+                if self.last_x == Some(x) {
+                    return;
+                }
+                self.last_x = Some(x);
+            }
+        } else {
+            self.last_x = None;
+        }
         let _ = app.run_on_main_thread(move || unsafe {
             let Ok(handle) = menu.hwnd() else { return };
             if handle.0 as usize != id {
@@ -259,7 +313,9 @@ impl Drawer {
     }
     fn dispose(&mut self, app: &AppHandle) {
         self.arm(0);
+        self.stop_vsync();
         self.slide = None;
+        self.last_x = None;
         if self.hwnd == 0 || self.phase == Phase::Destroying {
             return;
         }
@@ -323,6 +379,7 @@ impl Drawer {
                 crate::toast(app, "游戏内菜单加载超时，请重试");
                 self.discard(app);
             }
+            TICK if self.vsync.is_some() && id == self.vsync_gen => self.tick(app),
             WM_TIMER if self.timer(id) => self.tick(app),
             GAME_WINDOW if self.interactive() => self.frame(app, self.wanted),
             _ => (),

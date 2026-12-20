@@ -17,7 +17,7 @@ const desktop = Boolean(window.__TAURI_INTERNALS__);
 const { hydrate, svg } = window.FlowstrapIcons;
 hydrate();
 let room, mixer, lastCaptureMessage, feedbackTimer, updateId = 0;
-let recordingStart, latestCapture, timer, iconRequest = 0, captureRevision = 0;
+let recordingStart, latestCapture, timer, enterTimer, iconRequest = 0, captureRevision = 0;
 const copyNames = { placeId: 'Place ID', jobId: 'Job ID', link: '直连链接' };
 let visible = false;
 let autoReplay = true;
@@ -210,8 +210,12 @@ function enter() {
   visible = true;
   drawer.setAttribute('data-shown', '');
   if (desktop) {
-    void audio();
-    void loadIcon();
+    clearTimeout(enterTimer);
+    enterTimer = setTimeout(() => {
+      if (!visible) return;
+      void audio();
+      void loadIcon();
+    }, 320);
     timer = setInterval(tick, 1000);
     tick();
   }
@@ -221,6 +225,7 @@ async function leave() {
   if (drawer.hasAttribute('data-closing')) return;
   visible = false;
   ++iconRequest;
+  clearTimeout(enterTimer);
   clearInterval(timer);
   requested = {};
   ++updateId;
