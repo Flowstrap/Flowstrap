@@ -3,6 +3,15 @@ import { listen } from '@tauri-apps/api/event';
 import { confirm } from '@tauri-apps/plugin-dialog';
 
 const $ = name => document.getElementById(`rb${name}`);
+const PRESET_RELAY_PROCS = [
+  'RobloxPlayerLauncher.exe',
+  'RobloxStudioBeta.exe',
+  'msedgewebview2.exe',
+  'RobloxPlayerBeta.exe',
+];
+const CUSTOM_RELAY_VALUE = '__custom__';
+const RELAY_PROC_RE = /^[A-Za-z0-9._-]{1,60}\.exe$/i;
+
 const labels = {
   friend_request_received: '收到好友申请',
   friend_request_sent: '已发送好友申请',
@@ -25,10 +34,15 @@ export async function bindLinker(desktop) {
     $('Edit').setAttribute('aria-expanded', String(open));
     $('Edit').textContent = open ? '收起' : '配置';
   }
+  function syncRelayUi() {
+    const isRelay = $('NetMode').value === 'relay';
+    $('RelayRow').hidden = !isRelay;
+    $('RelayCustomRow').hidden = !isRelay || $('RelayPreset').value !== CUSTOM_RELAY_VALUE;
+  }
   function controls() {
     enabled.checked = running;
     enabled.toggleAttribute('disabled', busy || !saved);
-    for (const id of ['Room', 'Account', 'Accept', 'Reply', 'Save', 'Forget']) {
+    for (const id of ['Room', 'Account', 'Accept', 'Reply', 'NetMode', 'RelayPreset', 'RelayCustom', 'Save', 'Forget']) {
       $(id).toggleAttribute('disabled', busy || !saved || running);
     }
   }
@@ -40,6 +54,20 @@ export async function bindLinker(desktop) {
     $('Forget').hidden = !result.hasAccount;
     $('Accept').checked = result.config.autoAccept;
     $('Reply').checked = result.config.sendFeedback;
+    const mode = ['system', 'direct', 'relay'].includes(result.config.robloxNetworkMode)
+      ? result.config.robloxNetworkMode
+      : 'system';
+    $('NetMode').value = mode;
+    const proc = (result.config.relayProcessName || PRESET_RELAY_PROCS[0]).trim();
+    const matched = PRESET_RELAY_PROCS.find(item => item.toLowerCase() === proc.toLowerCase());
+    if (matched) {
+      $('RelayPreset').value = matched;
+      $('RelayCustom').value = '';
+    } else {
+      $('RelayPreset').value = CUSTOM_RELAY_VALUE;
+      $('RelayCustom').value = proc;
+    }
+    syncRelayUi();
     controls();
   }
   function resetQr() {
@@ -66,6 +94,17 @@ export async function bindLinker(desktop) {
     if (!message && !status.biliVerified) message = `B 站：${status.bilibili}`;
     if (!message) message = `直播间：${status.bilibili} · Roblox：${status.roblox}`;
     if (label.textContent !== message) label.textContent = message;
+    const relayState = $('RelayState');
+    if (running && status.relayActive && status.relayProcess) {
+      relayState.hidden = false;
+      relayState.classList.toggle('is-ok', Boolean(status.relayIntercepted));
+      relayState.textContent = status.relayIntercepted
+        ? `转发层：${status.relayProcess} · 已由加速器接管`
+        : `转发层：${status.relayProcess} · 未检测到加速器接管（已按直连发送）`;
+    } else {
+      relayState.hidden = true;
+      relayState.classList.remove('is-ok');
+    }
     $('Counts').hidden = !connected;
     if (connected) $('Counts').textContent = `已发送 ${status.sent} · 已同意 ${status.accepted} · 排队 ${status.queued}`;
     if (!status.hasQr) return resetQr();
@@ -77,18 +116,35 @@ export async function bindLinker(desktop) {
   }
   function failure(error) {
     resetQr();
-    $('Verified').hidden = $('Counts').hidden = true;
+    $('Verified').hidden = $('Counts').hidden = $('RelayState').hidden = true;
     $('Status').classList.remove('is-ok');
     $('Status').classList.add('is-error');
     $('Status').textContent = String(error);
+  }
+  function selectedRelayProcess() {
+    if ($('RelayPreset').value === CUSTOM_RELAY_VALUE) {
+      return $('RelayCustom').value.trim();
+    }
+    return $('RelayPreset').value || PRESET_RELAY_PROCS[0];
   }
   async function save() {
     const room = $('Room').value.trim();
     if (!/^[1-9]\d*$/.test(room) || !Number.isSafeInteger(Number(room))) throw new Error('请输入有效的直播间号');
     if (!saved.hasAccount && !account.value.trim()) throw new Error('请填写自己的 Roblox 登录凭据');
+    const robloxNetworkMode = $('NetMode').value || 'system';
+    const relayProcessName = selectedRelayProcess();
+    if (robloxNetworkMode === 'relay') {
+      if (!RELAY_PROC_RE.test(relayProcessName) || relayProcessName.includes('..')) {
+        throw new Error('请输入有效的转发进程名（仅含字母、数字、点、下划线或连字符，以 .exe 结尾）');
+      }
+    }
     const config = {
-      ...saved.config, biliRoomId: Number(room),
-      autoAccept: $('Accept').checked, sendFeedback: $('Reply').checked,
+      ...saved.config,
+      biliRoomId: Number(room),
+      autoAccept: $('Accept').checked,
+      sendFeedback: $('Reply').checked,
+      robloxNetworkMode,
+      relayProcessName: relayProcessName || saved.config.relayProcessName || PRESET_RELAY_PROCS[0],
     };
     // Blank = retain. Neither the launcher model nor localStorage contains a credential.
     if (account.value.trim() || JSON.stringify(config) !== JSON.stringify(saved.config)) {
@@ -112,6 +168,8 @@ export async function bindLinker(desktop) {
     }
   }
   $('Edit').addEventListener('click', () => expand($('Settings').hidden));
+  $('NetMode').addEventListener('change', syncRelayUi);
+  $('RelayPreset').addEventListener('change', syncRelayUi);
   controls();
   if (!desktop) return hint(unavailable);
   enabled.addEventListener('change', () => {

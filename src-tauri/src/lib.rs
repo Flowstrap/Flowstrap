@@ -9,6 +9,7 @@ mod launch_window;
 mod linker;
 mod overlay;
 mod protocol;
+mod relay;
 mod resources;
 use chrono::Utc;
 use deployment::{normalize_channel, check_update_internal, Target};
@@ -561,6 +562,10 @@ fn restart_for_update(app: AppHandle) -> Result<(), String> {
     apply_pending_update(&app, true)?;
     app.exit(0);
     Ok(())
+}
+
+pub fn maybe_run_relay_worker() -> bool {
+    relay::maybe_run_worker()
 }
 
 pub fn run() {

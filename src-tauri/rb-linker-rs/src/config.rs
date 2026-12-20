@@ -20,10 +20,16 @@ pub struct AppConfig {
     pub reconnect_delay_secs: u64,
     pub request_timeout_secs: u64,
     pub bili_qr_poll_interval_secs: u64,
+    pub roblox_network_mode: String,
+    pub relay_process_name: String,
     #[serde(skip)]
     pub roblox_security_cookie: String,
     #[serde(skip)]
     pub bili_credential_cache_file: PathBuf,
+    #[serde(skip)]
+    pub runtime_roblox_proxy: Option<String>,
+    #[serde(skip)]
+    pub runtime_roblox_no_proxy: bool,
 }
 
 impl Default for AppConfig {
@@ -42,10 +48,27 @@ impl Default for AppConfig {
             reconnect_delay_secs: 5,
             request_timeout_secs: 30,
             bili_qr_poll_interval_secs: 1,
+            roblox_network_mode: "system".into(),
+            relay_process_name: "RobloxPlayerLauncher.exe".into(),
             roblox_security_cookie: String::new(),
             bili_credential_cache_file: PathBuf::new(),
+            runtime_roblox_proxy: None,
+            runtime_roblox_no_proxy: false,
         }
     }
+}
+
+fn is_valid_relay_process_name(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    trimmed.len() > 4
+        && trimmed.len() <= 64
+        && !trimmed.contains('/')
+        && !trimmed.contains('\\')
+        && !trimmed.contains("..")
+        && trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        && trimmed.to_ascii_lowercase().ends_with(".exe")
 }
 
 impl AppConfig {
@@ -73,6 +96,14 @@ impl AppConfig {
                     .all(|(k, v)| valid(k) && valid(v))
                 && (!self.auto_thank_gift_enabled || valid(&self.auto_thank_gift_message)),
             "请检查自动回复内容"
+        );
+        ensure!(
+            matches!(self.roblox_network_mode.as_str(), "system" | "direct" | "relay"),
+            "不支持的 Roblox 网络通道模式"
+        );
+        ensure!(
+            self.roblox_network_mode != "relay" || is_valid_relay_process_name(&self.relay_process_name),
+            "请输入有效的转发进程名（仅含字母、数字、点、下划线或连字符，以 .exe 结尾）"
         );
         Ok(())
     }

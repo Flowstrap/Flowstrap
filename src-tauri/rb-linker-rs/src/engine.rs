@@ -71,10 +71,14 @@ pub async fn run_engine(
 ) -> Result<(), &'static str> {
     cfg.validate().map_err(|_| "请检查联动配置。")?;
 
-    let http_client = Client::builder()
+    let mut bili_builder = Client::builder()
         .user_agent(ROBLOX_USER_AGENT)
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(cfg.request_timeout_secs))
+        .timeout(Duration::from_secs(cfg.request_timeout_secs));
+    if cfg.roblox_network_mode != "system" {
+        bili_builder = bili_builder.no_proxy();
+    }
+    let http_client = bili_builder
         .build()
         .map_err(|_| "无法初始化 B 站网络连接。")?;
 
@@ -114,7 +118,8 @@ pub async fn run_engine(
         &cfg.roblox_security_cookie,
         cfg.request_timeout_secs,
         None,
-        None,
+        cfg.runtime_roblox_proxy.as_deref(),
+        cfg.runtime_roblox_no_proxy,
     )
     .map_err(|_| "无法初始化 Roblox 连接，请检查 Roblox 配置。")?;
     dashboard

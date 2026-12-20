@@ -325,6 +325,7 @@
                       <div id="rbState" role="status">
                         <div class="item-desc is-ok" id="rbVerified" hidden>B 站登录检查通过</div>
                         <div class="item-desc" id="rbStatus">未启动</div>
+                        <div class="item-desc" id="rbRelayState" hidden></div>
                       </div>
                       <div class="item-desc" id="rbCounts" hidden></div>
                       <div class="item-desc" id="rbLast" aria-live="polite" hidden></div>
@@ -367,6 +368,43 @@
                         <div class="item-desc">用登录的 B 站账号发送反馈弹幕，内容包含对方的 Roblox ID。</div>
                       </div>
                       <m3e-switch id="rbReply" icons="selected"></m3e-switch>
+                    </div>
+                    <div class="m3e-list-item">
+                      <div class="item-copy">
+                        <div class="item-title">Roblox 网络通道</div>
+                        <div class="item-desc">切换「加速器转发层」后会启动本地转发进程并绕过系统代理，让按进程名识别的加速器接管 Roblox 请求；B 站接口保持直连。</div>
+                      </div>
+                      <m3e-form-field class="m3-select-field" variant="outlined" hide-subscript="always" style="min-width: 240px;">
+                        <m3e-select class="m3-select" panel-class="m3-select-panel" id="rbNetMode" aria-label="Roblox 网络通道">
+                          <span slot="arrow" class="ico sm" data-ico="chevronDown" aria-hidden="true"></span>
+                          <m3e-option value="system" selected>跟随系统代理（默认）</m3e-option>
+                          <m3e-option value="direct">直连（绕过系统代理）</m3e-option>
+                          <m3e-option value="relay">加速器转发层（按进程名接管）</m3e-option>
+                        </m3e-select>
+                      </m3e-form-field>
+                    </div>
+                    <div class="m3e-list-item" id="rbRelayRow" hidden>
+                      <div class="item-copy">
+                        <div class="item-title">转发进程名</div>
+                        <div class="item-desc">转发层将以所选名称运行（仅转发 *.roblox.com / *.rbxcdn.com 的加密隧道）。推荐使用平时不常驻的 RobloxPlayerLauncher.exe。</div>
+                      </div>
+                      <m3e-form-field class="m3-select-field" variant="outlined" hide-subscript="always" style="min-width: 240px;">
+                        <m3e-select class="m3-select" panel-class="m3-select-panel" id="rbRelayPreset" aria-label="转发进程名">
+                          <span slot="arrow" class="ico sm" data-ico="chevronDown" aria-hidden="true"></span>
+                          <m3e-option value="RobloxPlayerLauncher.exe" selected>RobloxPlayerLauncher.exe（推荐）</m3e-option>
+                          <m3e-option value="RobloxStudioBeta.exe">RobloxStudioBeta.exe</m3e-option>
+                          <m3e-option value="msedgewebview2.exe">msedgewebview2.exe</m3e-option>
+                          <m3e-option value="RobloxPlayerBeta.exe">RobloxPlayerBeta.exe</m3e-option>
+                          <m3e-option value="__custom__">自定义进程名…</m3e-option>
+                        </m3e-select>
+                      </m3e-form-field>
+                    </div>
+                    <div class="m3e-list-item" id="rbRelayCustomRow" hidden>
+                      <div class="item-copy">
+                        <label class="item-title" for="rbRelayCustom">自定义进程名</label>
+                        <div class="item-desc">填写加速器白名单中的任意 .exe 进程名（不含路径），例如 RobloxStudioBeta.exe。</div>
+                      </div>
+                      <input class="m3-input mono" id="rbRelayCustom" type="text" maxlength="64" placeholder="例如 RobloxPlayerLauncher.exe" autocomplete="off" spellcheck="false" />
                     </div>
                     <div class="m3e-list-item rb-actions">
                       <div class="item-copy">

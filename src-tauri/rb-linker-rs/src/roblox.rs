@@ -30,11 +30,15 @@ impl RobloxFriendClient {
         timeout_secs: u64,
         http_proxy: Option<&str>,
         https_proxy: Option<&str>,
+        no_proxy: bool,
     ) -> Result<Self> {
         let mut builder = Client::builder()
             .user_agent(ROBLOX_USER_AGENT)
             .timeout(Duration::from_secs(timeout_secs));
 
+        if no_proxy || http_proxy.is_some() || https_proxy.is_some() {
+            builder = builder.no_proxy();
+        }
         if let Some(p) = http_proxy {
             builder = builder.proxy(Proxy::http(p).context("无效的 HTTP 代理配置")?);
         }

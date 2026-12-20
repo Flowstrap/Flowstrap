@@ -1,5 +1,6 @@
 //! RB-Linker is explicitly started by the user, independently of the drawer
 //! and game lifetime. Only the main window may invoke these commands.
+use crate::relay::{self, RelayHandle};
 use rb_linker::{
     config::AppConfig,
     engine::run_engine,
@@ -48,7 +49,11 @@ impl Stored {
         json!({"config": &self.config, "hasAccount": !self.account.is_empty()})
     }
 
-    fn update(&mut self, config: AppConfig, account: Option<String>) -> Result<(), String> {
+    fn update(&mut self, mut config: AppConfig, account: Option<String>) -> Result<(), String> {
+        let trimmed_proc = config.relay_process_name.trim().to_string();
+        if !trimmed_proc.is_empty() {
+            config.relay_process_name = trimmed_proc;
+        }
         config.validate_settings().map_err(|e| e.to_string())?;
         if let Some(raw) = account.filter(|s| !s.trim().is_empty()) {
             let value = raw.trim();
@@ -73,6 +78,7 @@ struct Run {
     task: JoinHandle<()>,
     dashboard: SharedDashboard,
     failure: Arc<OnceLock<&'static str>>,
+    relay: Option<RelayHandle>,
 }
 
 impl Run {
@@ -84,6 +90,13 @@ impl Run {
         let mut status = self.dashboard.status().await;
         let running = self.running();
         status["running"] = json!(running);
+        if let Some(ref relay) = self.relay {
+            status["relayActive"] = json!(running);
+            status["relayProcess"] = json!(relay.status.process_name);
+            status["relayIntercepted"] = json!(relay.status.intercepted);
+        } else {
+            status["relayActive"] = json!(false);
+        }
         if !running {
             status["hasQr"] = json!(false);
             status["error"] = json!(self
@@ -176,6 +189,30 @@ pub(crate) async fn rb_linker_start(
     config.roblox_security_cookie = account;
     config.bili_credential_cache_file = dir.join("bilibili.dat");
     config.validate().map_err(|e| e.to_string())?;
+
+    let mut relay = None;
+    match config.roblox_network_mode.as_str() {
+        "direct" => {
+            config.runtime_roblox_no_proxy = true;
+            config.runtime_roblox_proxy = None;
+        }
+        "relay" => {
+            let relay_dir = dir.join("relay");
+            let process_name = config.relay_process_name.clone();
+            let handle =
+                tokio::task::spawn_blocking(move || relay::spawn_relay(&relay_dir, &process_name))
+                    .await
+                    .map_err(|_| "转发层启动任务意外中断".to_string())??;
+            config.runtime_roblox_no_proxy = true;
+            config.runtime_roblox_proxy = Some(handle.proxy_url.clone());
+            relay = Some(handle);
+        }
+        _ => {
+            config.runtime_roblox_no_proxy = false;
+            config.runtime_roblox_proxy = None;
+        }
+    }
+
     let dashboard = SharedDashboard::new(64);
     let failure = Arc::new(OnceLock::new());
     let task = tokio::spawn(serve(
@@ -188,6 +225,7 @@ pub(crate) async fn rb_linker_start(
         task,
         dashboard,
         failure,
+        relay,
     });
     changed(&app);
     Ok(())
@@ -264,12 +302,14 @@ mod tests {
             task: tokio::spawn(std::future::pending()),
             dashboard,
             failure: Arc::default(),
+            relay: None,
         };
         run.failure.set("未找到直播间，请检查直播间号。").unwrap();
         let status = run.status().await;
         assert_eq!(status["error"], "未找到直播间，请检查直播间号。");
         assert_eq!(status["hasQr"], false);
         assert_eq!(status["running"], false);
+        assert_eq!(status["relayActive"], false);
         assert!(!status.to_string().contains("test-only-qr"));
         assert!(!status.to_string().contains("private diagnostics"));
         run.task.abort();
@@ -293,6 +333,7 @@ mod tests {
             task,
             dashboard,
             failure: Arc::default(),
+            relay: None,
         });
         stop(&state).await;
         assert!(sender.is_closed());
@@ -305,6 +346,8 @@ mod tests {
         let mut stored = Stored::default();
         let cfg = AppConfig {
             bili_room_id: 123,
+            roblox_network_mode: "relay".into(),
+            relay_process_name: "RobloxStudioBeta.exe".into(),
             ..Default::default()
         };
         stored
@@ -313,9 +356,22 @@ mod tests {
         stored.update(cfg.clone(), None).unwrap();
         stored.update(cfg, Some(String::new())).unwrap();
         assert_eq!(stored.account, "test-only-credential");
+        assert_eq!(stored.config.roblox_network_mode, "relay");
+        assert_eq!(stored.config.relay_process_name, "RobloxStudioBeta.exe");
         assert_eq!(stored.public()["hasAccount"], true);
         assert!(!stored.public().to_string().contains("test-only-credential"));
         assert!(stored.update(AppConfig::default(), None).is_err());
+        assert!(stored
+            .update(
+                AppConfig {
+                    bili_room_id: 123,
+                    roblox_network_mode: "relay".into(),
+                    relay_process_name: "../bad.exe".into(),
+                    ..Default::default()
+                },
+                None
+            )
+            .is_err());
         assert!(!stored.config.auto_accept);
         #[cfg(windows)]
         {
