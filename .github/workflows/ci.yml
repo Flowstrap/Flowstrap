@@ -50,6 +50,27 @@ jobs:
       - name: Prepare bundled LGPL FFmpeg
         run: npm run prepare:ffmpeg
 
+      # Stamp only this checkout, not Release Please builds. The updater ignores
+      # SemVer build metadata when comparing a CI build to the matching release.
+      - name: Stamp Actions build date (UTC+8)
+        id: stamp
+        shell: pwsh
+        run: |
+          $now = [DateTimeOffset]::UtcNow.ToOffset([TimeSpan]::FromHours(8))
+          $day = $now.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+          $package = Get-Content -Raw package.json | ConvertFrom-Json -AsHashtable
+          $tauri = Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json -AsHashtable
+          if ($package.version -cne $tauri.version -or $package.version -cnotmatch '\A[0-9A-Za-z.+-]+\z') {
+            throw 'Expected matching frontend and Tauri versions'
+          }
+          $separator = if ($package.version.Contains('+')) { '.' } else { '+' }
+          $version = "$($package.version)$separator$day"
+          $package.version = $version
+          $tauri.version = $version
+          $package | ConvertTo-Json -Depth 100 | Set-Content -Encoding utf8 package.json
+          $tauri | ConvertTo-Json -Depth 100 | Set-Content -Encoding utf8 src-tauri/tauri.conf.json
+          "version=$version" >> $env:GITHUB_OUTPUT
+
       - name: Build frontend
         run: npm run build
 
@@ -65,10 +86,18 @@ jobs:
       - name: Build Windows NSIS installer
         run: npm run tauri:build
 
+      - name: Verify packaged launcher version
+        shell: pwsh
+        env:
+          EXPECTED_VERSION: ${{ steps.stamp.outputs.version }}
+        run: |
+          $actual = (Get-Item -LiteralPath src-tauri/target/release/flowstrap.exe).VersionInfo.ProductVersion
+          if ($actual -cne $env:EXPECTED_VERSION) { throw "Expected $env:EXPECTED_VERSION, got $actual" }
+
       - name: Upload NSIS installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: flowstrap-windows-nsis
-          path: src-tauri/target/release/bundle/nsis/*.exe
+          name: flowstrap-windows-nsis-v${{ steps.stamp.outputs.version }}
+          path: src-tauri/target/release/bundle/nsis/Flowstrap_${{ steps.stamp.outputs.version }}_*-setup.exe
           retention-days: 14
           if-no-files-found: error
