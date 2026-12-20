@@ -75,6 +75,12 @@ try {
   assert.equal(await page.locator('#msg').inputValue(), '');
   assert.equal(await page.locator('.row').count(), 0);
   assert.deepEqual(errors, []);
+} catch (error) {
+  if (process.env.GITHUB_ACTIONS) {
+    const reason = String(error.stack || error).slice(0, 1200).replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
+    console.error(`::error file=tests/overlay.mjs::${reason}`);
+  }
+  throw error;
 } finally {
   await browser?.close();
   await server.close();
