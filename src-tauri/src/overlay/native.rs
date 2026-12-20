@@ -32,6 +32,7 @@ const FOREGROUND: u32 = UPDATE + 3;
 const GAME_WINDOW: u32 = UPDATE + 4;
 const MENU: i32 = 1;
 const SAVE: i32 = 2;
+const WATCH_TICK_MS: u32 = 1_000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct Player {
@@ -387,6 +388,7 @@ pub(super) fn start(app: AppHandle) {
         }
         state.thread.store(GetCurrentThreadId(), Ordering::Release);
         let mut settle = 0;
+        let watch = SetTimer(null_mut(), 0, WATCH_TICK_MS, None);
         let mut keys = Keys::default();
         let mut target = None;
         let mut hooks = Vec::new();
@@ -399,6 +401,8 @@ pub(super) fn start(app: AppHandle) {
                     KillTimer(null_mut(), settle);
                     settle = 0;
                 }
+                // Recheck the live foreground window if a WinEvent was missed or delayed.
+                WM_TIMER if watch != 0 && msg.hwnd.is_null() && msg.wParam == watch => (),
                 WM_TIMER if island.timer(msg.wParam) => island.timeout(&app),
                 WM_TIMER if hud.timer(msg.wParam) => {
                     hud.update(&app, target.filter(|_| !drawer.active()));
@@ -532,6 +536,9 @@ pub(super) fn start(app: AppHandle) {
         }
         if settle != 0 {
             KillTimer(null_mut(), settle);
+        }
+        if watch != 0 {
+            KillTimer(null_mut(), watch);
         }
         island.dismiss(&app);
         drawer.discard(&app);
