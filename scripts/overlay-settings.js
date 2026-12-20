@@ -185,6 +185,7 @@ export function createOverlaySettings({ desktop, state, dirty, error, rejoin, rp
     await listen('flowstrap:hotkey-status', e => { $('hotkeyStatus').textContent = e.payload; });
     await listen('flowstrap:rejoin', ({payload}) => rejoin(payload.job, payload.rematch));
     await listen('flowstrap:overlay-replay', e => change('autoReplay', e.payload));
+    await listen('flowstrap:overlay-chat', e => change('chatEnabled', e.payload));
     await listen('flowstrap:overlay-rpc', e => rpc(e.payload));
     $('stopCapture').addEventListener('click', () => {
       void invoke('overlay_action', { action: 'stop' }).catch(e => error(String(e)));

@@ -1,3 +1,4 @@
+import { chatPhases } from './overlay-controls.js';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { confirm } from '@tauri-apps/plugin-dialog';
@@ -11,12 +12,6 @@ const PRESET_RELAY_PROCS = [
 ];
 const CUSTOM_RELAY_VALUE = '__custom__';
 const RELAY_PROC_RE = /^[A-Za-z0-9._-]{1,60}\.exe$/i;
-
-const chatPhases = {
-  disconnected: '等待直播间连接', checking: '正在确认开播状态', offline: '未开播',
-  replay: '直播间正在轮播', otherRoom: '当前登录账号不是该直播间的主播',
-  unknown: '暂时无法确认开播状态，弹幕已隐藏', live: '直播中 · 切回 Roblox 查看弹幕',
-};
 
 const labels = {
   friend_request_received: '收到好友申请',

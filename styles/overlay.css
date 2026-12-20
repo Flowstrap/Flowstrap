@@ -145,6 +145,7 @@ html.native-sheet, .native-sheet body, .native-sheet body > m3e-theme { backgrou
 .volume-row { margin: 0 0 0 -9px; gap: 7px; }
 #volume { flex: 1; min-inline-size: 0; }
 .rpc-row { border-radius: var(--shape-xs) var(--shape-xs) var(--shape-lg-inc) var(--shape-lg-inc); margin-top: 3px; padding: 10px 14px; }
+#chatControl { border-radius: var(--shape-xs); }
 .rpc-row > .ico { color: var(--sys-on-surface-variant); }
 .rpc-row > div { margin-inline-end: auto; }
 #drawer footer { padding: 6px var(--gutter) 12px; text-align: center; overflow-wrap: anywhere; }

@@ -122,6 +122,9 @@ impl Chat {
     pub fn messages(&self) -> watch::Receiver<()> {
         self.0.messages.subscribe()
     }
+    pub fn is_connected(&self) -> bool {
+        self.state().connected
+    }
     pub fn phase(&self) -> Phase {
         let s = self.state();
         if s.phase == Phase::Live && !s.live() {

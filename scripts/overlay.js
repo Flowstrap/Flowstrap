@@ -8,7 +8,7 @@ import '@m3e/web/slider';
 import './icons.js';
 import './monet.js';
 import { createLayoutEditor } from './overlay-layout.js';
-import { applyOverlayTheme, duration } from './overlay-controls.js';
+import { applyOverlayTheme, chatPhases, duration } from './overlay-controls.js';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
@@ -86,7 +86,7 @@ function renderCapture(status = {}) {
   if (visible && message && message !== lastCaptureMessage) feedback(message, !message.startsWith('已保存') && !message.startsWith('正在'));
   if (visible) lastCaptureMessage = message;
 }
-function render({ theme, prefs, layout, room: current, rpc, rpcAvailable, tracking, capture }) {
+function render({ theme, prefs, layout, room: current, rpc, rpcAvailable, tracking, capture, chatConnected, chatPhase, chatIssue }) {
   layoutEditor.update(layout);
   autoReplay = prefs?.autoReplay !== false;
   void applyOverlayTheme(theme);
@@ -112,6 +112,13 @@ function render({ theme, prefs, layout, room: current, rpc, rpcAvailable, tracki
   $('copy').disabled = $('rejoin').disabled = $('rematch').disabled = !room?.link;
   $('autoReplay').checked = autoReplay;
   $('autoReplay').disabled = $('media').disabled = !desktop;
+  $('chatControl').hidden = !chatConnected;
+  if (chatConnected) {
+    $('liveChat').checked = prefs.chatEnabled;
+    $('chatHint').textContent = !prefs.chatEnabled ? '已关闭' : chatPhase === 'live'
+      ? chatIssue || `${prefs.chatShortcut.replaceAll('+', ' + ')} 回复弹幕`
+      : chatPhases[chatPhase] || '等待开播';
+  }
   $('rpc').checked = Boolean(rpc);
   $('rpc').toggleAttribute('disabled', !tracking || !rpcAvailable);
   $('rpcHint').textContent = !tracking ? '请先开启活动追踪' : !rpcAvailable ? '请在集成中填写 Application ID' : rpc ? '正在共享游戏状态' : '未共享游戏状态';
@@ -196,6 +203,7 @@ $('screenshot').addEventListener('click', async () => {
   } catch (error) { fail(error); }
   finally { $('screenshot').disabled = false; }
 });
+$('liveChat').addEventListener('change', () => { $('liveChat').checked = !$('liveChat').checked; void action('chat'); });
 $('rpc').addEventListener('change', () => { $('rpc').checked = !$('rpc').checked; void action('rpc'); });
 $('mute').addEventListener('click', () => audio({ muted: !mixer.muted }));
 $('volume').addEventListener('input', () => {

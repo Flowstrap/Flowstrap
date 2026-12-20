@@ -133,7 +133,7 @@ async fn serve(
             result = &mut engine => break result,
             _ = changes.changed() => changed(&app),
             _ = phase.changed() => {
-                crate::overlay::notify_update(&app);
+                crate::overlay::changed(&app);
                 changed(&app);
             }
             // Coalesce bursts. Neither text nor login data is broadcast.
@@ -262,7 +262,7 @@ pub(crate) fn shutdown(app: AppHandle) {
 #[tauri::command]
 pub(crate) async fn rb_linker_stop(app: AppHandle, state: State<'_, Linker>) -> Result<(), String> {
     stop(&state).await;
-    crate::overlay::notify_update(&app);
+    crate::overlay::changed(&app);
     changed(&app);
     Ok(())
 }

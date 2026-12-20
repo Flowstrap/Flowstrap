@@ -1,3 +1,9 @@
+export const chatPhases = {
+  disconnected: '等待直播间连接', checking: '正在确认开播状态', offline: '未开播',
+  replay: '直播间正在轮播', otherRoom: '当前登录账号不是该直播间的主播',
+  unknown: '暂时无法确认开播状态，弹幕已隐藏', live: '直播中 · 切回 Roblox 查看弹幕',
+};
+
 // The M3E connected group supplies radio semantics and exclusive selection.
 // A setting always needs one value, including on a second click of the active item.
 export function bindChoice(group, change) {

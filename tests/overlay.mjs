@@ -33,9 +33,18 @@ try {
       transformCallback: callback => callback,
       async invoke(cmd, args) {
         if (cmd === 'plugin:event|listen') { window.refreshChat = args.handler; return 1; }
+        if (cmd === 'overlay_snapshot') return {
+          prefs: { chatEnabled: true, chatShortcut: 'Alt+K', saveShortcut: 'Ctrl+S' },
+          chatConnected: true, chatPhase: 'live',
+        };
+        if (cmd === 'overlay_action') { window.drawerAction = args.action; return; }
         if (cmd === 'chat_signal') { window.signal = args.signal; return; }
         if (cmd === 'chat_snapshot') return window.snapshot;
-        if (cmd === 'chat_send') { window.sent.push(args); return; }
+        if (cmd === 'chat_send') {
+          if (window.rejectSend) throw new Error('发送失败');
+          window.sent.push(args);
+          return;
+        }
         throw new Error(`Unexpected command ${cmd}`);
       },
     };
@@ -70,10 +79,24 @@ try {
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => window.signal === 'leave');
   assert.deepEqual(await page.evaluate(() => window.sent), [{ text: '@用户4 收到', epoch: 8 }]);
+  await update({ ...read, replying: true, epoch: 9 });
+  await page.evaluate(() => { window.signal = ''; window.rejectSend = true; });
+  await page.fill('#msg', '草稿');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelector('#tip').textContent.includes('发送失败'));
+  assert.equal(await page.locator('#msg').inputValue(), '草稿');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => window.signal === 'leave');
   await update(null);
   assert.equal(await page.locator('#chat').isVisible(), false);
   assert.equal(await page.locator('#msg').inputValue(), '');
   assert.equal(await page.locator('.row').count(), 0);
+  await page.setViewportSize({ width: 384, height: 688 });
+  await page.goto(`${origin}/overlay.html`);
+  await page.waitForFunction(() => window.drawerAction === 'ready');
+  assert.equal(await page.locator('#chatHint').innerText(), 'Alt + K 回复弹幕');
+  await page.locator('#liveChat').click();
+  assert.equal(await page.evaluate(() => window.drawerAction), 'chat');
   assert.deepEqual(errors, []);
 } catch (error) {
   if (process.env.GITHUB_ACTIONS) {

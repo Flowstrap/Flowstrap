@@ -378,7 +378,7 @@ pub(crate) fn notify_update(app: &AppHandle) {
     let _ = app;
 }
 
-fn changed(app: &AppHandle) {
+pub(crate) fn changed(app: &AppHandle) {
     notify_update(app);
     let _ = app.emit_to("overlay", "flowstrap:overlay-update", ());
 }
@@ -422,7 +422,9 @@ pub(crate) fn overlay_snapshot(window: WebviewWindow) -> Result<Value, String> {
     let mut data = json!({
         "prefs":settings.prefs, "theme":settings.theme, "tracking":settings.tracking,
         "layout": *lock(&state.layout),
-        "rpc":settings.rpc, "rpcAvailable":settings.rpc_available
+        "rpc":settings.rpc, "rpcAvailable":settings.rpc_available,
+        "chatConnected":state.chat.is_connected(), "chatPhase":state.chat.phase(),
+        "chatIssue":*lock(&state.chat_issue)
     });
     #[cfg(windows)]
     {
@@ -525,6 +527,10 @@ pub(crate) async fn overlay_action(
                 )
                 .map_err(|e| e.to_string())
             }
+            "chat" if state.chat.is_connected() => app
+                .emit_to("main", "flowstrap:overlay-chat", !prefs.prefs.chat_enabled)
+                .map_err(|e| e.to_string()),
+            "chat" => Err("请先启动 RB-Linker".into()),
             "replay" => app
                 .emit_to("main", "flowstrap:overlay-replay", !prefs.prefs.auto_replay)
                 .map_err(|e| e.to_string()),
