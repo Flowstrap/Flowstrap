@@ -1195,9 +1195,30 @@ m3e-theme {
 .hud-checks label:has([disabled]) { cursor: default; color: var(--sys-on-surface-variant); }
 .hud-style { flex-wrap: wrap; }
 .hud-alpha { flex: 1 1 300px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
-#hudOpacity { flex: 1 1 100px; min-width: 90px; }
-#hudOpacityValue { width: 4ch; text-align: end; font: 600 14px/1.4 var(--font-mono); color: var(--sys-primary); }
-#hudSize { flex: none; }
+#hudOpacity, #chatOpacity { flex: 1 1 100px; min-width: 90px; }
+#hudOpacityValue, #chatOpacityValue { width: 4ch; text-align: end; font: 600 14px/1.4 var(--font-mono); color: var(--sys-primary); }
+#hudSize, #chatLines { flex: none; }
+#chatSettings [hidden] { display: none; }
+.chat-privacy { margin: 10px 16px 0; }
+#chatPosition {
+  position: relative; flex: 0 0 164px; height: 94px; display: grid;
+  grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr);
+  background: var(--sys-surface-container-highest); border-radius: var(--shape-lg);
+  touch-action: none; user-select: none;
+}
+#chatPosition button { display: grid; place-items: center; border: 0; background: transparent; padding: 0; border-radius: var(--shape-md); cursor: pointer; }
+#chatPosition button:before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--sys-outline); }
+#chatPosition button:not(:disabled):hover:before { background: var(--sys-primary); }
+#chatPosition button:focus-visible { outline: 3px solid var(--sys-primary); outline-offset: -3px; }
+#chatPosition:has(button:disabled) { opacity: .45; }
+#chatPosition button:disabled { cursor: default; }
+#chatMarker {
+  position: absolute; pointer-events: none; width: 28%; height: 27%; z-index: 1;
+  border-radius: 9px; background: var(--sys-primary); display: grid; place-content: center; gap: 4px;
+}
+#chatMarker:before, #chatMarker:after { content: ''; height: 3px; width: 25px; border-radius: 4px; background: var(--sys-on-primary); }
+#chatMarker:after { width: 16px; }
+#chatAnchor { color: var(--sys-primary); font-variant-numeric: tabular-nums; }
 
 /* Community resources */
 #page-mods [hidden] { display: none; }

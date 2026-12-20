@@ -615,6 +615,9 @@ pub fn run() {
             linker::rb_linker_logout,
             activity::recent_game_icon,
             overlay::island_signal,
+            overlay::chat_signal,
+            overlay::chat_snapshot,
+            overlay::chat_send,
             overlay::configure_overlay,
             overlay::overlay_snapshot,
             overlay::overlay_room_icon,
@@ -666,9 +669,10 @@ pub fn run() {
         })
         .invoke_handler(move |invoke| {
             let allowed = match invoke.message.webview_ref().label() {
-                "main" => !matches!(invoke.message.command(), "island_signal" | "save_overlay_layout" | "overlay_room_icon"),
+                "main" => !matches!(invoke.message.command(), "chat_signal" | "chat_snapshot" | "chat_send" | "island_signal" | "save_overlay_layout" | "overlay_room_icon"),
                 "overlay" => matches!(invoke.message.command(), "overlay_snapshot" | "overlay_room_icon" | "overlay_audio" | "overlay_action" | "save_overlay_layout"),
                 "island" => invoke.message.command() == "island_signal",
+                "chat" => matches!(invoke.message.command(), "chat_signal" | "chat_snapshot" | "chat_send"),
                 _ => false,
             };
             if !allowed {
@@ -969,6 +973,7 @@ fn normalize_config(mut cfg:Value)->Result<Value,String>{
         cfg["overlay"]["hudRegion"]=json!(old);
         cfg["overlay"]["hud"]=json!(true);
     }
+    let assign_chat_key = cfg["overlay"].get("chatShortcut").is_none();
     let mut cfg=merge_defaults(default_config(),cfg);
     for field in ["theme","engine","integrations","deployment","fastFlags"]{
         if !cfg[field].is_object(){return Err(format!("配置项 {field} 必须是对象"));}
@@ -987,7 +992,8 @@ fn normalize_config(mut cfg:Value)->Result<Value,String>{
     }
     if !enabled(&cfg,"activityTracking"){cfg["integrations"]["serverLocation"]=json!(false);cfg["integrations"]["discordRpc"]=json!(false);}
     if !enabled(&cfg,"discordRpc"){cfg["integrations"]["discordJoin"]=json!(false);}
-    let overlay:overlay::Preferences=serde_json::from_value(cfg["overlay"].clone()).map_err(|_|"游戏内菜单设置无效")?;
+    let mut overlay:overlay::Preferences=serde_json::from_value(cfg["overlay"].clone()).map_err(|_|"游戏内菜单设置无效")?;
+    if assign_chat_key { overlay.assign_chat_shortcut(); }
     overlay.validate()?;
     cfg["overlay"]=json!(overlay);
     community::validate_settings(&cfg["modCatalog"])?;

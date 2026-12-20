@@ -1,4 +1,5 @@
 use crate::bilibili::room::get_danmu_info;
+use crate::chat::Chat;
 use crate::models::BiliCredential;
 use anyhow::{anyhow, Result};
 use flate2::read::ZlibDecoder;
@@ -22,6 +23,7 @@ pub enum LiveEvent {
         uid: u64,
         username: String,
         text: String,
+        moderator: bool,
     },
     Gift {
         username: String,
@@ -35,7 +37,17 @@ pub async fn connect_and_stream(
     cred: &BiliCredential,
     real_room_id: u64,
     tx: mpsc::Sender<LiveEvent>,
+    chat: &Chat,
 ) -> Result<()> {
+    // Revoke immediately on socket loss or task cancellation, not after the
+    // bot has drained its queue of potentially slow automatic replies.
+    struct Connection<'a>(&'a Chat);
+    impl Drop for Connection<'_> {
+        fn drop(&mut self) {
+            self.0.connected(false);
+        }
+    }
+    let _connection = Connection(chat);
     let server_info = get_danmu_info(http_client, cred, real_room_id).await?;
     let host = server_info
         .hosts
@@ -66,25 +78,29 @@ pub async fn connect_and_stream(
 
     let mut heartbeat = tokio::time::interval(Duration::from_secs(30));
     heartbeat.tick().await; // consume immediate first tick
+    let mut deadline = tokio::time::Instant::now() + Duration::from_secs(60);
 
     loop {
         tokio::select! {
+            _ = tokio::time::sleep_until(deadline) => return Err(anyhow!("弹幕服务器响应超时")),
             _ = heartbeat.tick() => {
                 writer.send(Message::Binary(encode_packet(OP_HEARTBEAT, b"[object Object]"))).await?;
             }
             incoming = reader.next() => {
                 match incoming {
                     Some(Ok(Message::Binary(bytes))) => {
+                        deadline = tokio::time::Instant::now() + Duration::from_secs(60);
                         for packet in decode_packets(&bytes) {
                             match packet.op {
                                 OP_AUTH_REPLY => {
                                     let response: Value = serde_json::from_slice(&packet.body)?;
                                     if response["code"].as_i64() != Some(0) { return Err(anyhow!("弹幕服务器拒绝连接")); }
+                                    chat.connected(true);
                                     let _ = tx.send(LiveEvent::Verified).await;
                                 }
                                 OP_MESSAGE => {
                                     if let Ok(json_val) = serde_json::from_slice::<Value>(&packet.body) {
-                                        if let Some(ev) = parse_live_event(&json_val) {
+                                        if let Some(ev) = project_event(&json_val, chat, cred.uid()) {
                                             let _ = tx.send(ev).await;
                                         }
                                     }
@@ -162,6 +178,29 @@ fn decode_packets(data: &[u8]) -> Vec<DecodedPacket> {
     out
 }
 
+// Project onto the private chat before handing the event to the bot. This
+// shares its authenticated socket without waiting for keyword/gift replies.
+fn project_event(val: &Value, chat: &Chat, uid: u64) -> Option<LiveEvent> {
+    match val["cmd"].as_str()?.split(':').next()? {
+        "LIVE" => chat.broadcast_changed(true),
+        "PREPARING" => chat.broadcast_changed(false),
+        _ => {
+            let event = parse_live_event(val)?;
+            if let LiveEvent::Danmaku {
+                uid: sender,
+                username,
+                text,
+                moderator,
+            } = &event
+            {
+                chat.push(username, text, *sender == uid, *moderator);
+            }
+            return Some(event);
+        }
+    }
+    None
+}
+
 fn parse_live_event(val: &Value) -> Option<LiveEvent> {
     let cmd = val.get("cmd").and_then(|v| v.as_str())?;
     if cmd.starts_with("DANMU_MSG") {
@@ -177,11 +216,12 @@ fn parse_live_event(val: &Value) -> Option<LiveEvent> {
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
             .map(str::to_string)
-            .unwrap_or_else(|| format!("UID {uid}"));
+            .unwrap_or_else(|| "观众".into());
         return Some(LiveEvent::Danmaku {
             uid,
             username,
             text,
+            moderator: user_arr.get(2).and_then(Value::as_u64) == Some(1),
         });
     }
     if cmd == "SEND_GIFT" {
@@ -196,4 +236,30 @@ fn parse_live_event(val: &Value) -> Option<LiveEvent> {
         });
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::Phase;
+
+    #[test]
+    fn broadcast_events_revoke_but_never_grant_visibility() {
+        let chat = Chat::default();
+        chat.enable(true);
+        chat.connected(true);
+        project_event(&json!({"cmd":"PREPARING:1"}), &chat, 7);
+        assert_eq!(chat.phase(), Phase::Offline);
+        project_event(&json!({"cmd":"LIVE"}), &chat, 7);
+        assert_eq!(chat.phase(), Phase::Checking);
+        let event = project_event(
+            &json!({"cmd":"DANMU_MSG:4:0", "info":[[],"#好友 ABC",["91","观众",1]]}),
+            &chat,
+            7,
+        );
+        assert!(
+            matches!(event, Some(LiveEvent::Danmaku { uid:91, moderator:true, text, .. }) if text == "#好友 ABC")
+        );
+        assert_eq!(chat.session(), None);
+    }
 }

@@ -322,6 +322,57 @@
                   </div>
                 </div>
               </div>
+              <div class="group-wrap" id="chatSettings">
+                <h2 class="group-heading">直播间弹幕</h2>
+                <div class="m3e-list">
+                  <div class="m3e-list-item">
+                    <div class="item-copy">
+                      <div class="item-title" id="chatEnabledLabel">在游戏中显示弹幕</div>
+                      <div class="item-desc" id="chatHelp">启动下方的 RB-Linker，登录主播账号。本人开播后自动显示，下播后隐藏。</div>
+                      <div class="item-desc" id="rbChatState" role="status">等待启动 RB-Linker</div>
+                    </div>
+                    <m3e-switch id="chatEnabled" icons="selected" aria-labelledby="chatEnabledLabel" aria-describedby="chatHelp rbChatState"></m3e-switch>
+                  </div>
+                  <div class="m3e-list-item">
+                    <div class="item-copy">
+                      <div class="item-title" id="chatKeyLabel">回复弹幕</div>
+                      <div class="item-desc">平时鼠标穿透。按快捷键后可点选观众，Enter 发送，Esc 返回游戏。</div>
+                    </div>
+                    <m3e-button variant="tonal" shape="square" id="chatShortcut" title="点击修改快捷键" aria-labelledby="chatKeyLabel chatShortcut">Alt + J</m3e-button>
+                  </div>
+                  <div class="m3e-list-item">
+                    <div class="item-copy">
+                      <div class="item-title">显示位置 · <span id="chatAnchor"></span></div>
+                      <div class="item-desc" id="chatPositionHelp">点选位置，拖动色块或按方向键微调。</div>
+                    </div>
+                    <div id="chatPosition" role="group" aria-label="弹幕位置" aria-describedby="chatPositionHelp">
+                      <span id="chatMarker" aria-hidden="true"></span>
+                    </div>
+                  </div>
+                  <div class="m3e-list-item hud-style">
+                    <div class="hud-alpha">
+                      <div class="item-title" id="chatOpacityLabel">背景不透明度</div>
+                      <m3e-slider id="chatOpacity" min="55" max="100" step="5" size="small">
+                        <m3e-slider-thumb id="chatOpacityThumb" aria-labelledby="chatOpacityLabel" value="85"></m3e-slider-thumb>
+                      </m3e-slider>
+                      <span id="chatOpacityValue">85%</span>
+                    </div>
+                    <m3e-button-group variant="connected" id="chatLines" aria-label="显示条数">
+                      <m3e-button variant="tonal" toggle value="3">3 条</m3e-button>
+                      <m3e-button variant="tonal" toggle value="5" selected>5 条</m3e-button>
+                      <m3e-button variant="tonal" toggle value="7">7 条</m3e-button>
+                    </m3e-button-group>
+                  </div>
+                  <div class="m3e-list-item">
+                    <div class="item-copy">
+                      <div class="item-title" id="chatAvatarsLabel">显示头像</div>
+                      <div class="item-desc">按昵称分配本地图案，不加载外部图片。</div>
+                    </div>
+                    <m3e-switch id="chatAvatars" icons="selected" aria-labelledby="chatAvatarsLabel"></m3e-switch>
+                  </div>
+                </div>
+                <p class="item-desc chat-privacy">系统无法排除弹幕窗口时不显示。推流请选游戏或窗口捕获，开播前先检查预览。</p>
+              </div>
               <div class="group-wrap" id="rbLinker">
                 <h2 class="group-heading">B 站直播联动</h2>
                 <div class="m3e-list">

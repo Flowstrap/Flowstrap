@@ -19,7 +19,13 @@ pub struct DanmuServerInfo {
     pub hosts: Vec<DanmuHost>,
 }
 
-pub async fn get_room_info(client: &Client, room_id: u64) -> Result<u64, &'static str> {
+pub struct RoomInfo {
+    pub id: u64,
+    pub owner: u64,
+    pub live_status: Option<u64>,
+}
+
+pub async fn get_room_info(client: &Client, room_id: u64) -> Result<RoomInfo, &'static str> {
     const UNAVAILABLE: &str = "无法获取直播间信息，请稍后重试。";
     // Resolve short room numbers, too. The room owner isn't the login identity.
     let resp: Value = client
@@ -35,10 +41,19 @@ pub async fn get_room_info(client: &Client, room_id: u64) -> Result<u64, &'stati
         .map_err(|_| UNAVAILABLE)?;
 
     match resp["code"].as_i64() {
-        Some(0) => resp["data"]["room_id"]
-            .as_u64()
-            .filter(|id| *id != 0)
-            .ok_or(UNAVAILABLE),
+        Some(0) => {
+            let data = &resp["data"];
+            let id = data["room_id"]
+                .as_u64()
+                .filter(|id| *id != 0)
+                .ok_or(UNAVAILABLE)?;
+            // Missing owner or status must not break the existing friend assistant.
+            Ok(RoomInfo {
+                id,
+                owner: data["uid"].as_u64().unwrap_or_default(),
+                live_status: data["live_status"].as_u64(),
+            })
+        }
         Some(-400 | -404 | 60004 | 19002003) => Err("未找到直播间，请检查直播间号。"),
         _ => Err(UNAVAILABLE),
     }

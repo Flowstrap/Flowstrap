@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title></title>
+  <link rel="stylesheet" href="./styles/tokens.css" />
+  <link rel="stylesheet" href="./styles/chat.css" />
+</head>
+<body>
+  <m3e-theme id="appTheme" color="#00AEC9" scheme="dark" variant="expressive" contrast="standard" motion="expressive" strong-focus>
+    <main id="chat" hidden aria-labelledby="chatTitle">
+      <header>
+        <m3e-shape name="9-sided-cookie" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="m7 3 3 3m7-3-3 3"/><rect x="2" y="6.5" width="20" height="14" rx="4"/><path d="M8 12v3m8-3v3" stroke-width="2.6"/></svg>
+        </m3e-shape>
+        <h1 id="chatTitle">直播间弹幕</h1>
+        <span id="tag"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v1"/></svg>仅主播可见</span>
+        <m3e-icon-button id="exit" aria-label="退出回复" title="退出回复（Esc）" hidden><span data-ico="close"></span></m3e-icon-button>
+      </header>
+      <div id="list" role="log" aria-label="直播间消息" aria-live="off"></div>
+      <button type="button" id="unread" hidden></button>
+      <div id="hint"><kbd id="keyHint"></kbd><span id="keyLabel">回复弹幕</span></div>
+      <form id="compose" hidden>
+        <div id="mention" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5 3 11l7 6v-4c5 0 8 1 11 6-1-8-4-10-11-10Z"/></svg>
+          <span id="who"></span><button type="button" id="clear" aria-label="取消指定回复" data-ico="close"></button>
+        </div>
+        <div class="field">
+          <label for="msg">
+            <input id="msg" type="text" aria-label="弹幕内容" placeholder="发一条弹幕" autocomplete="off" spellcheck="false" aria-describedby="tip count" maxlength="40" disabled />
+            <small id="count">0 / 20</small>
+          </label>
+          <button type="submit" id="send" aria-label="发送弹幕" title="发送（Enter）">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M3 3.7Q3 2 4.8 2.8l16.5 8.1q1.8 1.1 0 2.2L4.8 21.2Q3 22 3 20.3V14l11-2-11-2Z"/></svg>
+          </button>
+        </div>
+        <div class="note"><span id="tip" role="status">点击弹幕回复</span><span>Esc 返回游戏</span></div>
+      </form>
+    </main>
+  </m3e-theme>
+  <template id="avatars">
+    <svg viewBox="0 0 32 32"><path fill="#fc9c4a" d="M3 22 5 7l6 5h10l6-5 2 15Q26 30 16 30T3 22"/><path fill="#f4f3cd" d="M12 12h8l-4 6Z"/><circle cx="10" cy="20" r="1.6"/><circle cx="22" cy="20" r="1.6"/><path d="m14 23 2 2 2-2"/></svg>
+    <svg viewBox="0 0 32 32"><path fill="#f9f6ff" d="M-2 23 8 12l6 5L24 6l10 13v13H-2Z"/><path fill="#6082b1" d="m-2 25 10-9 7 5 9-10 10 11v12H-2Z"/><circle fill="#fff2aa" cx="10" cy="7" r="4"/></svg>
+    <svg viewBox="0 0 32 32"><path fill="#453957" d="M8 17Q0 3 6 2q4-1 8 10h4Q22 1 26 2q5 2-2 15c10 16-27 16-16 0"/><g fill="#fff"><circle cx="12" cy="20" r="1.5"/><circle cx="20" cy="20" r="1.5"/></g></svg>
+    <svg viewBox="0 0 32 32"><path fill="#faffd6" d="M3 19Q3 10 13 9Q23 6 27 18Q32 28 17 29Q0 30 3 19"/><path fill="#047960" d="M13 10Q3 8 5 4q5-1 9 4Q14 1 23 3q1 5-10 7"/><circle cx="12" cy="19" r="1.6"/><circle cx="20" cy="19" r="1.6"/><path fill="#f78257" d="m12 22 4-2 5 2-5 2Z"/></svg>
+    <svg viewBox="0 0 32 32"><path fill="#ffda59" d="M16 3 20 11 29 12 22 19 24 28 16 24 8 28 10 19 3 12 12 11Z"/><circle cx="13" cy="16" r="1.4"/><circle cx="19" cy="16" r="1.4"/></svg>
+    <svg viewBox="0 0 32 32"><rect x="4" y="9" width="24" height="17" rx="6" fill="#043553"/><path stroke="#043553" stroke-width="2" d="M16 11V4"/><circle cx="16" cy="5" r="3" fill="#ed5d54"/><rect x="9" y="14" width="4" height="7" rx="2" fill="white"/><rect x="19" y="14" width="4" height="7" rx="2" fill="white"/></svg>
+  </template>
+  <script type="module" src="./scripts/chat.js"></script>
+</body>
+</html>

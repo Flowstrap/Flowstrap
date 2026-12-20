@@ -5,14 +5,69 @@ import { bindChoice } from './overlay-controls.js';
 
 export const overlayDefaults = {
   enabled: true, shortcut: 'Alt+F', saveShortcut: 'Alt+Shift+S', autoReplay: true, monitorFallback: false,
+  chatEnabled: true, chatShortcut: 'Alt+J', chatX: 100, chatY: 100, chatOpacity: 85, chatLines: 5, chatAvatars: true,
   hud: true, hudRegion: true, hudPerformance: true, hudClock: true, hudCapture: true, hudOpacity: 90, hudCompact: false,
 };
 const $ = id => document.getElementById(id);
 const switches = {
   swOverlay: 'enabled', swAutoReplay: 'autoReplay', swOverlayHud: 'hud', swMonitorFallback: 'monitorFallback',
+  chatEnabled: 'chatEnabled', chatAvatars: 'chatAvatars',
   hudRegion: 'hudRegion', hudPerformance: 'hudPerformance', hudClock: 'hudClock', hudCapture: 'hudCapture',
 };
-const keys = { overlayShortcut: 'shortcut', replayShortcut: 'saveShortcut' };
+const keys = { overlayShortcut: 'shortcut', replayShortcut: 'saveShortcut', chatShortcut: 'chatShortcut' };
+const anchors = ['左上角', '顶部居中', '右上角', '左侧居中', '正中间', '右侧居中', '左下角', '底部居中', '右下角'];
+const percent = n => Math.round(Math.max(0, Math.min(100, n)));
+
+function drawAnchor({ chatX: x, chatY: y }) {
+  const marker = $('chatMarker');
+  marker.style.left = `${2.5 + x * .67}%`;
+  marker.style.top = `${3 + y * .67}%`;
+  let label = `${x}% · ${y}%`;
+  $('chatPosition').querySelectorAll('button').forEach((button, i) => {
+    const selected = x === i % 3 * 50 && y === Math.floor(i / 3) * 50;
+    button.setAttribute('aria-pressed', String(selected));
+    if (selected) label = anchors[i];
+  });
+  $('chatAnchor').textContent = label;
+}
+
+function bindPosition(prefs, move) {
+  const grid = $('chatPosition');
+  let drag, suppressClick = false;
+  for (const [i, label] of anchors.entries()) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.addEventListener('click', event => {
+      if (!event.detail || !suppressClick) move(i % 3 * 50, Math.floor(i / 3) * 50);
+    });
+    grid.append(button);
+  }
+  grid.addEventListener('keydown', event => {
+    const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+    if (!delta || event.target.disabled) return;
+    event.preventDefault();
+    const step = event.shiftKey ? 5 : 1;
+    move(prefs().chatX + delta[0] * step, prefs().chatY + delta[1] * step);
+  });
+  grid.addEventListener('pointerdown', e => {
+    if (e.button || !e.isPrimary || !prefs().enabled || !prefs().chatEnabled) return;
+    suppressClick = false;
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, left: prefs().chatX, top: prefs().chatY };
+  });
+  grid.addEventListener('pointermove', e => {
+    if (drag?.id !== e.pointerId || !e.buttons) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!suppressClick && Math.hypot(dx, dy) < 3) return;
+    if (!suppressClick) grid.setPointerCapture(e.pointerId);
+    suppressClick = true;
+    move(drag.left + 100 * dx / (grid.clientWidth * .67), drag.top + 100 * dy / (grid.clientHeight * .67));
+  });
+  for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    grid.addEventListener(event, () => { drag = null; });
+  }
+}
 const display = chord => chord.replaceAll('+', ' + ');
 
 function keyName(e) {
@@ -24,7 +79,7 @@ function keyName(e) {
 }
 
 export function createOverlaySettings({ desktop, state, dirty, error, rejoin, rpc }) {
-  let editing, lastSent, selectSize, scheduled;
+  let editing, lastSent, selectSize, selectLines, scheduled;
   function change(field, value) {
     state().overlay[field] = value;
     dirty();
@@ -34,7 +89,15 @@ export function createOverlaySettings({ desktop, state, dirty, error, rejoin, rp
     const model = state();
     const prefs = model.overlay;
     for (const [id, field] of Object.entries(switches)) $(id).checked = prefs[field];
-    $('swOverlayHud').disabled = !prefs.enabled;
+    $('swOverlayHud').disabled = $('chatEnabled').disabled = !prefs.enabled;
+    $('rbChatState').hidden = !prefs.enabled || !prefs.chatEnabled;
+    for (const control of $('chatSettings').querySelectorAll('button, m3e-button, m3e-slider, #chatAvatars')) {
+      control.disabled = !prefs.enabled || !prefs.chatEnabled;
+    }
+    $('chatOpacityThumb').value = prefs.chatOpacity;
+    $('chatOpacityValue').textContent = `${prefs.chatOpacity}%`;
+    selectLines?.(String(prefs.chatLines));
+    drawAnchor(prefs);
     for (const control of $('hudSettings').querySelectorAll('m3e-checkbox, m3e-slider, m3e-button')) {
       control.disabled = !prefs.enabled || !prefs.hud;
     }
@@ -60,14 +123,27 @@ export function createOverlaySettings({ desktop, state, dirty, error, rejoin, rp
   }
   function bind() {
     selectSize = bindChoice($('hudSize'), value => change('hudCompact', value === 'compact'));
-    $('hudOpacity').addEventListener('input', () => {
-      const value = Math.round(Number($('hudOpacityThumb').value));
-      $('hudOpacityValue').textContent = `${value}%`;
-      state().overlay.hudOpacity = value;
+    selectLines = bindChoice($('chatLines'), value => change('chatLines', Number(value)));
+    const schedule = () => {
       dirty();
       cancelAnimationFrame(scheduled);
       scheduled = requestAnimationFrame(() => sync());
+    };
+    bindPosition(() => state().overlay, (x, y) => {
+      const prefs = state().overlay;
+      prefs.chatX = percent(x);
+      prefs.chatY = percent(y);
+      drawAnchor(prefs);
+      schedule();
     });
+    for (const field of ['hudOpacity', 'chatOpacity']) {
+      $(field).addEventListener('input', () => {
+        const value = Math.round(Number($(field + 'Thumb').value));
+        $(field + 'Value').textContent = `${value}%`;
+        state().overlay[field] = value;
+        schedule();
+      });
+    }
     for (const [id, field] of Object.entries(switches)) {
       $(id).addEventListener('change', () => change(field, $(id).checked));
     }
@@ -87,8 +163,9 @@ export function createOverlaySettings({ desktop, state, dirty, error, rejoin, rp
         if (e.key === 'Escape') return end();
         const chord = keyName(e);
         if (!chord) return error('请搭配 Ctrl、Alt 或 Shift，使用字母、数字或 F1–F11');
-        const other = field === 'shortcut' ? 'saveShortcut' : 'shortcut';
-        if (state().overlay[other] === chord) return error('菜单和回放不能使用相同快捷键');
+        if (Object.values(keys).some(key => key !== field && state().overlay[key] === chord)) {
+          return error('菜单、保存回放和回复弹幕的快捷键不能重复');
+        }
         $('hotkeyStatus').textContent = '';
         state().overlay[field] = chord;
         dirty();

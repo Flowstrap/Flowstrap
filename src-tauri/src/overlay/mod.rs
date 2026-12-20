@@ -41,6 +41,13 @@ pub(crate) struct Preferences {
     hud_opacity: u8,
     hud_compact: bool,
     monitor_fallback: bool,
+    chat_enabled: bool,
+    chat_shortcut: String,
+    chat_x: u8,
+    chat_y: u8,
+    chat_opacity: u8,
+    chat_lines: u8,
+    chat_avatars: bool,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -57,6 +64,13 @@ impl Default for Preferences {
             hud_opacity: 90,
             hud_compact: false,
             monitor_fallback: false,
+            chat_enabled: true,
+            chat_shortcut: "Alt+J".into(),
+            chat_x: 100,
+            chat_y: 100,
+            chat_opacity: 85,
+            chat_lines: 5,
+            chat_avatars: true,
         }
     }
 }
@@ -95,12 +109,33 @@ fn chord(text: &str) -> Result<(u32, u32), String> {
     Ok((bits, vk))
 }
 impl Preferences {
+    // Old configurations may have already assigned Alt+J to the menu or replay.
+    pub(crate) fn assign_chat_shortcut(&mut self) {
+        for candidate in ["Alt+J", "Alt+Shift+J", "Ctrl+Alt+J"] {
+            if chord(candidate) != chord(&self.shortcut)
+                && chord(candidate) != chord(&self.save_shortcut)
+            {
+                self.chat_shortcut = candidate.into();
+                break;
+            }
+        }
+    }
     pub fn validate(&self) -> Result<(), String> {
         if self.hud_opacity > 100 {
             return Err("胶囊背景不透明度应为 0–100%".into());
         }
-        if chord(&self.shortcut)? == chord(&self.save_shortcut)? {
-            return Err("菜单和回放不能使用相同的快捷键".into());
+        if self.chat_x > 100
+            || self.chat_y > 100
+            || !(55..=100).contains(&self.chat_opacity)
+            || !matches!(self.chat_lines, 3 | 5 | 7)
+        {
+            return Err("直播间弹幕的显示设置无效".into());
+        }
+        let menu = chord(&self.shortcut)?;
+        let save = chord(&self.save_shortcut)?;
+        let chat = chord(&self.chat_shortcut)?;
+        if menu == save || menu == chat || save == chat {
+            return Err("菜单、保存回放和回复弹幕的快捷键不能重复".into());
         }
         Ok(())
     }
@@ -147,6 +182,10 @@ struct Settings {
 
 #[derive(Default)]
 pub(crate) struct Overlay {
+    pub(crate) chat: rb_linker::chat::Chat,
+    #[cfg(windows)]
+    chat_view: Mutex<Option<native::chat::Access>>,
+    pub(crate) chat_issue: Mutex<Option<&'static str>>,
     settings: Mutex<Settings>,
     layout: Mutex<layout::Layout>,
     room: Mutex<Option<Room>>,
@@ -179,6 +218,7 @@ pub(crate) fn setup(app: &mut tauri::App) -> tauri::Result<()> {
                         .state::<Overlay>()
                         .ready
                         .store(false, Ordering::Release);
+                    handle.state::<Overlay>().chat.enable(false);
                     native::notify(&handle, native::QUIT);
                     if handle.try_state::<crate::linker::Linker>().is_some() {
                         crate::linker::shutdown(handle.clone());
@@ -207,6 +247,43 @@ pub(crate) fn island_signal(window: WebviewWindow, signal: String) -> Result<(),
         return native::island::signal(&window, &signal);
     }
     Err("仅游戏提示窗可执行此操作".into())
+}
+
+#[tauri::command]
+pub(crate) fn chat_signal(
+    window: WebviewWindow,
+    signal: String,
+    epoch: Option<u32>,
+) -> Result<(), String> {
+    #[cfg(windows)]
+    if window.label() == "chat" {
+        return native::chat::signal(&window, &signal, epoch);
+    }
+    Err("仅弹幕窗口可执行此操作".into())
+}
+
+#[tauri::command]
+pub(crate) fn chat_snapshot(window: WebviewWindow) -> Option<Value> {
+    #[cfg(windows)]
+    if window.label() == "chat" {
+        return native::chat::snapshot(&window);
+    }
+    None
+}
+
+#[tauri::command]
+pub(crate) async fn chat_send(
+    window: WebviewWindow,
+    epoch: u32,
+    text: String,
+) -> Result<(), String> {
+    #[cfg(windows)]
+    if window.label() == "chat" {
+        let session = native::chat::reply_session(&window, epoch)?;
+        let chat = window.state::<Overlay>().chat.clone();
+        return chat.reply(session, text).await.map_err(str::to_owned);
+    }
+    Err("仅弹幕回复窗口可以发送".into())
 }
 
 pub(crate) fn tracking(app: &AppHandle, config: &Value) {
@@ -322,6 +399,7 @@ pub(crate) fn configure_overlay(
         let mut current = lock(&state.settings);
         current.prefs = prefs.clone();
         current.theme = theme.clone();
+        state.chat.enable(prefs.enabled && prefs.chat_enabled);
     }
     #[cfg(windows)]
     {
@@ -330,6 +408,7 @@ pub(crate) fn configure_overlay(
             state.capture.stop();
         }
     }
+    let _ = app.emit_to("chat", "flowstrap:chat-update", ());
     let _ = app.emit_to("island", "flowstrap:overlay-theme", theme);
     changed(app);
     Ok(())
@@ -573,6 +652,26 @@ mod tests {
         assert!(!room.matches(Some(job), &[42]));
         assert!(json!(room).get("pid").is_none());
     }
+    #[test]
+    fn chat_settings_migrate_without_taking_over_existing_shortcuts() {
+        let old = crate::normalize_config(json!({"overlay":{
+            "shortcut":"Alt+J", "saveShortcut":"Shift+Alt+J"
+        }}))
+        .unwrap();
+        assert_eq!(old["overlay"]["chatShortcut"], "Ctrl+Alt+J");
+        assert_eq!(old["overlay"]["chatX"], 100);
+        assert_eq!(old["overlay"]["chatLines"], 5);
+        assert_eq!(old["overlay"]["chatOpacity"], 85);
+        for invalid in [
+            json!({"chatOpacity": 54}),
+            json!({"chatLines": 4}),
+            json!({"chatY": 101}),
+            json!({"chatShortcut": "Shift+Alt+S"}),
+        ] {
+            assert!(crate::normalize_config(json!({"overlay":invalid})).is_err());
+        }
+    }
+
     #[test]
     fn shortcuts_are_scoped_chords() {
         assert_eq!(chord("Alt+F"), Ok((1, 70)));

@@ -1,5 +1,6 @@
 //! One blocking Win32 message pump owns both hotkey registration and the
 //! out-of-context WinEvent subscriptions. No low-level input or render hooks.
+pub(super) mod chat;
 mod drawer;
 pub(super) mod island;
 mod slide;
@@ -32,6 +33,7 @@ const FOREGROUND: u32 = UPDATE + 3;
 const GAME_WINDOW: u32 = UPDATE + 4;
 const MENU: i32 = 1;
 const SAVE: i32 = 2;
+const REPLY: i32 = 3;
 const WATCH_TICK_MS: u32 = 1_000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -89,6 +91,7 @@ impl Player {
     pub fn foreground(self, app: &AppHandle) -> bool {
         let fg = unsafe { GetForegroundWindow() };
         fg == self.window()
+            || chat::is_reply(app, self, fg)
             || app
                 .get_webview_window("overlay")
                 .is_some_and(|w| w.hwnd().is_ok_and(|h| h.0 == fg))
@@ -277,9 +280,10 @@ impl Drop for Hook {
 // update must not retry a contested chord or spam the user with notifications.
 #[derive(Default)]
 struct Keys {
-    desired: Option<(String, Option<String>)>,
+    desired: Option<(String, Option<String>, Option<String>)>,
     menu: Option<String>,
     save: bool,
+    reply: bool,
 }
 impl Keys {
     fn register(id: i32, key: &str) -> bool {
@@ -287,8 +291,14 @@ impl Keys {
             RegisterHotKey(null_mut(), id, mods | MOD_NOREPEAT, vk) != 0
         })
     }
-    fn sync(&mut self, app: &AppHandle, desired: Option<&Preferences>, replay: bool) {
-        let next = desired.map(|p| (p.shortcut.clone(), replay.then(|| p.save_shortcut.clone())));
+    fn sync(&mut self, app: &AppHandle, desired: Option<&Preferences>, replay: bool, chat: bool) {
+        let next = desired.map(|p| {
+            (
+                p.shortcut.clone(),
+                replay.then(|| p.save_shortcut.clone()),
+                chat.then(|| p.chat_shortcut.clone()),
+            )
+        });
         if self.desired == next {
             return;
         }
@@ -303,6 +313,12 @@ impl Keys {
             }
             self.save = false;
         }
+        if self.reply {
+            unsafe {
+                UnregisterHotKey(null_mut(), REPLY);
+            }
+            self.reply = false;
+        }
         self.desired = next;
         let mut warning = String::new();
         if let Some(p) = desired {
@@ -310,6 +326,7 @@ impl Keys {
                 self.menu = Some(p.shortcut.clone());
             } else if p.shortcut == "Alt+F"
                 && chord(&p.save_shortcut) != chord("Alt+Shift+F")
+                && (!chat || chord(&p.chat_shortcut) != chord("Alt+Shift+F"))
                 && Self::register(MENU, "Alt+Shift+F")
             {
                 self.menu = Some("Alt+Shift+F".into());
@@ -323,6 +340,15 @@ impl Keys {
                     warning.push_str(&format!(
                         "{} 已被占用，仍可在菜单中保存回放。",
                         p.save_shortcut
+                    ));
+                }
+            }
+            if chat {
+                self.reply = Self::register(REPLY, &p.chat_shortcut);
+                if !self.reply {
+                    warning.push_str(&format!(
+                        "{} 已被占用，请更换回复弹幕快捷键。",
+                        p.chat_shortcut
                     ));
                 }
             }
@@ -374,6 +400,7 @@ fn position(hwnd: HWND, player: Player, anchor: layout::Position) -> bool {
 pub(super) fn start(app: AppHandle) {
     std::thread::spawn(move || unsafe {
         let mut drawer = Drawer::default();
+        let mut chat = chat::Presenter::default();
         let mut island = island::Presenter::default();
         let state = app.state::<Overlay>();
         let mut msg = MSG::default();
@@ -419,6 +446,9 @@ pub(super) fn start(app: AppHandle) {
                     drawer.handle(&app, &msg);
                     continue;
                 }
+                chat::BUILT | chat::READY | chat::FAILED | chat::DESTROYED | chat::LEAVE => {
+                    chat.handle(&app, &msg)
+                }
                 island::BUILT | island::READY | island::DONE | island::DESTROYED => {
                     island.handle(&app, &msg)
                 }
@@ -450,7 +480,12 @@ pub(super) fn start(app: AppHandle) {
                 settle = SetTimer(null_mut(), 0, 75, None);
             }
             let in_menu = drawer.owns(fg);
-            let game = if in_menu { None } else { Player::identify(fg) };
+            let in_chat = chat.owns(fg);
+            let game = if in_menu || in_chat {
+                None
+            } else {
+                Player::identify(fg)
+            };
             let lost = target.is_some_and(|p| {
                 !p.valid()
                     || (msg.message == GAME_WINDOW && msg.lParam as u32 == EVENT_OBJECT_DESTROY)
@@ -471,15 +506,30 @@ pub(super) fn start(app: AppHandle) {
                 }
                 let _ = app.emit_to("overlay", "flowstrap:overlay-update", ());
             }
-            let eligible = prefs.enabled && target.is_some() && (game.is_some() || in_menu);
+            let eligible =
+                prefs.enabled && target.is_some() && (game.is_some() || in_menu || in_chat);
             // Never reserve a shortcut for a merely pending game activation.
             let bind =
                 eligible && (fg == live || in_menu && target.is_some_and(|p| p.window() == live));
             // Start the ring on actual game activation, not on the first menu
             // interaction. Keep a window-only stream across Alt+Tab.
-            state.capture.sync(&app, target, bind, &prefs);
+            let chat_foreground =
+                chat.owns(live) && target.is_some_and(|p| chat::is_reply(&app, p, live));
+            state
+                .capture
+                .sync(&app, target, bind || chat_foreground, &prefs);
             let status = state.capture.status_for(target);
-            keys.sync(&app, bind.then_some(&prefs), status.replay);
+            let can_reply = prefs.chat_enabled
+                && !drawer.active()
+                && !in_menu
+                && chat.can_bind(&app, target)
+                && target.is_some_and(|p| p.window() == live && p.client_rect().is_some());
+            keys.sync(
+                &app,
+                (bind && !in_chat && !chat.owns(live)).then_some(&prefs),
+                status.replay,
+                can_reply,
+            );
             let toggle = msg.message == WM_HOTKEY
                 && msg.wParam == MENU as usize
                 && keys.menu.is_some()
@@ -516,6 +566,16 @@ pub(super) fn start(app: AppHandle) {
             if prefs.enabled && target.is_some() && !drawer.active() {
                 drawer.warm(&app);
             }
+            chat.sync(
+                &app,
+                target.filter(|_| prefs.enabled && prefs.chat_enabled),
+                !drawer.active()
+                    && target.is_some_and(|p| {
+                        (live == p.window() || chat.owns(live)) && p.client_rect().is_some()
+                    }),
+                keys.reply,
+                &msg,
+            );
             hud.update(
                 &app,
                 target.filter(|_| {
@@ -525,7 +585,7 @@ pub(super) fn start(app: AppHandle) {
             island.sync(
                 &app,
                 target.filter(|_| prefs.enabled),
-                bind,
+                bind && !in_chat,
                 keys.menu.as_deref(),
                 matches!(
                     msg.message,
@@ -540,10 +600,11 @@ pub(super) fn start(app: AppHandle) {
         if watch != 0 {
             KillTimer(null_mut(), watch);
         }
+        chat.dispose(&app);
         island.dismiss(&app);
         drawer.discard(&app);
         state.thread.store(0, Ordering::Release);
-        keys.sync(&app, None, false);
+        keys.sync(&app, None, false, false);
     });
 }
 

@@ -1,6 +1,7 @@
 use crate::bilibili::auth::get_or_login_credential;
 use crate::bilibili::danmaku::{connect_and_stream, LiveEvent};
 use crate::bilibili::room::{get_room_info, send_danmaku};
+use crate::chat::Chat;
 use crate::config::AppConfig;
 use crate::models::{
     BiliCredential, FriendRequestItem, LinkerEvent, LogKind, SharedDashboard, StatusTone,
@@ -21,6 +22,7 @@ struct QueueState {
 
 #[derive(Clone)]
 struct RuntimeContext {
+    chat: Chat,
     cfg: Arc<AppConfig>,
     dashboard: SharedDashboard,
     http_client: Client,
@@ -65,6 +67,7 @@ impl RuntimeContext {
 }
 
 pub async fn run_engine(
+    chat: Chat,
     cfg: Arc<AppConfig>,
     dashboard: SharedDashboard,
     event_tx: Option<broadcast::Sender<LinkerEvent>>,
@@ -111,7 +114,7 @@ pub async fn run_engine(
         .await;
 
     let credential = get_or_login_credential(&http_client, &cfg, &dashboard).await?;
-    let real_room_id = get_room_info(&http_client, cfg.bili_room_id).await?;
+    let real_room_id = get_room_info(&http_client, cfg.bili_room_id).await?.id;
     let bot_uid = credential.uid();
 
     let roblox = RobloxFriendClient::new(
@@ -133,6 +136,7 @@ pub async fn run_engine(
         .await;
 
     let ctx = RuntimeContext {
+        chat,
         cfg: cfg.clone(),
         dashboard: dashboard.clone(),
         http_client,
@@ -154,7 +158,9 @@ pub async fn run_engine(
     tokio::join!(
         run_friend_queue_worker(ctx.clone(), req_rx),
         run_accept_loop(ctx.clone()),
-        run_bilibili_listener_forever(ctx, req_tx),
+        run_bilibili_listener_forever(ctx.clone(), req_tx),
+        ctx.chat
+            .run(&ctx.http_client, &ctx.credential, ctx.real_room_id),
     );
     Ok(())
 }
@@ -177,7 +183,13 @@ async fn run_bilibili_listener_forever(
             .await;
 
         let (ev_tx, mut ev_rx) = mpsc::channel::<LiveEvent>(256);
-        let stream = connect_and_stream(&ctx.http_client, &ctx.credential, ctx.real_room_id, ev_tx);
+        let stream = connect_and_stream(
+            &ctx.http_client,
+            &ctx.credential,
+            ctx.real_room_id,
+            ev_tx,
+            &ctx.chat,
+        );
         let handle_events = async {
             while let Some(event) = ev_rx.recv().await {
                 match event {
@@ -193,6 +205,7 @@ async fn run_bilibili_listener_forever(
                         uid,
                         username,
                         text,
+                        ..
                     } => {
                         let is_self = uid == ctx.bot_uid;
                         let trimmed = text.trim();

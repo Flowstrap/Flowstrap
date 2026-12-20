@@ -74,6 +74,12 @@ jobs:
       - name: Build frontend
         run: npm run build
 
+      - name: Check launcher settings and chat in Edge
+        run: node tests/overlay.mjs
+
+      - name: Test RB-Linker and live chat
+        run: cargo test --manifest-path src-tauri/rb-linker-rs/Cargo.toml --target-dir src-tauri/target --lib
+
       - name: Run Rust unit tests
         run: |
           cargo test --manifest-path src-tauri/Cargo.toml --lib app_update::

@@ -122,12 +122,28 @@ async fn serve(
 ) {
     let (tx, mut rx) = broadcast::channel::<LinkerEvent>(256);
     let mut changes = dashboard.subscribe();
-    let engine = run_engine(Arc::new(config), dashboard.clone(), Some(tx));
+    let chat = app.state::<crate::overlay::Overlay>().chat.clone();
+    let mut phase = chat.subscribe();
+    let mut messages = chat.messages();
+    let mut next_update = tokio::time::Instant::now();
+    let engine = run_engine(chat, Arc::new(config), dashboard.clone(), Some(tx));
     tokio::pin!(engine);
     let result = loop {
         tokio::select! {
             result = &mut engine => break result,
             _ = changes.changed() => changed(&app),
+            _ = phase.changed() => {
+                crate::overlay::notify_update(&app);
+                changed(&app);
+            }
+            // Coalesce bursts. Neither text nor login data is broadcast.
+            _ = async {
+                tokio::time::sleep_until(next_update).await;
+                let _ = messages.changed().await;
+            } => {
+                next_update = tokio::time::Instant::now() + std::time::Duration::from_millis(90);
+                let _ = app.emit_to("chat", "flowstrap:chat-update", ());
+            }
             message = rx.recv() => match message {
                 Ok(event) => {
                     let _ = app.emit_to("main", "rb-linker-event", &event);
@@ -246,17 +262,25 @@ pub(crate) fn shutdown(app: AppHandle) {
 #[tauri::command]
 pub(crate) async fn rb_linker_stop(app: AppHandle, state: State<'_, Linker>) -> Result<(), String> {
     stop(&state).await;
+    crate::overlay::notify_update(&app);
     changed(&app);
     Ok(())
 }
 
 #[tauri::command]
-pub(crate) async fn rb_linker_status(state: State<'_, Linker>) -> Result<Value, String> {
+pub(crate) async fn rb_linker_status(
+    app: AppHandle,
+    state: State<'_, Linker>,
+) -> Result<Value, String> {
     let guard = state.0.lock().await;
     let Some(run) = guard.as_ref() else {
         return Ok(json!({"running":false}));
     };
-    Ok(run.status().await)
+    let mut status = run.status().await;
+    let overlay = app.state::<crate::overlay::Overlay>();
+    status["chatPhase"] = json!(overlay.chat.phase());
+    status["chatIssue"] = json!(*crate::lock(&overlay.chat_issue));
+    Ok(status)
 }
 
 #[tauri::command]

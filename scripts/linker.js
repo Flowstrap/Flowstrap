@@ -12,6 +12,12 @@ const PRESET_RELAY_PROCS = [
 const CUSTOM_RELAY_VALUE = '__custom__';
 const RELAY_PROC_RE = /^[A-Za-z0-9._-]{1,60}\.exe$/i;
 
+const chatPhases = {
+  disconnected: '等待直播间连接', checking: '正在确认开播状态', offline: '未开播',
+  replay: '直播间正在轮播', otherRoom: '当前登录账号不是该直播间的主播',
+  unknown: '暂时无法确认开播状态，弹幕已隐藏', live: '直播中 · 切回 Roblox 查看弹幕',
+};
+
 const labels = {
   friend_request_received: '收到好友申请',
   friend_request_sent: '已发送好友申请',
@@ -86,6 +92,12 @@ export async function bindLinker(desktop) {
     // room number shouldn't tell the user to scan the same account again.
     $('Verified').hidden = !status.biliVerified;
     const connected = running && status.bilibili === '已连接';
+    const chatState = $('ChatState');
+    const issue = running && status.chatPhase === 'live' && status.chatIssue;
+    const chatText = !running ? '等待启动 RB-Linker' : issue || chatPhases[status.chatPhase] || '等待直播间连接';
+    if (chatState.textContent !== chatText) chatState.textContent = chatText;
+    chatState.classList.toggle('is-error', Boolean(issue));
+    chatState.classList.toggle('is-ok', !issue && running && status.chatPhase === 'live');
     const label = $('Status');
     label.classList.toggle('is-error', Boolean(status.error || status.biliError));
     label.classList.toggle('is-ok', connected && status.roblox === '已连接');
@@ -116,6 +128,7 @@ export async function bindLinker(desktop) {
   }
   function failure(error) {
     resetQr();
+    $('ChatState').textContent = '无法读取联动状态';
     $('Verified').hidden = $('Counts').hidden = $('RelayState').hidden = true;
     $('Status').classList.remove('is-ok');
     $('Status').classList.add('is-error');
