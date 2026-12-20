@@ -1,0 +1,851 @@
+//! Read-only discovery. Only packages returned by a successful lookup can be installed.
+use super::*;
+use reqwest::Url;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    io::{Cursor, Read},
+    net::{IpAddr, ToSocketAddrs},
+};
+
+const BLOX: &str = "selvoxel/corestrap";
+const SKY: &str = "purplesstrat/skyboxes";
+const MAX_DOWNLOAD: u64 = 64 << 20;
+const MAX_FILE: u64 = 32 << 20;
+const MAX_TOTAL: u64 = 256 << 20;
+const MAX_FILES: usize = 2048;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Receipt {
+    pub name: String,
+    pub source: String,
+    pub id: String,
+    pub version: String,
+    digest: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Package {
+    source: String,
+    id: String,
+    name: String,
+    description: String,
+    author: String,
+    category: String,
+    version: String,
+    size: Option<u64>,
+    payload: Payload,
+    update: bool,
+}
+#[derive(Clone)]
+enum Payload {
+    Github(BTreeMap<String, String>), // fixed Player path -> Git blob id
+    Zip { url: Url, sha256: String },
+}
+
+// Expose the review information, not a client-editable installation plan.
+impl Serialize for Payload {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Github(blobs) => json!({"paths": blobs.keys().collect::<Vec<_>>() }),
+            Self::Zip { url, sha256 } => json!({"host":url.host_str(), "sha256":sha256}),
+        }
+        .serialize(serializer)
+    }
+}
+
+#[derive(Default)]
+pub struct Catalog(Mutex<BTreeMap<String, Vec<Package>>>);
+
+fn hash(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+fn folder(source: &str, id: &str) -> String {
+    format!(
+        "community-{}",
+        &hash(format!("{source}\0{id}").as_bytes())[..32]
+    )
+}
+fn valid_hex(s: &str, n: usize) -> bool {
+    s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+pub fn managed(dir: &Path) -> bool {
+    dir.file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix("community-"))
+        .is_some_and(|suffix| valid_hex(suffix, 32))
+}
+fn public_ip(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v) => {
+            let [a, b, ..] = v.octets();
+            !v.is_private()
+                && !v.is_loopback()
+                && !v.is_link_local()
+                && !v.is_documentation()
+                && a != 0
+                && a < 224
+                && !(a == 100 && (64..128).contains(&b))
+                && !(a == 198 && (18..=19).contains(&b))
+                && !(a == 192 && b == 0)
+        }
+        IpAddr::V6(v) => {
+            (v.segments()[0] & 0xe000) == 0x2000
+                && v.segments()[0] != 0x2002
+                && !(v.segments()[0] == 0x2001
+                    && (v.segments()[1] < 0x200 || v.segments()[1] == 0xdb8))
+        }
+    }
+}
+fn checked_url(raw: &str) -> Result<Url, String> {
+    let url = Url::parse(raw).map_err(|_| "清单或下载地址无效")?;
+    let host = url.host_str().unwrap_or_default().trim_end_matches('.');
+    if raw.len() > 2048
+        || url.as_str().len() > 2048
+        || url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || url.fragment().is_some()
+        || !host.contains('.')
+        || host.ends_with(".local")
+        || host.ends_with(".localhost")
+        || host.parse::<IpAddr>().is_ok()
+    {
+        return Err("请使用公网 HTTPS 域名，不含凭据、片段或自定义端口".into());
+    }
+    Ok(url)
+}
+
+pub fn validate_settings(value: &Value) -> Result<(), String> {
+    let sources = value["sources"].as_array().ok_or("Mod 清单源格式错误")?;
+    if sources.len() > 8 || !value["autoCheck"].is_boolean() {
+        return Err("Mod 设置无效，最多添加 8 个清单源".into());
+    }
+    let mut seen = HashSet::new();
+    for source in sources {
+        if !seen.insert(checked_url(source.as_str().ok_or("清单地址格式错误")?)?) {
+            return Err("清单源重复".into());
+        }
+    }
+    Ok(())
+}
+
+// Resolve once and pin the addresses for untrusted hosts. Do not follow redirects
+// (including HTTP downgrades), use ambient credentials, or resolve again via a proxy.
+fn download(url: &Url, limit: u64) -> Result<Vec<u8>, String> {
+    let host = url.host_str().ok_or("地址缺少域名")?;
+    let addrs: Vec<_> = (host, 443)
+        .to_socket_addrs()
+        .map_err(|_| "无法解析域名")?
+        .collect();
+    if addrs.is_empty() || addrs.iter().any(|a| !public_ip(a.ip())) {
+        return Err("拒绝非公网地址".into());
+    }
+    let client = Client::builder()
+        .https_only(true)
+        .no_proxy()
+        .resolve_to_addrs(host, &addrs)
+        .user_agent(concat!("Flowstrap/", env!("CARGO_PKG_VERSION")))
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(6))
+        .timeout(Duration::from_secs(if limit <= 4 << 20 { 15 } else { 60 }))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let response = client
+        .get(url.clone())
+        .header(
+            "Accept",
+            if host == "api.github.com" && url.path().contains("/git/blobs/") {
+                "application/vnd.github.raw+json"
+            } else {
+                "*/*"
+            },
+        )
+        .send()
+        .map_err(|e| format!("{host} 请求失败：{}", e.without_url()))?;
+    if response.status() != reqwest::StatusCode::OK {
+        return Err(format!("{host}：HTTP {}", response.status()));
+    }
+    if response.content_length().is_some_and(|n| n > limit) {
+        return Err("下载内容超出大小限制".into());
+    }
+    bounded(response, limit)
+}
+fn bounded(reader: impl Read, limit: u64) -> Result<Vec<u8>, String> {
+    let mut data = Vec::new();
+    reader
+        .take(limit + 1)
+        .read_to_end(&mut data)
+        .map_err(io_error)?;
+    if data.is_empty() || data.len() as u64 > limit {
+        return Err("资源为空或超出大小限制".into());
+    }
+    Ok(data)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Index {
+    schema_version: u32,
+    mods: Vec<Entry>,
+}
+#[derive(Deserialize)]
+struct Entry {
+    id: String,
+    name: String,
+    version: String,
+    category: String,
+    #[serde(default)]
+    author: String,
+    #[serde(default)]
+    description: String,
+    url: String,
+    sha256: String,
+}
+fn manifest(source: &str, bytes: &[u8]) -> Result<Vec<Package>, String> {
+    let index: Index = serde_json::from_slice(bytes).map_err(|e| format!("清单解析失败：{e}"))?;
+    if index.schema_version != 1 || index.mods.len() > 200 {
+        return Err("需要版本 1 的清单，最多 200 个资源包".into());
+    }
+    let mut ids = HashSet::new();
+    index
+        .mods
+        .into_iter()
+        .map(|m| {
+            if m.id.is_empty()
+                || m.id.len() > 80
+                || !m
+                    .id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                || !ids.insert(m.id.clone())
+                || m.name.trim().is_empty()
+                || m.name.len() > 180
+                || m.author.len() > 160
+                || m.category.trim().is_empty()
+                || m.category.len() > 60
+                || m.description.len() > 4096
+                || m.version.len() > 64
+                || semver::Version::parse(&m.version).is_err()
+                || !valid_hex(&m.sha256, 64)
+            {
+                return Err("清单条目无效，请检查 ID、名称、分类、语义版本和 SHA-256".into());
+            }
+            Ok(Package {
+                source: source.into(),
+                id: m.id,
+                name: m.name,
+                description: m.description,
+                author: m.author,
+                category: m.category,
+                version: m.version,
+                size: None,
+                update: false,
+                payload: Payload::Zip {
+                    url: checked_url(&m.url)?,
+                    sha256: m.sha256.to_ascii_lowercase(),
+                },
+            })
+        })
+        .collect()
+}
+
+#[derive(Deserialize)]
+struct Tree {
+    tree: Vec<Blob>,
+    truncated: bool,
+}
+#[derive(Deserialize)]
+struct Blob {
+    path: String,
+    mode: String,
+    sha: String,
+    size: Option<u64>,
+}
+fn github(source: &str, bytes: &[u8]) -> Result<Vec<Package>, String> {
+    let tree: Tree = serde_json::from_slice(bytes).map_err(|_| "无法读取 GitHub 文件列表")?;
+    if tree.truncated {
+        return Err("GitHub 文件列表不完整".into());
+    }
+    let files: BTreeMap<_, _> = tree
+        .tree
+        .into_iter()
+        .filter(|b| {
+            b.mode == "100644"
+                && valid_hex(&b.sha, 40)
+                && b.size.is_some_and(|s| (1..=MAX_FILE).contains(&s))
+        })
+        .map(|b| (b.path.clone(), b))
+        .collect();
+    let mut packages = Vec::new();
+    let mut add =
+        |id: &str, name: &str, category: &str, desc: &str, paths: Vec<(String, String)>| {
+            let mut blobs = BTreeMap::new();
+            let mut size = 0;
+            for (path, target) in paths {
+                let Some(b) = files.get(&path) else { return };
+                blobs.insert(target, b.sha.clone());
+                size += b.size.unwrap();
+            }
+            if size > MAX_DOWNLOAD {
+                return;
+            }
+            let version = hash(&serde_json::to_vec(&blobs).unwrap());
+            packages.push(Package {
+                source: source.into(),
+                id: id.into(),
+                name: name.into(),
+                category: category.into(),
+                description: desc.into(),
+                author: source.split('/').next().unwrap().into(),
+                version,
+                size: Some(size),
+                payload: Payload::Github(blobs),
+                update: false,
+            });
+        };
+    if source == BLOX {
+        for year in [2006, 2013] {
+            add(
+                &format!("cursor-{year}"),
+                &format!("经典光标 · {year}"),
+                "光标",
+                "替换默认箭头和远距离指针。建议只启用一套光标。",
+                ["ArrowCursor.png", "ArrowFarCursor.png"]
+                    .map(|f| {
+                        (
+                            format!("Bloxstrap/Resources/Mods/Cursor/From{year}/{f}"),
+                            format!("content/textures/Cursors/KeyboardMouse/{f}"),
+                        )
+                    })
+                    .to_vec(),
+            );
+        }
+        add(
+            "sounds-classic",
+            "经典角色音效",
+            "音效",
+            "将脚步、跳跃和起身动作换回旧版音效。",
+            [
+                ("OldWalk", "action_footsteps_plastic"),
+                ("OldJump", "action_jump"),
+                ("OldGetUp", "action_get_up"),
+            ]
+            .map(|(file, dest)| {
+                (
+                    format!("Bloxstrap/Resources/Mods/Sounds/{file}.mp3"),
+                    format!("content/sounds/{dest}.mp3"),
+                )
+            })
+            .to_vec(),
+        );
+    } else {
+        for name in files
+            .keys()
+            .filter_map(|p| p.strip_suffix("/sky512_bk.tex"))
+            .filter(|s| !s.is_empty() && !s.contains('/') && s.len() <= 100)
+            .take(200)
+        {
+            add(
+                name,
+                name,
+                "天空盒",
+                "替换默认天空的六面贴图。使用自定义天空的体验可能不受影响。",
+                ["bk", "dn", "ft", "lf", "rt", "up"]
+                    .map(|side| {
+                        (
+                            format!("{name}/sky512_{side}.tex"),
+                            format!("content/sky/sky512_{side}.tex"),
+                        )
+                    })
+                    .to_vec(),
+            );
+        }
+    }
+    if packages.is_empty() {
+        return Err("上游没有匹配的完整资源包".into());
+    }
+    Ok(packages)
+}
+fn repo_id(source: &str) -> u64 {
+    if source == BLOX {
+        520583586
+    } else {
+        1320240172
+    }
+}
+fn discover(source: &str) -> Result<Vec<Package>, String> {
+    if matches!(source, BLOX | SKY) {
+        let url = checked_url(&format!(
+            "https://api.github.com/repositories/{}/git/trees/HEAD?recursive=1",
+            repo_id(source)
+        ))?;
+        github(source, &download(&url, 4 << 20)?)
+    } else {
+        let url = checked_url(source)?;
+        manifest(url.as_str(), &download(&url, 1 << 20)?)
+    }
+}
+
+impl Package {
+    fn newer_than(&self, old: &Receipt) -> bool {
+        match &self.payload {
+            Payload::Github(_) => self.version != old.version,
+            Payload::Zip { .. } => semver::Version::parse(&old.version).is_ok_and(|prior| {
+                semver::Version::parse(&self.version)
+                    .is_ok_and(|next| next.cmp_precedence(&prior).is_gt())
+            }),
+        }
+    }
+    fn unpack(&self, stage: &Path) -> Result<(), String> {
+        match &self.payload {
+            Payload::Github(blobs) => {
+                for (dest, sha) in blobs {
+                    let url = checked_url(&format!(
+                        "https://api.github.com/repositories/{}/git/blobs/{sha}",
+                        repo_id(&self.source)
+                    ))?;
+                    let bytes = download(&url, MAX_FILE)?;
+                    use sha1::{Digest, Sha1};
+                    let mut git = Sha1::new();
+                    git.update(format!("blob {}\0", bytes.len()));
+                    git.update(&bytes);
+                    if format!("{:x}", git.finalize()) != *sha {
+                        return Err("GitHub 文件校验失败".into());
+                    }
+                    write_bytes(&stage.join(dest), &bytes)?;
+                }
+            }
+            Payload::Zip { url, sha256 } => {
+                let bytes = download(url, MAX_DOWNLOAD)?;
+                extract(stage, &bytes, sha256)?;
+            }
+        }
+        self.record(stage)
+    }
+    fn record(&self, stage: &Path) -> Result<(), String> {
+        let files = resources::collect(stage)?;
+        let receipt = Receipt {
+            name: self.name.clone(),
+            source: self.source.clone(),
+            id: self.id.clone(),
+            version: self.version.clone(),
+            digest: fingerprint(stage, &files)?,
+        };
+        write_json_atomic(
+            &stage.join("mod.json"),
+            &json!({"description":self.description,"community":receipt}),
+        )
+    }
+}
+fn extract(stage: &Path, bytes: &[u8], expected: &str) -> Result<(), String> {
+    if hash(bytes) != expected {
+        return Err("ZIP 的 SHA-256 与清单不符".into());
+    }
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("无效 ZIP：{e}"))?;
+    if zip.is_empty() || zip.len() > MAX_FILES {
+        return Err("压缩包为空或条目过多".into());
+    }
+    let mut seen = HashSet::new();
+    let mut total = 0;
+    for i in 0..zip.len() {
+        let entry = zip.by_index(i).map_err(|e| e.to_string())?;
+        let raw = entry.name().strip_suffix('/').unwrap_or(entry.name());
+        let path = Path::new(raw);
+        let kind = entry.unix_mode().unwrap_or(0) & 0o170000;
+        if entry.encrypted()
+            || entry.is_symlink()
+            || !matches!(kind, 0 | 0o040000 | 0o100000)
+            || !normal_path(path)
+            || raw.len() > 220
+            || raw.contains(['\\', '<', '>', '"', '|', '?', '*', '~'])
+            || raw.chars().any(char::is_control)
+            || raw.split('/').any(|s| s.is_empty() || s == ".")
+            || path.components().count() > 24
+            || !matches!(raw.split('/').next(), Some("content" | "shaders"))
+            || !seen.insert(raw.to_lowercase())
+        {
+            return Err("ZIP 含链接、重复条目或不安全路径".into());
+        }
+        if entry.is_dir() {
+            continue;
+        }
+        if !entry.is_file()
+            || !resources::allowed(path)
+            || entry.size() > MAX_FILE
+            || total + entry.size() > MAX_TOTAL
+        {
+            return Err(format!("不支持或过大的资源：{raw}"));
+        }
+        let dest = stage.join(path);
+        guard_path(&dest)?;
+        if dest.exists() {
+            return Err("ZIP 目标路径冲突".into());
+        }
+        let size = entry.size();
+        let data = bounded(entry, size)?;
+        if data.len() as u64 != size {
+            return Err("ZIP 文件长度不符".into());
+        }
+        write_bytes(&dest, &data)?;
+        total += size;
+    }
+    if total == 0 {
+        return Err("压缩包没有资源文件".into());
+    }
+    Ok(())
+}
+
+pub fn receipt(dir: &Path) -> Option<Receipt> {
+    let path = dir.join("mod.json");
+    guard_path(&path).ok()?;
+    if fs::metadata(&path).ok()?.len() > 65536 {
+        return None;
+    }
+    #[derive(Deserialize)]
+    struct Metadata {
+        community: Receipt,
+    }
+    let r = serde_json::from_slice::<Metadata>(&fs::read(path).ok()?)
+        .ok()?
+        .community;
+    (dir.file_name()?.to_str()? == folder(&r.source, &r.id) && valid_hex(&r.digest, 64))
+        .then_some(r)
+}
+fn fingerprint(root: &Path, files: &[PathBuf]) -> Result<String, String> {
+    let mut sha = Sha256::new();
+    for rel in files {
+        let file = root.join(rel);
+        guard_path(&file)?;
+        sha.update(
+            rel.to_str()
+                .ok_or("资源文件名无效")?
+                .replace('\\', "/")
+                .as_bytes(),
+        );
+        sha.update([0]);
+        sha.update(Sha256::digest(bounded(
+            fs::File::open(file).map_err(io_error)?,
+            MAX_FILE,
+        )?));
+    }
+    Ok(sha.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+pub fn verify_files(root: &Path, files: &[PathBuf], r: &Receipt) -> Result<(), String> {
+    if fingerprint(root, files)? != r.digest {
+        return Err(format!(
+            "{} 的本地资源已变化，请先备份并移出 Mods 目录，或停用此包",
+            r.name
+        ));
+    }
+    Ok(())
+}
+
+fn publish(root: &Path, stage: &Path, p: &Package) -> Result<(), String> {
+    let dest = root.join(folder(&p.source, &p.id));
+    guard_path(&dest)?;
+    if !dest.exists() {
+        return fs::rename(stage, dest).map_err(io_error);
+    }
+    let old = receipt(&dest).ok_or("目标目录不是受管理的社区资源，拒绝覆盖")?;
+    if old.source != p.source || old.id != p.id || !p.newer_than(&old) {
+        return Err("资源已变化或没有新版本，请刷新清单".into());
+    }
+    verify_files(&dest, &resources::collect(&dest)?, &old)?;
+    let temp = tempfile::Builder::new()
+        .prefix(".import-backup-")
+        .tempdir_in(root)
+        .map_err(io_error)?;
+    let backup = temp.path().join("previous");
+    fs::rename(&dest, &backup).map_err(io_error)?;
+    if let Err(err) = fs::rename(stage, &dest) {
+        if fs::rename(&backup, &dest).is_err() {
+            return Err(format!("无法还原，原资源保留在 {}", temp.keep().display()));
+        }
+        return Err(format!("更新失败，已保留旧版：{err}"));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn fetch_mod_catalog(app: AppHandle, source: String) -> Result<Vec<Package>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let source = if matches!(source.as_str(), BLOX | SKY) {
+            source
+        } else {
+            checked_url(&source)?.to_string()
+        };
+        let mut items = discover(&source)?;
+        let root = mods_root(&app)?;
+        for item in &mut items {
+            if let Some(old) = receipt(&root.join(folder(&source, &item.id))) {
+                item.update = item.newer_than(&old);
+            }
+        }
+        let state = app.state::<Catalog>();
+        let mut catalog = lock(&state.0);
+        if catalog.len() >= 16 && !catalog.contains_key(&source) {
+            catalog.pop_first();
+        }
+        catalog.insert(source, items.clone());
+        Ok(items)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn install_community_mod(
+    app: AppHandle,
+    source: String,
+    id: String,
+    version: String,
+) -> Result<Vec<ModItem>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let package = lock(&app.state::<Catalog>().0)
+            .get(&source)
+            .and_then(|items| items.iter().find(|m| m.id == id && m.version == version))
+            .cloned()
+            .ok_or("请先刷新清单，再选择要安装的资源")?;
+        let root = mods_root(&app)?;
+        let stage = tempfile::Builder::new()
+            .prefix(".import-community-")
+            .tempdir_in(&root)
+            .map_err(io_error)?;
+        package.unpack(stage.path())?;
+        let state = app.state::<RuntimeState>();
+        let _files = state
+            .files
+            .try_lock()
+            .map_err(|_| "正在操作客户端文件，请稍后重试")?;
+        let cfg = read_config(&app)?;
+        publish(&root, stage.path(), &package)?;
+        scan_mods_internal(&app, &cfg)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore = "live GitHub, downloads only into a temporary directory"]
+    fn live_community() {
+        let root = tempfile::tempdir().unwrap();
+        for source in [BLOX, SKY] {
+            let items = discover(source).unwrap();
+            println!("{source}: {} packages", items.len());
+            let p = &items[0];
+            let tmp = tempfile::tempdir_in(root.path()).unwrap();
+            p.unpack(tmp.path()).unwrap();
+            publish(root.path(), tmp.path(), p).unwrap();
+            let dir = root.path().join(folder(source, &p.id));
+            let files = resources::collect(&dir).unwrap();
+            verify_files(&dir, &files, &receipt(&dir).unwrap()).unwrap();
+            println!("{}: {files:?}", p.name);
+        }
+    }
+    fn archive(paths: &[&str], contents: &[u8]) -> Vec<u8> {
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for name in paths {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(contents).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+    const SOURCE: &str = "https://example.org/mods.json";
+    fn entry() -> Value {
+        json!({"id":"sample","name":"Sample","category":"音效","version":"1.2.3","url":"https://example.org/sample.zip","sha256":"ab".repeat(32)})
+    }
+    fn package() -> Package {
+        manifest(
+            SOURCE,
+            &serde_json::to_vec(&json!({"schemaVersion":1,"mods":[entry()]})).unwrap(),
+        )
+        .unwrap()
+        .remove(0)
+    }
+    #[test]
+    fn settings_and_manifest_limits() {
+        let defaults = normalize_config(json!({})).unwrap();
+        assert_eq!(
+            defaults["modCatalog"],
+            json!({"sources":[],"autoCheck":true})
+        );
+        let settings = json!({"autoCheck":false,"sources":[SOURCE]});
+        assert_eq!(
+            normalize_config(json!({"modCatalog":settings})).unwrap()["modCatalog"],
+            settings
+        );
+        assert!(validate_settings(&json!({"autoCheck":true,"sources":[SOURCE,SOURCE]})).is_err());
+        for url in [
+            "http://example.com",
+            "https://localhost",
+            "https://127.0.0.1/",
+            "https://[::1]/",
+            "https://user@example.com/a",
+            "https://example.org:9000/x",
+            "file:///a",
+        ] {
+            assert!(checked_url(url).is_err(), "{url}");
+        }
+        for ip in [
+            "192.168.2.1",
+            "169.254.169.254",
+            "::ffff:127.0.0.1",
+            "::1",
+            "fc00::1",
+            "100.64.0.1",
+        ] {
+            assert!(!public_ip(ip.parse().unwrap()));
+        }
+        assert!(public_ip("2606:4700:4700::1111".parse().unwrap()));
+        for (field, value) in [
+            ("id", "../dir"),
+            ("url", "http://example.org"),
+            ("sha256", "abcd"),
+            ("version", "latest"),
+        ] {
+            let mut m = entry();
+            m[field] = json!(value);
+            assert!(manifest(
+                SOURCE,
+                &serde_json::to_vec(&json!({"schemaVersion":1,"mods":[m]})).unwrap()
+            )
+            .is_err());
+        }
+        assert!(manifest(
+            SOURCE,
+            &serde_json::to_vec(&json!({"schemaVersion":1,"mods":[entry(),entry()]})).unwrap()
+        )
+        .is_err());
+        assert_ne!(
+            folder(SOURCE, "sample"),
+            folder("https://example.net/list", "sample")
+        );
+    }
+    #[test]
+    fn rejects_bad_archives_before_publication() {
+        for name in [
+            "../other.png",
+            "content/../x.png",
+            "content/CON.png",
+            "content/x:stream.png",
+            "shaders/sub.exe",
+            "content/n.dll",
+            "ClientSettings/ClientAppSettings.json",
+            "mod.json",
+            "content/a./b.png",
+            "content\\a.png",
+            "content//b.png",
+            "C:/content/x.png",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let bytes = archive(&[name], b"bad");
+            assert!(
+                extract(dir.path(), &bytes, &hash(&bytes)).is_err(),
+                "{name}"
+            );
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = archive(&["content/A.png", "content/a.png"], b"bad");
+        assert!(extract(dir.path(), &bytes, &hash(&bytes)).is_err());
+        let bytes = archive(&["content/ok.png"], b"data");
+        assert!(extract(dir.path(), &bytes, &hash(b"wrong")).is_err());
+        assert!(!dir.path().join("content/ok.png").exists());
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        zip.add_symlink(
+            "content/link.png",
+            "../file",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        let data = zip.finish().unwrap().into_inner();
+        assert!(extract(dir.path(), &data, &hash(&data)).is_err());
+        assert!(bounded(&b"1234"[..], 3).is_err());
+    }
+    #[test]
+    fn staged_update_rollback_and_player_restore() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("mods");
+        fs::create_dir(&root).unwrap();
+        let mut p = package();
+        let dest = root.join(folder(&p.source, &p.id));
+        let file = "content/sounds/action_jump.mp3";
+        let stage = |p: &Package, contents: &[u8]| {
+            let tmp = tempfile::tempdir_in(&root).unwrap();
+            let zip = archive(&[file], contents);
+            extract(tmp.path(), &zip, &hash(&zip)).unwrap();
+            p.record(tmp.path()).unwrap();
+            tmp
+        };
+        let first = stage(&p, b"first");
+        fs::create_dir(&dest).unwrap();
+        assert!(publish(&root, first.path(), &p).is_err()); // ordinary folder, not ours
+        fs::remove_dir(&dest).unwrap();
+        publish(&root, first.path(), &p).unwrap();
+        let id = format!("mod-{}", stable_id(&dest));
+        assert!(!p.newer_than(&receipt(&dest).unwrap()));
+        p.version = "1.1.0".into();
+        assert!(!p.newer_than(&receipt(&dest).unwrap()));
+        p.version = "1.10.0".into();
+        assert!(p.newer_than(&receipt(&dest).unwrap()));
+        assert!(publish(&root, &root.join("missing-stage"), &p).is_err());
+        assert_eq!(fs::read(dest.join(file)).unwrap(), b"first");
+        let next = stage(&p, b"second");
+        publish(&root, next.path(), &p).unwrap();
+        assert_eq!(receipt(&dest).unwrap().version, "1.10.0");
+        let client = tmp.path().join("client");
+        let backup = tmp.path().join("backup");
+        write_bytes(&client.join(file), b"original").unwrap();
+        let apply = |enabled: bool| {
+            resources::apply(
+                &root,
+                tmp.path(),
+                &client,
+                &backup,
+                &json!({"mods":[{"id":id,"enabled":enabled}],"font":"Builder Sans"}),
+                &|| Ok(()),
+            )
+        };
+        apply(true).unwrap();
+        assert_eq!(fs::read(client.join(file)).unwrap(), b"second");
+        apply(false).unwrap();
+        assert_eq!(fs::read(client.join(file)).unwrap(), b"original");
+        write_bytes(&dest.join(file), b"local").unwrap();
+        p.version = "2.0.0".into();
+        assert!(publish(&root, stage(&p, b"third").path(), &p).is_err());
+        assert_eq!(fs::read(dest.join(file)).unwrap(), b"local");
+        assert!(apply(true).is_err());
+        fs::remove_file(dest.join("mod.json")).unwrap();
+        assert!(apply(true).is_err());
+        assert_eq!(fs::read(client.join(file)).unwrap(), b"original");
+    }
+    #[test]
+    fn catalog_only_includes_complete_skyboxes_and_tracks_blob_changes() {
+        let mut entries = Vec::new();
+        for side in ["bk", "dn", "ft", "lf", "rt", "up"] {
+            entries.push(json!({"path":format!("Night/sky512_{side}.tex"),"mode":"100644","size":24,"sha":"a".repeat(40)}));
+        }
+        let parse = |items: &[Value]| {
+            github(
+                SKY,
+                &serde_json::to_vec(&json!({"tree":items,"truncated":false})).unwrap(),
+            )
+        };
+        assert!(parse(&entries[..5]).is_err());
+        let pkg = parse(&entries).unwrap().remove(0);
+        assert_eq!(pkg.size, Some(144));
+        entries[0]["sha"] = json!("b".repeat(40));
+        assert_ne!(parse(&entries).unwrap()[0].version, pkg.version);
+        entries[0]["mode"] = json!("120000");
+        assert!(parse(&entries).is_err());
+    }
+}

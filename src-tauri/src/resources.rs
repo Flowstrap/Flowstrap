@@ -81,14 +81,14 @@ pub fn flags(dir:&Path,backup:&Path,flags:&Value)->Result<Option<String>,String>
     Ok(Some(path.display().to_string()))
 }
 
-fn allowed(relative:&Path)->bool{
+pub(super) fn allowed(relative:&Path)->bool{
     let first=relative.components().next().and_then(|c|c.as_os_str().to_str()).unwrap_or_default();
     if !normal_path(relative) || relative.components().count()<2 || !matches!(first.to_ascii_lowercase().as_str(),"content"|"shaders"){return false;}
     let ext=relative.extension().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase();
     matches!(ext.as_str(),"png"|"jpg"|"jpeg"|"webp"|"bmp"|"dds"|"tga"|"ktx"|"ogg"|"wav"|"mp3"|"flac"|"ttf"|"otf"|"json"|"mesh"|"tex"|"pack"|"shader"|"hlsl"|"glsl"|"frag"|"vert"|"spv")
 }
 
-fn collect(root:&Path)->Result<Vec<PathBuf>,String>{
+pub(super) fn collect(root:&Path)->Result<Vec<PathBuf>,String>{
     guard_path(root)?;
     let mut dirs=vec![root.to_owned()];
     let mut files=Vec::new();
@@ -170,7 +170,12 @@ pub fn apply(mods:&Path,fonts:&Path,dir:&Path,backup:&Path,cfg:&Value,check:&imp
     for entry in folders {
         let folder=entry.path();
         if !selected.contains(format!("mod-{}",stable_id(&folder)).as_str()){continue;}
-        for rel in collect(&folder)? {
+        let files = collect(&folder)?;
+        if community::managed(&folder) {
+            let receipt = community::receipt(&folder).ok_or("社区资源安装记录丢失或损坏，请停用并重新安装")?;
+            community::verify_files(&folder, &files, &receipt)?;
+        }
+        for rel in files {
             let key=rel.to_string_lossy().replace('\\',"/");
             if sources.insert(key.to_lowercase(),(key,Source::File(folder.join(&rel)))).is_some(){conflicts+=1;}
         }

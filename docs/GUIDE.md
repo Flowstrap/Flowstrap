@@ -49,6 +49,39 @@ Windows 地区设为中国大陆时，启动器和安装向导优先从 GH Proxy
 - **字体与 Mods**：支持内置 OFL 字体或导入外部 `TTF / OTF / TTC`（≤ 64 MiB）；Mods 仅允许 `content` / `shaders` 下受支持的普通文件，拒绝符号链接。
 - **共享设置提示**：FPS 上限会写入 Roblox 共享的 `GlobalBasicSettings_13.xml`；可选的服务器大致地区查询会将服务器 IP 发往 `ipwho.is`。
 
+### 社区 Mods
+
+在桌面版的 **Mods → 发现社区** 中搜索包名、作者或描述，按分类和来源筛选。内置源直接读取 [Corestrap](https://github.com/selvoxel/corestrap) 的经典光标、角色音效和 [purplesstrat/skyboxes](https://github.com/purplesstrat/skyboxes) 的完整六面天空盒，按文件内容标识判断更新。首次浏览时读取公开目录，GitHub 可能限制匿名请求次数；某个源失败不影响其他源或本地管理。
+
+**安装只写入 Mods 目录**。新包默认停用，在「已安装」里启用、保存后，下次通过 Flowstrap 启动 Player 时覆盖资源，停用后再启动可还原，不影响 Studio。相同路径按文件夹名排序，后者优先，字体设置最后应用。建议同类光标或天空盒只启用一套。自带资源的体验可能看不到变化。
+
+「清单源」里可开关启动时检查更新（默认开启，只访问已安装包仍在使用的源），也可手动「检查更新」。不会自动下载安装。更新保留启用状态；如果修改过托管资源，请先备份并将对应目录移出 Mods，再重新安装。移除清单源不会删除已安装包。源和自动检查开关随「保存配置」持久化。
+
+#### 发布自定义清单
+
+提供公开的 HTTPS JSON 直链，每个源最多 1 MiB、200 个条目，最多添加 8 个源。下面是格式示例，需替换 URL 和实际 ZIP 的 64 位十六进制 SHA-256（PowerShell：`(Get-FileHash .\sample.zip -Algorithm SHA256).Hash`）。
+
+```json
+{
+  "schemaVersion": 1,
+  "mods": [{
+    "id": "sample-cursor",
+    "name": "示例指针",
+    "author": "Example",
+    "description": "替换默认箭头。",
+    "category": "光标",
+    "version": "1.0.0",
+    "url": "https://example.org/sample.zip",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  }]
+}
+```
+
+- `author` 和 `description` 可省略。`id` 在同一清单内唯一，使用 1–80 个 ASCII 字母、数字、点、下划线或短横线。发布更新时保持清单 URL 和 ID 不变，递增语义版本（如 `1.0.1`），同时更新 ZIP 和校验值。不同源的同名包独立安装。
+- ZIP 根目录直接放 `content/` 或 `shaders/`，例如 `content/textures/Cursors/KeyboardMouse/ArrowCursor.png`。不要套外层目录或附带 `mod.json`。仅允许支持的资源文件，禁止链接、路径穿越、可执行文件和重复路径。下载最多 64 MiB，解压后最多 256 MiB、2048 个条目、单文件 32 MiB。
+- 清单与下载地址都须是公网 HTTPS 域名直链，不接受重定向、账号密码、非标准端口或内网地址。不要在地址中带密钥。摘要验证下载内容与清单一致，不代表发布者可信。请只添加信任的源。
+
+
 ## 开发与测试命令
 
 ```powershell

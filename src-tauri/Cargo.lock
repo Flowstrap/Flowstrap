@@ -891,7 +891,7 @@ dependencies = [
 
 [[package]]
 name = "flowstrap"
-version = "0.1.2"
+version = "0.1.5-alpha"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -902,6 +902,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "sha1",
  "sha2",
  "tauri",
  "tauri-build",

@@ -745,6 +745,58 @@
 
             <!-- PAGE 5: MODS -->
             <section class="page-view" id="page-mods">
+              <div class="group-heading mod-toolbar">
+                <m3e-segmented-button class="connected-group" id="modViews" aria-label="资源包视图">
+                  <m3e-button-segment value="browse" checked>发现社区</m3e-button-segment>
+                  <m3e-button-segment value="library">已安装</m3e-button-segment>
+                </m3e-segmented-button>
+                <div class="heading-actions">
+                  <m3e-button variant="text" id="modSourcesBtn"><span class="ico sm" slot="icon" data-ico="tune"></span>清单源</m3e-button>
+                  <m3e-button variant="tonal" id="modRefreshBtn"><span class="ico sm" slot="icon" data-ico="refresh"></span>检查更新</m3e-button>
+                </div>
+              </div>
+              <div id="catalogErrors" class="item-desc" role="status" hidden></div>
+              <div id="modBrowse" class="group-wrap">
+                <div class="catalog-filters">
+                  <m3e-search-bar id="catalogSearchBar" clearable clear-label="清空搜索">
+                    <span class="ico sm" slot="leading" data-ico="search"></span>
+                    <input slot="input" id="catalogSearch" type="text" placeholder="搜索资源包、作者或描述" aria-label="搜索社区资源" />
+                  </m3e-search-bar>
+                  <select id="catalogCategory" class="m3-input" aria-label="分类"></select>
+                  <select id="catalogSource" class="m3-input" aria-label="来源"></select>
+                </div>
+                <div class="group-heading">
+                  <span id="catalogCount" class="heading-hint" role="status"></span>
+                  <m3e-button variant="text" id="modUpdatesBtn" hidden></m3e-button>
+                </div>
+                <div id="catalogGrid"></div>
+                <m3e-button id="catalogMore" variant="tonal" hidden>加载更多</m3e-button>
+              </div>
+              <div id="modLibrary" hidden>
+              <div class="group-wrap">
+                <div class="group-heading">
+                  <span>本地资源包</span>
+                  <div class="heading-actions">
+                    <m3e-button variant="outlined" id="rescanModsBtn">
+                      <span class="ico sm" slot="icon" data-ico="refresh"></span>
+                      扫描 Mods
+                    </m3e-button>
+                    <m3e-button variant="tonal" id="openModsFolderBtn">
+                      <span class="ico sm" slot="icon" data-ico="folder"></span>
+                      打开目录
+                    </m3e-button>
+                    <m3e-button variant="filled" id="importModBtn">
+                      <span class="ico sm" slot="icon" data-ico="plus"></span>
+                      导入文件夹
+                    </m3e-button>
+                  </div>
+                </div>
+                <m3e-search-bar class="mods-search-bar" id="modsSearchBar" clearable clear-label="清空搜索" hidden>
+                  <span class="ico sm" slot="leading" data-ico="search"></span>
+                  <input slot="input" id="modsSearchInput" type="text" placeholder="搜索已导入的资源包..." aria-label="搜索 Mods" />
+                </m3e-search-bar>
+                <div id="modsGrid"></div>
+              </div>
               <div class="group-wrap">
                 <div class="group-heading">
                   <h2 class="font-heading">游戏内字体</h2>
@@ -792,30 +844,6 @@
                   </div>
                 </div>
               </div>
-
-              <div class="group-wrap">
-                <div class="group-heading">
-                  <span>资源覆盖包</span>
-                  <div class="heading-actions">
-                    <m3e-button variant="outlined" id="rescanModsBtn">
-                      <span class="ico sm" slot="icon" data-ico="refresh"></span>
-                      扫描 Mods
-                    </m3e-button>
-                    <m3e-button variant="tonal" id="openModsFolderBtn">
-                      <span class="ico sm" slot="icon" data-ico="folder"></span>
-                      打开目录
-                    </m3e-button>
-                    <m3e-button variant="filled" id="importModBtn">
-                      <span class="ico sm" slot="icon" data-ico="plus"></span>
-                      导入文件夹
-                    </m3e-button>
-                  </div>
-                </div>
-                <m3e-search-bar class="mods-search-bar" id="modsSearchBar" clearable clear-label="清空搜索" hidden>
-                  <span class="ico sm" slot="leading" data-ico="search"></span>
-                  <input slot="input" id="modsSearchInput" type="text" placeholder="搜索已导入的资源包..." aria-label="搜索 Mods" />
-                </m3e-search-bar>
-                <div id="modsGrid"></div>
               </div>
             </section>
 
@@ -1219,6 +1247,36 @@
         <div class="launch-log" id="launchLogBox" tabindex="0" role="region" aria-label="启动日志" hidden></div>
       </div>
     </section>
+
+    <dialog class="modal-dialog mod-dialog" id="modDetails" closedby="any" aria-labelledby="modDetailTitle">
+      <form class="modal-heading" method="dialog">
+        <h1 id="modDetailTitle"></h1>
+        <button type="submit" aria-label="关闭" autofocus><span class="ico" data-ico="close"></span></button>
+      </form>
+      <div id="modDescription"></div>
+      <dl id="modFacts"></dl>
+      <div class="item-desc">只安装你信任的资源。新包默认停用，在「已安装」中启用并保存，下次启动 Player 时应用。</div>
+      <div class="modal-actions"><m3e-button id="modDetailAction" variant="filled"></m3e-button></div>
+    </dialog>
+    <dialog class="modal-dialog mod-dialog" id="modSources" aria-labelledby="modSourcesTitle">
+      <form class="modal-heading" method="dialog">
+        <h1 id="modSourcesTitle">清单源</h1>
+        <button type="submit" aria-label="关闭"><span class="ico" data-ico="close"></span></button>
+      </form>
+      <div class="m3e-list-item">
+        <div class="item-copy"><div class="item-title">启动时检查更新</div><div class="item-desc">仅检查已安装资源的来源，不自动下载。</div></div>
+        <m3e-switch id="modAutoCheck" icons="selected"></m3e-switch>
+      </div>
+      <div id="modSourceList"></div>
+      <form id="modSourceForm" class="group-wrap">
+        <label for="modSourceUrl">添加 HTTPS 清单地址</label>
+        <div class="heading-actions">
+          <input class="m3-input" id="modSourceUrl" type="url" required maxlength="2048" spellcheck="false" autocomplete="off" placeholder="https://example.org/mods.json" aria-describedby="modSourceHint" autofocus />
+          <m3e-button type="submit" variant="filled" id="modSourceAdd">添加</m3e-button>
+        </div>
+        <div id="modSourceHint" class="item-desc" role="status">使用公开的 JSON 直链，请勿包含密钥。添加后会立即读取清单，保存配置后长期生效。</div>
+      </form>
+    </dialog>
 
     <dialog class="modal-dialog" id="jsonModal" closedby="any" aria-labelledby="jsonModalTitle">
       <form method="dialog" class="modal-heading">

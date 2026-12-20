@@ -1,6 +1,7 @@
 import "./release-guard.js";
 import { version as appVersion } from '../package.json';
 import './components.js';
+import { createModCatalog } from './mod-catalog.js';
 import { bindLinker } from './linker.js';
 import { createOverlaySettings, overlayDefaults } from './overlay-settings.js';
 import './icons.js';
@@ -93,6 +94,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     customFont: null,
     fontScope: 'all',
     mods: [],
+    modCatalog: { sources: [], autoCheck: true },
     deployment: {
       channel: 'LIVE',
       autoUpdate: true,
@@ -196,6 +198,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
         const backend = await this.call('load_backend_state', { legacyConfig });
         if (!backend) return;
         applyBackendSnapshot(backend);
+        catalog.startup();
         try { localStorage.removeItem('flowstrap_config_v1'); } catch (_) {}
         markDirty(false);
         const link = backend.capabilities?.protocolLaunch;
@@ -577,6 +580,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     if (!PAGE_TITLES[pageId]) return;
     if (pageId !== state.activePage) document.querySelector('.scroll-area').scrollTop = 0;
     state.activePage = pageId;
+    if (pageId === 'mods') catalog.enter();
     document.getElementById('topBarTitle').textContent = PAGE_TITLES[pageId];
     document.querySelectorAll('.page-view').forEach(v => v.classList.toggle('active', v.id === 'page-' + pageId));
     document.querySelectorAll('#desktopNav .rail-item').forEach(b => b.classList.toggle('active', b.dataset.page === pageId));
@@ -1065,7 +1069,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
   function renderMods() {
     const grid = document.getElementById('modsGrid');
     const searchBar = document.getElementById('modsSearchBar');
-    if (searchBar) searchBar.hidden = state.mods.length < 2;
+    catalog.render();
+    if (searchBar) searchBar.hidden = state.mods.length < 2 && !state.modsSearch;
 
     const q = state.modsSearch.trim().toLowerCase();
     const visibleMods = state.mods.filter(m =>
@@ -1094,6 +1099,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
             <span>${escapeHTML(mod.size || '')}</span>
             <span>${mod.enabled ? '已启用' : '未启用'}</span>
           </div>
+          ${catalog.libraryRow(mod)}
         </div>
       `).join('');
       grid.querySelectorAll('[data-toggle-mod]').forEach(sw => {
@@ -1436,6 +1442,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
       engine: clone(state.engine),
       fastFlags: buildFlagsJson(),
       mods: clone(state.mods),
+      modCatalog: clone(state.modCatalog),
       recentGames: clone(state.recentGames),
       font: state.font,
       customFont: clone(state.customFont),
@@ -2079,6 +2086,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     renderRecentGames();
     renderCustomApps();
     renderFastFlags();
+    catalog.sync();
     renderMods();
     void gameFonts.render();
     renderCacheItems();
@@ -2114,6 +2122,10 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     toast: showSnackbar
   };
 
+  const catalog = createModCatalog({
+    getState: () => state, call: tauri.call.bind(tauri), isTauri, mergeMods,
+    renderMods, markDirty, showSnackbar, escapeHTML, svgIcon, selectSegment
+  });
   bindEvents();
   document.querySelectorAll('m3e-switch[id], m3e-select[id]').forEach(control => {
     const title = control.closest('.m3e-list-item')?.querySelector('.item-title');

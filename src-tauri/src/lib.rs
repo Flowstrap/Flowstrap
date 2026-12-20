@@ -1,5 +1,6 @@
 mod activity;
 mod app_update;
+mod community;
 mod deployment;
 mod discord;
 mod game_fonts;
@@ -154,6 +155,8 @@ pub struct ModItem {
     pub files: u64,
     pub size: String,
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub community: Option<community::Receipt>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -259,6 +262,7 @@ async fn load_backend_state(app: AppHandle, legacy_config: Option<Value>) -> Res
             if !config_path(&app)?.exists() {
                 if let Some(mut legacy)=legacy_config.filter(Value::is_object) {
                     // A web preview must not silently opt the user into running local programs.
+                    legacy["modCatalog"]=default_config()["modCatalog"].clone();
                     legacy["customApps"]=json!([]);
                     legacy["overlay"]=json!(overlay::Preferences::default());
                     legacy["integrations"]=default_config()["integrations"].clone();
@@ -479,7 +483,11 @@ async fn clean_cache(app: AppHandle, ids: Vec<String>) -> Result<Vec<CacheItem>,
 
 #[tauri::command]
 async fn scan_mods(app:AppHandle)->Result<Vec<ModItem>,String> {
-    tauri::async_runtime::spawn_blocking(move ||scan_mods_internal(&app,&read_config(&app)?)).await.map_err(|e|e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<RuntimeState>();
+        let _files = state.files.try_lock().map_err(|_|"正在操作客户端文件，请稍后重试")?;
+        scan_mods_internal(&app,&read_config(&app)?)
+    }).await.map_err(|e|e.to_string())?
 }
 
 #[tauri::command]
@@ -633,6 +641,8 @@ pub fn run() {
             install_roblox_version,
             scan_cache,
             clean_cache,
+            community::fetch_mod_catalog,
+            community::install_community_mod,
             scan_mods,
             import_mod,
             open_mods_folder,
@@ -642,6 +652,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(RuntimeState::default())
+        .manage(community::Catalog::default())
         .manage(overlay::Overlay::default())
         .manage(linker::Linker::default())
         .setup(|app| {
@@ -962,6 +973,7 @@ pub(crate) fn default_config() -> Value {
         "fontScope": "all",
         "customFont": null,
         "mods": [],
+        "modCatalog": { "sources": [], "autoCheck": true },
         "deployment": { "channel": "LIVE", "autoUpdate": true, "pinnedPlayerVersion": "", "pinnedStudioVersion": "" },
         "recentGames": []
     })
@@ -1038,6 +1050,7 @@ fn normalize_config(mut cfg:Value)->Result<Value,String>{
     let overlay:overlay::Preferences=serde_json::from_value(cfg["overlay"].clone()).map_err(|_|"游戏内菜单设置无效")?;
     overlay.validate()?;
     cfg["overlay"]=json!(overlay);
+    community::validate_settings(&cfg["modCatalog"])?;
     game_fonts::validate_config(&cfg)?;
     let channel=normalize_channel(cfg["deployment"]["channel"].as_str().unwrap_or_default())?;
     cfg["deployment"]["channel"]=json!(channel);
@@ -1195,7 +1208,9 @@ fn scan_mods_internal(app: &AppHandle, config: &Value) -> Result<Vec<ModItem>, S
         let desc = read_mod_description(&path).unwrap_or_else(|| "本地资源覆盖包".to_string());
         let file_count = count_files(&path).saturating_sub(u64::from(path.join("mod.json").is_file()));
         let size = format_bytes(directory_size(&path));
-        let is_enabled = enabled.contains(&id) || enabled.contains(&name);
+        let community = community::receipt(&path);
+        let is_enabled = enabled.contains(&id) || (community.is_none() && enabled.contains(&name));
+        let name = community.as_ref().map(|r|r.name.clone()).unwrap_or(name);
         result.push(ModItem {
             id,
             name,
@@ -1203,6 +1218,7 @@ fn scan_mods_internal(app: &AppHandle, config: &Value) -> Result<Vec<ModItem>, S
             files: file_count,
             size,
             enabled: is_enabled,
+            community,
         });
     }
     result.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));

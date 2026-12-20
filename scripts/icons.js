@@ -22,6 +22,7 @@ window.FlowstrapIcons = (function () {
     plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
     trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
     close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+    cursor: '<path d="m4 3 16 8-7 2-2 7Z"/><path d="m14 14 6 6"/>',
     position: '<rect x="3" y="4" width="18" height="16" rx="4"/><path d="M8 9h8M9 15h.01M15 15h.01M12 15h.01"/>',
     arrowLeft: '<path d="M20 12H4m7-7-7 7 7 7"/>',
     windowMinimize: '<path d="M5 12h14"/>',
