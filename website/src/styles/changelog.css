@@ -1,0 +1,166 @@
+/* The channel colors belong to the release kit. Site controls retain the visitor's seed. */
+.changelog {
+  --tile-0:light-dark(#e7e6ff,#484e94);
+  --tile-1:light-dark(#dcddff,#41478c);
+  --tile-2:light-dark(#d2d4ff,#3a4085);
+  --tile-3:light-dark(#c5c8ff,#31367b);
+  --tile-4:light-dark(#bbbfff,#2a2f74);
+  --log-mark:url('/art/log-mark-light.svg');
+  --chat-art:url('/art/log-chat-light.svg');
+  --storage-art:url('/art/log-storage-light.svg');
+  --log-radius:clamp(1.45rem,3vw,2.4rem);
+  --log-pad:clamp(1.2rem,.7rem + 1.65vw,2.1rem);
+  max-inline-size:74rem; margin-block-start:clamp(1.25rem,3vw,2.75rem);
+}
+:root[data-mode=dark] .changelog {
+  --log-mark:url('/art/log-mark-dark.svg');
+  --chat-art:url('/art/log-chat-dark.svg');
+  --storage-art:url('/art/log-storage-dark.svg');
+}
+@media (prefers-color-scheme:dark) {
+  :root:not([data-mode]) .changelog {
+    --log-mark:url('/art/log-mark-dark.svg');
+    --chat-art:url('/art/log-chat-dark.svg');
+    --storage-art:url('/art/log-storage-dark.svg');
+  }
+}
+.changelog [data-channel=daily] {
+  --tone:light-dark(#373d82,#c9ccff); --strong:light-dark(#141a60,#eeedff);
+  --tint:light-dark(#dedfff,#292f70); --soft:light-dark(#f0f0ff,#1d2049);
+}
+.changelog [data-channel=alpha] {
+  --tone:light-dark(#854700,#ffbc87); --strong:light-dark(#432100,#ffe5d0);
+  --tint:light-dark(#ffdcc2,#552b00); --soft:light-dark(#fff0e8,#39210f);
+}
+.changelog [data-channel=stable] {
+  --tone:light-dark(#005361,#53d7f3); --strong:light-dark(#003640,#dcf8ff);
+  --tint:light-dark(#9eebff,#004e5b); --soft:light-dark(#dbf7ff,#0b3138);
+}
+.log-mast { border-radius:var(--log-radius); overflow:clip; background:var(--tile-2) }
+.log-ribbon {
+  display:flex; justify-content:space-evenly; gap:1.55em; padding-block:.45em; overflow:clip;
+  font-size:clamp(.75rem,.54rem + .57vw,1.05rem); font-weight:740; letter-spacing:.045em;
+  background:light-dark(#b0b6ff,#1e2469); color:light-dark(#272d72,#bec2ff);
+}
+.log-ribbon span { flex:none; white-space:nowrap }
+@media (max-width:60rem) { .log-ribbon span:nth-child(n+4) { display:none } }
+@media (max-width:42rem) { .log-ribbon span:nth-child(n+3) { display:none } }
+.log-field {
+  position:relative; isolation:isolate; display:flex; align-items:center; justify-content:space-between;
+  padding-block:clamp(1.25rem,3.8vw,3rem); padding-inline-end:10%; gap:4%;
+}
+.log-field > svg { position:absolute; inset:0; z-index:-1; inline-size:100%; block-size:100% }
+.log-field h1 {
+  font-size:clamp(2rem,1rem + 5.2vw,5.25rem); font-weight:790; letter-spacing:-.043em; line-height:1.04;
+  color:light-dark(#0f155c,#fffbff); background:light-dark(#f1efff,#464c92);
+  border-start-end-radius:20rem; border-end-end-radius:20rem; padding:.32em 1.26em .4em .84em;
+  overflow-wrap:anywhere; min-inline-size:0;
+}
+.log-field h1 span { display:block; font-size:.57em; letter-spacing:.01em; margin-block-start:.46em; line-height:1.2 }
+:lang(en) .log-field h1 span { letter-spacing:-.025em }
+.log-mark { flex:none; inline-size:24%; aspect-ratio:1; background:var(--log-mark) center / contain no-repeat }
+
+.log-layout {
+  display:grid; grid-template-columns:14rem minmax(0,1fr); align-items:start;
+  gap:clamp(2.4rem,5vw,4.75rem); margin-block-start:clamp(2rem,4vw,3.25rem);
+}
+.log-index { position:sticky; inset-block-start:7.25rem; max-block-size:calc(100dvh - 8rem); overflow:auto; padding:.35rem }
+.log-index h2 { font-size:1.12rem; margin:0 0 1rem .85rem; letter-spacing:0 }
+.log-index ol { display:grid; gap:.3rem; list-style:none }
+.log-index a {
+  display:flex; gap:.74rem; align-items:center; min-block-size:2.8rem; padding:.56rem .9rem;
+  border-radius:1.6rem; font-weight:630; letter-spacing:-.015em; overflow-wrap:anywhere;
+}
+.changelog m3e-shape { display:inline-grid; place-items:center; flex:none; position:relative; inline-size:var(--m3e-shape-size); aspect-ratio:1 }
+.changelog m3e-shape:not(:defined) { border-radius:50%; background:var(--m3e-shape-container-color) }
+.log-index m3e-shape, .log-channels m3e-shape { --m3e-shape-size:1.1rem; --m3e-shape-container-color:var(--tone) }
+.log-index ol a:hover, .log-index a[aria-current] { color:var(--strong); background:var(--tint) }
+.log-index a[aria-current] { text-decoration:underline; text-underline-offset:.2em }
+.log-posters { display:grid; margin-block-start:1.35rem; gap:.25rem }
+.log-posters a { color:var(--primary); background:var(--secondary); border-radius:.6rem; font-size:.96rem }
+.log-posters a:first-child { border-start-start-radius:1.55rem; border-start-end-radius:1.55rem }
+.log-posters a:last-child { border-end-start-radius:1.55rem; border-end-end-radius:1.55rem }
+.log-posters a:hover { background:var(--secondary-hover) }
+.log-posters .ico { inline-size:1.15em }
+
+.log-entry { display:grid; gap:.38rem; min-inline-size:0; overflow-wrap:anywhere; color:var(--strong) }
+.log-entry + .log-entry { margin-block-start:2.85rem }
+.log-heading, .log-subhead, .log-meta, .log-heading h2, .log-source { display:flex; align-items:center; flex-wrap:wrap }
+.log-heading { gap:.6rem 1rem; margin-block-end:.94rem }
+.log-heading h2 {
+  flex:1; min-inline-size:0; gap:.35rem 1rem; font-size:clamp(1.65rem,1.15rem + 1.55vw,2.55rem);
+  font-weight:780; letter-spacing:-.03em; line-height:1.2;
+}
+.log-heading h2 span { color:var(--tone); font-size:clamp(1rem,.8rem + .52vw,1.25rem); font-weight:685; letter-spacing:0; line-height:1.4; text-wrap:balance }
+.log-heading m3e-shape { --m3e-shape-size:3.25rem; --m3e-shape-container-color:var(--tone); color:var(--soft) }
+.log-heading .ico { inline-size:1.6rem; block-size:1.6rem }
+.log-meta { gap:.1rem 1rem; font-size:.95rem; font-weight:550; color:var(--tone); font-variant-numeric:tabular-nums }
+.log-source { gap:.25rem; min-block-size:2.5rem; font-weight:660; text-decoration:underline; text-underline-offset:.19em }
+.log-source .ico { inline-size:1em; block-size:1em }
+.log-source:hover { text-decoration-thickness:.16em }
+.log-section, .log-compact {
+  padding:clamp(1.15rem,2.2vw,1.7rem) var(--log-pad); background:var(--soft); border-radius:.68rem;
+}
+.log-heading + .log-section {
+  border-start-start-radius:var(--log-radius); border-start-end-radius:var(--log-radius); background:var(--tint);
+}
+.log-section:last-child { border-end-start-radius:var(--log-radius); border-end-end-radius:var(--log-radius) }
+.log-subhead { justify-content:space-between; gap:.88rem; margin-block-end:.62rem }
+.log-section h3 { font-weight:735; line-height:1.3; font-size:clamp(1.21rem,1rem + .56vw,1.48rem); letter-spacing:-.016em; text-wrap:balance }
+.log-section p { color:color-mix(in srgb,var(--strong) 48%,var(--ink)); font-size:clamp(1rem,.94rem + .23vw,1.125rem); line-height:1.83; text-wrap:pretty }
+.log-chat, .log-storage { display:grid; grid-template-columns:minmax(0,1fr) 24%; gap:0 1rem; align-content:center }
+.log-chat::after,.log-storage::after {
+  content:''; grid-column:2; grid-row:1/3; align-self:center; aspect-ratio:300/224;
+  background:var(--chat-art) center / contain no-repeat;
+}
+.log-storage::after { background-image:var(--storage-art) }
+.log-channels { display:flex; flex-wrap:wrap; gap:.23rem; list-style:none }
+.log-channels li {
+  display:flex; align-items:center; gap:.4em; padding:.32em .85em; font-weight:695; font-size:.93rem;
+  color:var(--strong); background:var(--tint); border-radius:.52em;
+}
+.log-channels li:first-child { border-start-start-radius:1.6em; border-end-start-radius:1.6em }
+.log-channels li:last-child { border-start-end-radius:1.6em; border-end-end-radius:1.6em }
+.log-entry.log-compact { background:color-mix(in srgb,var(--ink) 4%,var(--body)); color:var(--ink); gap:.5rem }
+.log-compact .log-heading { margin:0; gap:.5rem .85rem }
+.log-compact .log-heading h2 { font-size:clamp(1.45rem,1rem + 1.3vw,1.96rem) }
+.log-compact .log-heading m3e-shape { --m3e-shape-size:2.7rem; --m3e-shape-container-color:var(--tint); color:var(--tone) }
+.log-compact .log-heading m3e-shape .ico { inline-size:1.35rem }
+.log-compact .log-section { background:transparent; padding:0 }
+.log-entry:not(.log-compact) + .log-compact { border-start-start-radius:var(--log-radius); border-start-end-radius:var(--log-radius) }
+.log-compact + .log-compact { margin-block-start:.42rem }
+.log-compact:last-of-type { border-end-start-radius:var(--log-radius); border-end-end-radius:var(--log-radius) }
+.log-note { margin:1.8rem 1rem 0; color:var(--dim); font-size:.93rem; line-height:1.75 }
+
+@media (max-width:60rem) {
+  .log-layout { grid-template-columns:100%; gap:2.1rem }
+  .log-index { position:static; max-block-size:none; overflow:visible; padding:0 }
+  .log-index h2 { margin-inline-start:0 }
+  .log-index ol { display:flex; flex-wrap:wrap; gap:.4rem }
+  .log-index ol a { background:var(--soft); color:var(--strong); font-size:.94rem; padding:.38rem .8rem; gap:.44rem }
+  .log-posters { display:flex; flex-wrap:wrap; margin-block-start:.9rem }
+  .log-posters a { justify-content:center; flex:auto }
+  .log-posters a:first-child { border-radius:1.5rem .6rem .6rem 1.5rem }
+  .log-posters a:last-child { border-radius:.6rem 1.5rem 1.5rem .6rem }
+}
+@media (max-width:42rem) {
+  .log-field { padding-inline-end:5% }
+  .log-mark { inline-size:26% }
+  .log-field h1 { font-size:clamp(1.75rem,.8rem + 5.2vw,3rem); padding-inline:.63em 1em }
+  .log-heading, .log-compact .log-heading { gap:.36rem .7rem; align-items:center }
+  .log-heading { margin-block-end:.45rem }
+  .log-heading m3e-shape { --m3e-shape-size:2.7rem }
+  .log-meta { flex-basis:100%; justify-content:space-between; gap:.6rem; font-size:.9rem }
+  .log-chat,.log-storage { grid-template-columns:minmax(0,1fr) 23%; gap:0 .4rem }
+  .log-chat p,.log-storage p { grid-column:1/-1 }
+  .log-chat::after,.log-storage::after { grid-row:1; margin-block-end:.58rem }
+  .log-section p { line-height:1.75 }
+  .log-channels li { font-size:.83rem; padding-inline:.58em }
+  .log-channels m3e-shape { --m3e-shape-size:.86rem }
+  .log-index ol a { min-block-size:2.5rem; font-size:.86rem; padding-inline:.68rem }
+  .log-entry + .log-entry:not(.log-compact) { margin-block-start:2.25rem }
+}
+@media (forced-colors:active) {
+  .log-ribbon, .log-field > svg, .log-mark, .log-chat::after, .log-storage::after { display:none }
+  .log-index a, .log-source { text-decoration:underline }
+}

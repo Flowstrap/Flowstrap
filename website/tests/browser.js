@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { preview } from 'vite';
 import { chromium } from 'playwright-core';
+import { history } from '../src/locales/changelog.js';
+import { seeds } from '../src/seeds.js';
 
 const server = await preview({preview:{host:'127.0.0.1',port:0,open:false}});
 const origin = `http://127.0.0.1:${server.httpServer.address().port}`;
@@ -9,6 +11,9 @@ const output = 'test-results';
 await mkdir(output,{recursive:true});
 let browser;
 const errors = [];
+const changelogPaths = ['/changelog/', '/en/changelog/'];
+const paths = ['/','/en/','/download/','/en/download/',...changelogPaths];
+const entryId = ({version,run}) => run ? `daily-${version.split('#').at(-1)}` : `v${version}`;
 const fixtures = {
   unpublished: {status:'unpublished'},
   missing: {status:'missing',tag:'v1.2.3',page:'https://github.com/Flowstrap/Flowstrap/releases/tag/v1.2.3'},
@@ -47,7 +52,7 @@ async function checkLayout(page) {
   const issues=await page.evaluate(()=>{
     const issues=[];
     if (document.documentElement.scrollWidth>innerWidth) issues.push('horizontal overflow');
-    for (const el of document.querySelectorAll('.nav-wrap,.pane,.compact,.rail,.segments,.colors, .window .stats>div,.join-frame,.mods-frame,.integration-frame,.release,.actions,.intro,.feature-copy,summary,.hash,footer')) {
+    for (const el of document.querySelectorAll('.nav-wrap,.pane,.compact,.rail,.segments,.colors, .window .stats>div,.join-frame,.mods-frame,.integration-frame,.release,.actions,.intro,.feature-copy,summary,.hash,footer,.changelog,.log-entry')) {
       if(!el.offsetWidth)continue;
       if (el.scrollWidth>el.clientWidth+1 || el.scrollHeight>el.clientHeight+1) issues.push(`${el.className}: ${el.scrollWidth}/${el.clientWidth} ${el.scrollHeight}/${el.clientHeight}`);
     }
@@ -60,7 +65,7 @@ async function checkLayout(page) {
   });
   assert.deepEqual(issues,[],`${width} ${page.url()}: ${issues.join(', ')}`);
 }
-async function checkTheme(page, seed, mode) {
+async function checkTheme(page, seed, mode, {requireShots=true}={}) {
   const dir = '/screenshots/' + seed.slice(1).toLowerCase() + '-' + mode + '/';
   const result = await page.evaluate(async () => {
     const app = document.querySelector('#preview-theme');
@@ -83,9 +88,38 @@ async function checkTheme(page, seed, mode) {
   });
   assert.equal(result.favicon,dir+'icon.svg');
   assert.ok(result.logos.length>=2 && result.logos.every(url=>url.includes(result.favicon)), 'all logos must match the favicon');
-  assert.ok(result.shots.length>0 && result.shots.every(url=>url.includes(dir)), 'all component screenshots must match the active palette');
+  if(requireShots) assert.ok(result.shots.length>0, 'expected component screenshots');
+  assert.ok(result.shots.every(url=>url.includes(dir)), 'all component screenshots must match the active palette');
   if(result.launch) assert.equal(result.checked,seed);
   return result;
+}
+async function checkChangelog(page,path,mode) {
+  const log = page.locator('.changelog');
+  assert.ok(await log.isVisible(),path);
+  assert.equal(await page.locator(`#navigation a[href="${path}"]`).getAttribute('aria-current'),'page');
+  assert.equal(await page.locator('html').getAttribute('data-mode'),mode);
+  await checkTheme(page,seeds[0],mode,{requireShots:false});
+  const entries = await log.locator('.log-entry').evaluateAll(nodes=>nodes.map(el=>({
+    id:el.id, heading:el.querySelector('h2')?.textContent.trim(),
+    time:el.querySelector('time')?.textContent.trim(), source:el.querySelector('a.log-source')?.href,
+  })));
+  assert.deepEqual(entries.map(entry=>entry.id).sort(),history.map(entryId).sort(),path);
+  for(const entry of entries) {
+    assert.ok(entry.heading && entry.time,`${path}#${entry.id}: missing heading or date`);
+    assert.equal(new URL(entry.source).origin,'https://github.com',entry.id);
+  }
+  assert.ok(await log.locator('a[download][href]:not([href=""])').count(),`${path}: missing image download`);
+}
+async function checkLogLink(page,path,id) {
+  await page.waitForURL(origin+path+'#'+id);
+  await page.waitForSelector('.theme-toggle');
+  await page.waitForFunction(id=>{
+    const target=document.querySelector('.changelog .log-entry:target');
+    if(target?.id!==id || document.querySelector('#language').hash!==location.hash) return false;
+    const rect=target.getBoundingClientRect();
+    return rect.top<innerHeight && rect.bottom>0;
+  },id);
+  assert.equal(await page.locator(`#navigation a[href="${path}"]`).getAttribute('aria-current'),'page');
 }
 async function audit(page) {
   if(!await page.evaluate(()=>Boolean(window.axe))) await page.addScriptTag({path:'node_modules/axe-core/axe.min.js'});
@@ -101,21 +135,46 @@ async function screenshot(page,name,fullPage=false) {
 try {
   browser=await chromium.launch(process.env.CHROME_BIN?{executablePath:process.env.CHROME_BIN}:{channel:'chrome'});
   for(const [w,h] of [[1920,1080],[1440,940],[1280,830],[1024,820],[960,970],[768,1024],[390,844],[360,800],[320,720]]) {
-    const page=await create(w,h,w===1280||w===360?'dark':'light');
-    for (const path of ['/','/en/','/download/','/en/download/']) {
+    const mode=w===1280||w===360?'dark':'light';
+    const page=await create(w,h,mode);
+    for (const path of paths) {
       await open(page,path);
       assert.equal(await page.locator('html').getAttribute('lang'),path.startsWith('/en/')?'en':'zh-CN');
       assert.equal(await page.locator('h1').count(),1);
+      if(changelogPaths.includes(path)) await checkChangelog(page,path,mode);
       await checkLayout(page);
       if(w===1440||w===360) await audit(page);
       if([1440,1280,390].includes(w) && !path.includes('en/')) {
-        const file = (path==='/'?'home':'download')+'-'+w;
+        const file = (path.slice(1,-1)||'home')+'-'+w;
         await screenshot(page,file);
         if(w!==1280)await screenshot(page,file+'-full',true);
       }
     }
     await page.close();
-    console.log(`${w}px: 4 layouts OK`);
+    console.log(`${w}px: ${paths.length} layouts OK`);
+  }
+  {
+    const page=await create(390,844);
+    const [zh,en]=changelogPaths;
+    await open(page,'/download/');
+    await page.click('.menu-trigger');
+    await page.locator(`#navigation a[href="${zh}"]`).click();
+    await page.waitForURL(origin+zh);
+    await page.waitForSelector('.theme-toggle');
+    assert.equal(await page.isVisible('#navigation'),false);
+    for(const [from,to,entry] of [[zh,en,history.find(item=>!item.run)],[en,zh,history.find(item=>item.run)]]) {
+      const id=entryId(entry);
+      await page.locator(`.changelog .log-index a[href="#${id}"]`).click();
+      await checkLogLink(page,from,id);
+      await page.click('#language');
+      await checkLogLink(page,to,id);
+      await page.click('.menu-trigger');
+      await page.locator(`#navigation a[href="${to}"][aria-current="page"]`).waitFor();
+      await page.keyboard.press('Escape');
+      await page.locator('#navigation').waitFor({state:'hidden'});
+    }
+    await page.close();
+    console.log('Mobile changelog menu, release and daily anchors across languages OK');
   }
   {
     const page=await create(1366,900);

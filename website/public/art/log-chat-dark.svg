@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 224">
+<!-- M3E soft-boom: MIT License
+
+Copyright (c) 2025–2026 matraic
+Contact: matraic@yahoo.com
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+ -->
+<g transform="translate(150 114)">
+<g transform="translate(-34 -32) rotate(-10)">
+<path fill="#C5C8FF" d="M-53 -55H53C85 -55 104 -35 104 -4V5C104 35 84 54 54 54H-17L-58 78C-65 82 -69 78 -68 70L-64 52C-88 47 -104 28 -104 4V-5C-104 -36 -83 -55 -53 -55Z"/>
+<circle cx="-37" cy="0" r="10.5" fill="#272D72"/>
+<circle cx="0" cy="0" r="10.5" fill="#272D72"/>
+<circle cx="37" cy="0" r="10.5" fill="#272D72"/>
+</g>
+<g transform="translate(53 29) rotate(10)">
+<path fill="#007D91" d="M-34 -46H34A46 46 0 0 1 49 43 L56 65Q59 75 49 69 L13 46H-34A46 46 0 0 1 -34 -46Z"/>
+<path fill="#F0FBFF" d="M-40 1Q-44 -2 -39 -6L-12 -29Q-7 -32 -7 -25V-13Q34 -14 40 22C41 29 38 29 34 25Q21 9 -7 10V23 Q-7 29 -12 26Z"/>
+</g>
+<path fill="#9AA0EC" d="M111.4357 -80.2795C119.635 -100.3196 105.8446 -103.0002 105.9399 -81.3477C105.8446 -103.0002 92.0779 -100.2004 100.4514 -80.2314C92.0779 -100.2004 80.4324 -92.3454 95.8106 -77.1011C80.4324 -92.3454 72.6794 -80.63 92.72 -72.433C72.6799 -80.6324 69.9993 -66.8421 91.6518 -66.9374C69.9993 -66.8421 72.8021 -53.0773 92.7686 -61.4513C72.8021 -53.0773 80.657 -41.4318 95.8989 -56.8105C80.655 -41.4348 92.3705 -33.6819 100.567 -53.7199C92.3676 -33.6799 106.1579 -30.9994 106.0626 -52.6517C106.1579 -30.9994 119.9227 -33.8019 111.5486 -53.7685C119.9227 -33.8019 131.5682 -41.657 116.1895 -56.8988C131.5652 -41.6549 139.3181 -53.3704 119.2801 -61.567C139.3201 -53.3675 142.0006 -67.1579 120.3483 -67.0626C142.0006 -67.1579 139.1981 -80.9226 119.2315 -72.5486C139.1981 -80.9226 131.3429 -92.5681 116.1012 -77.1894C131.3451 -92.5651 119.6296 -100.3181 111.433 -80.28L111.4357 -80.2795Z"/>
+</g>
+</svg>

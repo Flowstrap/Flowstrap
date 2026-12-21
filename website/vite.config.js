@@ -21,14 +21,19 @@ export default defineConfig(({ mode }) => {
       transformIndexHtml: {
         order: 'pre',
         handler(html) {
-          const entry = html.match(/<!-- page:(zh|en):(home|download) -->/);
+          const entry = html.match(/<!-- page:(zh|en):(home|download|changelog) -->/);
           return entry ? renderPage(entry[1], entry[2], origin ? new URL(origin).origin : '') : html;
         },
       },
     }],
     build: {
       target: 'es2022',
-      rollupOptions: {input: ['index.html', 'download/index.html', 'en/index.html', 'en/download/index.html']},
+      rollupOptions: {
+        input: [
+          'index.html', 'download/index.html', 'changelog/index.html',
+          'en/index.html', 'en/download/index.html', 'en/changelog/index.html',
+        ],
+      },
     },
   };
 });

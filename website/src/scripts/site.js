@@ -110,8 +110,9 @@ menu.addEventListener('click', event => {
 function syncHash() {
   const language = $('#language');
   language.hash = location.hash;
-  for (const a of menu.querySelectorAll('a')) {
-    if (location.hash && a.hash === location.hash) a.setAttribute('aria-current','location');
+  for (const a of document.querySelectorAll('#navigation a, .log-index a[href^="#"]')) {
+    if (!a.hash || a.origin !== location.origin || a.pathname !== location.pathname) continue;
+    if (a.hash === location.hash) a.setAttribute('aria-current','location');
     else a.removeAttribute('aria-current');
   }
 }

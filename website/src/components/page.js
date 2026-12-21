@@ -1,4 +1,5 @@
 import { seeds } from '../seeds.js';
+import { changelogPage } from './changelog.js';
 import { icon } from './icons.js';
 import { logo, preview, recentGame, tide } from './preview.js';
 import { zh } from '../locales/zh.js';
@@ -12,6 +13,8 @@ const discussions = `${repo}/discussions`;
 const pulls = `${repo}/pulls`;
 const hrefs = { zh: '/', en: '/en/' };
 const link = (url, label, cls = '') => `<a href="${url}" class="${cls}">${label}${icon('external')}</a>`;
+const currentPage = (page, target) => page === target ? ' aria-current="page"' : '';
+const changelogNavLink = (home, t, page) => `<a href="${home}changelog/"${currentPage(page, 'changelog')}>${t.changelog}</a>`;
 const downloadLink = (home, t) => `<a class="button primary" href="${home}download/">${icon('windows')}${t.get}</a>`;
 const brand = home => `<a class="wordmark" href="${home}">${logo()}Flowstrap</a>`;
 const shot = (id, label = '') => `<span class="shot shot-${id}" ${label ? `role="img" aria-label="${label}"` : 'aria-hidden="true"'}></span>`;
@@ -27,7 +30,7 @@ function inline(text, t, home) {
   return text.replace(/\{(\w+)\}/g, (_, key) => values[key]);
 }
 
-function header(t, home, alternate, isDownload) {
+function header(t, home, alternate, page) {
   return `<a class="skip" href="#content">${t.skip}</a>
     <header class="top"><div class="nav-wrap">
       <div class="identity">${brand(home)}<a class="version" hidden href="${releases}"></a></div>
@@ -35,20 +38,24 @@ function header(t, home, alternate, isDownload) {
         <button class="tool menu-trigger" type="button" popovertarget="navigation" aria-controls="navigation" aria-label="${t.menu}">${icon('menu')}</button>
         <ul id="navigation" popover="auto">
           <li><a href="${home}#features">${t.features}</a></li><li><a href="${home}#faq">${t.faq}</a></li>
+          <li>${changelogNavLink(home,t,page)}</li>
           <li>${link(guide,t.guide)}</li><li>${link(repo,'GitHub')}</li>
-          <li class="mobile-download"><a href="${home}download/">${t.download}${icon('download')}</a></li>
+          <li class="mobile-download"><a href="${home}download/"${currentPage(page, 'download')}>${t.download}${icon('download')}</a></li>
         </ul>
       </nav>
       <div class="nav-tools"><a id="language" class="tool" aria-label="${t.other}" href="${alternate}" hreflang="${t===zh?'en':'zh-CN'}">${icon('globe')}<span>${t.short}</span></a>
         <button class="tool theme-toggle" type="button" hidden><span class="light-only">${icon('moon')}<span class="sr">${t.toDark}</span></span><span class="dark-only">${icon('sun')}<span class="sr">${t.toLight}</span></span></button>
-        <a class="button primary nav-download" href="${home}download/" ${isDownload?'aria-current="page"':''}>${icon('download')}${t.download}</a>
+        <a class="button primary nav-download" href="${home}download/"${currentPage(page, 'download')}>${icon('download')}${t.download}</a>
       </div>
     </div></header>`;
 }
 
-function footer(t, home) {
+function footer(t, home, page) {
   return `<footer><div class="wrap">
-    <div class="foot-row">${brand(home)}<nav aria-label="${t.footer}">${link(repo,'GitHub')}${link(guide,t.guide)}${link(discussions,t.discussionsLabel)}${link(issues,t.report)}${link(releases,t.versions)}${link(`${repo}#许可`,t.license)}</nav></div>
+    <div class="foot-row">${brand(home)}<nav aria-label="${t.footer}">
+      ${link(repo,'GitHub')}${link(guide,t.guide)}${link(discussions,t.discussionsLabel)}${link(issues,t.report)}
+      ${changelogNavLink(home,t,page)}${link(releases,t.versions)}${link(`${repo}#许可`,t.license)}
+    </nav></div>
     <div class="smallprint"><span>© ${new Date().getUTCFullYear()} Flowstrap</span><span>${t.disclaimer}</span></div>
   </div></footer>`;
 }
@@ -131,7 +138,7 @@ function releaseBlock(d, preview = false) {
   </section>`;
 }
 
-function downloadPage(t) {
+function downloadPage(t, home) {
   const d = t.downloads;
   return `<section class="download-hero wrap"><div class="release">
       <h1 id="content" tabindex="-1">${d.title}</h1>
@@ -141,6 +148,7 @@ function downloadPage(t) {
         ${releaseBlock(d,true)}
       </div>
       <noscript><style>#release-panel{display:none}</style><a class="text-link" href="${releases}">${d.offline}</a></noscript>
+      <a class="text-link" href="${home}changelog/">${t.changelog}</a>
     </div>
     <div class="setup-illustration">${tide()}${shot('installer',d.installerAlt)}</div></section>
     <section class="install wrap"><h2>${d.instructions}</h2>
@@ -151,8 +159,13 @@ function downloadPage(t) {
 
 export function renderPage(language, page, origin) {
   const t = language==='zh' ? zh : en;
-  const download = page==='download', home=hrefs[language], slug=download?'download/':'';
-  const title=download?t.downloadTitle:t.homeTitle, description=download?t.downloadDescription:t.description;
+  const home = hrefs[language];
+  const slug = page === 'home' ? '' : `${page}/`;
+  const { title, description, render } = {
+    home: { title: t.homeTitle, description: t.description, render: () => landing(t, home) },
+    download: { title: t.downloadTitle, description: t.downloadDescription, render: () => downloadPage(t, home) },
+    changelog: { title: t.changelogTitle, description: t.changelogDescription, render: () => changelogPage(language) },
+  }[page];
   const other=language==='zh'?'en':'zh', alternate=hrefs[other]+slug;
   const url=origin+home+slug;
   return `<!doctype html>
@@ -188,12 +201,13 @@ export function renderPage(language, page, origin) {
   <link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
   ${language==='zh'?'<link rel="preload" href="/fonts/notosanssc.woff2" as="font" type="font/woff2" crossorigin>':''}
   <link rel="stylesheet" href="/src/styles/main.css">
+  ${page === 'changelog' ? '<link rel="stylesheet" href="/src/styles/changelog.css">' : ''}
   <script type="module" src="/src/scripts/site.js"></script>
 </head>
 <body>
-  ${header(t,home,alternate,download)}
-  <main>${download?downloadPage(t):landing(t,home)}</main>
-  ${footer(t,home)}
-  ${download?`<script type="application/json" id="messages">${JSON.stringify(t.downloads)}</script>`:''}
+  ${header(t,home,alternate,page)}
+  <main>${render()}</main>
+  ${footer(t,home,page)}
+  ${page === 'download' ? `<script type="application/json" id="messages">${JSON.stringify(t.downloads)}</script>` : ''}
 </body></html>`;
 }

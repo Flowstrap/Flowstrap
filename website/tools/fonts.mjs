@@ -2,7 +2,7 @@
 import { readFile,writeFile } from 'node:fs/promises';
 import subset from 'subset-font';
 
-const files = ['locales/zh','locales/en','components/page','components/preview'];
+const files = ['locales/zh','locales/en','locales/changelog','components/page','components/preview','components/changelog'];
 const copy = (await Promise.all(files.map(s=>readFile(`src/${s}.js`, 'utf8')))).join('');
 const latin = Array.from({length:224},(_,i)=>String.fromCharCode(i+32)).join('')+'…·—–“”€‘’→';
 const chinese = [...new Set(copy.replace(/[\x00-\xff]/g,''))].join('')+'年月日';
