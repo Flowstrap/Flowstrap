@@ -19,6 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
+      release_id: ${{ steps.release.outputs.id }}
+      release_sha: ${{ steps.release.outputs.sha }}
       tag_name: ${{ steps.release.outputs.tag_name }}
       version: ${{ steps.release.outputs.version }}
     steps:
@@ -36,10 +38,19 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Release Please creates the tag now, but keeps the release in draft
+      # until the installer, checksums and themed notes can go live together.
       - name: Checkout release tag
         uses: actions/checkout@v4
         with:
-          ref: ${{ needs.release-please.outputs.tag_name }}
+          ref: refs/tags/${{ needs.release-please.outputs.tag_name }}
+          persist-credentials: false
+
+      - name: Verify release tag points to the release commit
+        env:
+          RELEASE_SHA: ${{ needs.release-please.outputs.release_sha }}
+        run: |
+          if ((git rev-parse HEAD) -cne $env:RELEASE_SHA) { throw "Release tag mismatch" }
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -78,30 +89,15 @@ jobs:
           }
           $lines | Set-Content -Path "$dir/SHA256SUMS.txt" -Encoding utf8
 
-      - name: Upload installer assets to GitHub Release
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.release-please.outputs.tag_name }}
-          VERSION: ${{ needs.release-please.outputs.version }}
-        run: |
-          $dir = "src-tauri/target/release/bundle/nsis"
-          $assets = @(Get-ChildItem -Path $dir -Filter "*.exe" | ForEach-Object { $_.FullName })
-          $assets += (Resolve-Path "$dir/SHA256SUMS.txt").Path
-          gh release upload $env:TAG @assets --clobber
-          if ($LASTEXITCODE -ne 0) { throw "Installer upload failed" }
-          if ($env:VERSION -match '^0\.' -or $env:VERSION -match '-') {
-            gh release edit $env:TAG --prerelease
-          }
-
       - name: Render light and dark update banners
         env:
           VERSION: ${{ needs.release-please.outputs.version }}
         run: node scripts/generate-release-banner.mjs --changelog --to "$env:VERSION" --pack release-art
 
-      - name: Attach update artwork and preserve release notes
+      - name: Upload and verify assets, then publish with themed release notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.release-please.outputs.release_id }}
           TAG: ${{ needs.release-please.outputs.tag_name }}
           VERSION: ${{ needs.release-please.outputs.version }}
         run: node scripts/publish-release-banner.mjs
