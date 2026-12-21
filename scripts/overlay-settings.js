@@ -6,12 +6,14 @@ import { getTimeColor } from './time-palette.js';
 
 export const overlayDefaults = {
   enabled: true, shortcut: 'Alt+F', saveShortcut: 'Alt+Shift+S', autoReplay: true, monitorFallback: false,
+  showcase: false, thirdPartyOverlay: false,
   chatEnabled: true, chatShortcut: 'Alt+J', chatX: 100, chatY: 100, chatOpacity: 85, chatLines: 5, chatAvatars: true,
   hud: true, hudRegion: true, hudPerformance: true, hudClock: true, hudCapture: true, hudOpacity: 90, hudCompact: false,
 };
 const $ = id => document.getElementById(id);
 const switches = {
   swOverlay: 'enabled', swAutoReplay: 'autoReplay', swOverlayHud: 'hud', swMonitorFallback: 'monitorFallback',
+  swShowcase: 'showcase', swThirdPartyOverlay: 'thirdPartyOverlay',
   chatEnabled: 'chatEnabled', chatAvatars: 'chatAvatars',
   hudRegion: 'hudRegion', hudPerformance: 'hudPerformance', hudClock: 'hudClock', hudCapture: 'hudCapture',
 };
@@ -80,7 +82,11 @@ function keyName(e) {
 }
 
 export function createOverlaySettings({ desktop, state, dirty, error, rejoin, rpc }) {
-  let editing, lastSent, selectSize, selectLines, scheduled;
+  let editing, lastSent, selectSize, selectLines, scheduled, recordingActive = false, capturingDisplay = false;
+  function syncCaptureSwitches(prefs) {
+    $('swShowcase').disabled = !prefs.enabled || recordingActive;
+    $('swThirdPartyOverlay').disabled = !prefs.enabled || (recordingActive && capturingDisplay);
+  }
   function change(field, value) {
     state().overlay[field] = value;
     dirty();
@@ -91,6 +97,12 @@ export function createOverlaySettings({ desktop, state, dirty, error, rejoin, rp
     const prefs = model.overlay;
     for (const [id, field] of Object.entries(switches)) $(id).checked = prefs[field];
     $('swOverlayHud').disabled = $('chatEnabled').disabled = !prefs.enabled;
+    syncCaptureSwitches(prefs);
+    const windowOnly = prefs.showcase || prefs.thirdPartyOverlay;
+    $('swMonitorFallback').disabled = !prefs.enabled || windowOnly;
+    $('swMonitorFallback').checked = !windowOnly && prefs.monitorFallback;
+    $('fallbackHelp').textContent = windowOnly ? '展示模式下仅采集游戏窗口，保留原设置。' :
+      '录制和自动回放都适用。可能录到通知或其他窗口，切出游戏时停止显示器采集。';
     $('rbChatState').hidden = !prefs.enabled || !prefs.chatEnabled;
     for (const control of $('chatSettings').querySelectorAll('button, m3e-button, m3e-slider, #chatAvatars')) {
       control.disabled = !prefs.enabled || !prefs.chatEnabled;
@@ -195,10 +207,13 @@ export function createOverlaySettings({ desktop, state, dirty, error, rejoin, rp
       void invoke('overlay_action', { action: 'stop' }).catch(e => error(String(e)));
     });
     await listen('flowstrap:capture', e => {
-      const { recording, replay, monitor, message, encoder, pending, saving } = e.payload;
-      $('stopCapture').hidden = !(recording || replay);
-      const text = pending ? '正在准备采集…' : recording || replay ?
-        [monitor ? '显示器' : '游戏窗口', encoder, recording && '录制中', saving ? '正在保存回放…' : replay && '自动缓冲中'].filter(Boolean).join(' · ') :
+      const { recording, replay, monitor, message, encoder, pending, saving, nvidia, showcase } = e.payload;
+      recordingActive = !!recording;
+      capturingDisplay = !!monitor;
+      syncCaptureSwitches(state().overlay);
+      $('stopCapture').hidden = nvidia || !(recording || replay);
+      const text = nvidia ? 'NVIDIA App 正在录制，Flowstrap 录制与回放已停用' : pending ? '正在准备采集…' : recording || replay ?
+        [monitor ? '显示器' : showcase ? '游戏窗口与叠加层' : '游戏窗口', encoder, recording && '录制中', saving ? '正在保存回放…' : replay && '自动缓冲中'].filter(Boolean).join(' · ') :
         message || '';
       if ($('captureInfo').textContent !== text) $('captureInfo').textContent = text;
     });

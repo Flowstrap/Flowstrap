@@ -1,7 +1,9 @@
 //! One producer shared by continuous recording and the in-memory replay ring.
 //! Only a confirmed Player window can start capture. Saving never starts it.
 mod ffmpeg;
+pub(super) mod nvidia;
 mod ring;
+pub(super) mod showcase;
 use super::{
     audio,
     native::{self, Player},
@@ -32,6 +34,8 @@ pub(super) struct Status {
     pub replay: bool,
     pub saving: bool,
     pub monitor: bool,
+    pub nvidia: bool,
+    pub showcase: bool,
     pub seconds: u8,
     #[serde(skip)]
     pub display: usize,
@@ -148,10 +152,15 @@ impl ReplayGate {
 struct Session {
     worker: Option<Worker>,
     gate: ReplayGate,
+    watching: Option<Player>,
+    checking: bool,
+    interrupted: bool,
 }
 #[derive(Default)]
 pub(super) struct Recorder {
     session: Mutex<Session>,
+    nvidia: AtomicBool,
+    pub(super) pill: Mutex<Option<showcase::Pill>>,
     status: Mutex<Status>,
     media_lock: Mutex<()>,
 }
@@ -159,13 +168,49 @@ impl Recorder {
     pub fn status_for(&self, player: Option<Player>) -> Status {
         let status = self.status();
         if status.player.is_some() && status.player != player {
-            Status::default()
+            Status {
+                nvidia: status.nvidia,
+                ..Default::default()
+            }
         } else {
             status
         }
     }
     pub fn status(&self) -> Status {
-        lock(&self.status).clone()
+        let mut status = lock(&self.status).clone();
+        status.nvidia = self.nvidia.load(Ordering::Acquire);
+        status
+    }
+    pub fn interrupted(&self) -> bool {
+        lock(&self.session).interrupted
+    }
+    fn nvidia_changed(&self, app: &AppHandle, player: Option<Player>, recording: bool) {
+        {
+            // Serialize with command and auto-replay claims. Signal the worker's
+            // normal finalization path; never kill a muxer or lose a saved clip.
+            let mut session = lock(&self.session);
+            if session.watching != player
+                || (!session.checking && self.nvidia.load(Ordering::Acquire) == recording)
+            {
+                return;
+            }
+            session.checking = false;
+            self.nvidia.store(recording, Ordering::Release);
+            if recording {
+                session.interrupted = lock(&self.status).recording;
+                if let Some(w) = &session.worker {
+                    w.stop();
+                }
+                session.gate.attempted = None;
+            }
+        }
+        self.publish(app);
+    }
+    fn publish(&self, app: &AppHandle) {
+        let status = self.status();
+        let _ = app.emit_to("overlay", "flowstrap:capture", &status);
+        let _ = app.emit_to("main", "flowstrap:capture", &status);
+        native::notify(app, native::UPDATE);
     }
     pub fn stop(&self) {
         let mut session = lock(&self.session);
@@ -199,6 +244,9 @@ impl Recorder {
         let target = target.filter(|_| prefs.enabled);
         let desired = target.filter(|_| prefs.auto_replay);
         session.gate.reconcile(desired, foreground);
+        if self.nvidia.load(Ordering::Acquire) || (session.checking && target.is_some()) {
+            return;
+        }
         let replay = desired.is_some() && session.gate.paused != desired;
         if let Some(active) = &mut session.worker {
             if active.stop.load(Ordering::Acquire) {
@@ -206,10 +254,11 @@ impl Recorder {
             }
             let status = lock(&self.status);
             if Some(active.player) != target
+                || (!status.recording && status.showcase != prefs.showcase)
                 || (!replay && !status.recording && active.replay)
                 || (status.monitor
                     && (!foreground
-                        || !prefs.monitor_fallback
+                        || !prefs.allow_monitor()
                         || !active.player.fullscreen()
                         || active.player.monitor() != status.display))
             {
@@ -225,13 +274,7 @@ impl Recorder {
         }
         if let Some(player) = desired.filter(|_| foreground) {
             if session.gate.claim(player) {
-                session.worker = Some(Self::start(
-                    app,
-                    player,
-                    false,
-                    true,
-                    prefs.monitor_fallback,
-                ));
+                session.worker = Some(Self::start(app, player, false, true, prefs));
             }
         }
     }
@@ -243,6 +286,12 @@ impl Recorder {
         prefs: &Preferences,
     ) -> Result<(), String> {
         let mut session = lock(&self.session);
+        if session.checking {
+            return Err("正在检查录制状态，请稍后再试".into());
+        }
+        if self.nvidia.load(Ordering::Acquire) {
+            return Err("NVIDIA App 正在录制，Flowstrap 录制与回放已停用".into());
+        }
         let msg = match action {
             "record" => Message::Record,
             "save" => Message::Save,
@@ -270,13 +319,7 @@ impl Recorder {
             return Err("当前没有可保存的回放".into());
         }
         let replay = prefs.auto_replay && session.gate.paused != Some(player);
-        session.worker = Some(Self::start(
-            app,
-            player,
-            true,
-            replay,
-            prefs.monitor_fallback,
-        ));
+        session.worker = Some(Self::start(app, player, true, replay, prefs));
         Ok(())
     }
     fn start(
@@ -284,13 +327,17 @@ impl Recorder {
         player: Player,
         recording: bool,
         replay: bool,
-        fallback: bool,
+        prefs: &Preferences,
     ) -> Worker {
+        // A display source cannot isolate a visible public overlay. Never
+        // silently widen the capture area to implement either sharing option.
+        let fallback = prefs.allow_monitor();
         let (tx, rx) = mpsc::sync_channel(64);
         let stop = Arc::new(AtomicBool::new(false));
         let status = Status {
             recording,
             player: Some(player),
+            showcase: prefs.showcase,
             replay,
             pending: true,
             ..Default::default()
@@ -368,14 +415,16 @@ struct Runner {
 }
 impl Status {
     fn report(&self, app: &AppHandle) {
-        *lock(&app.state::<Overlay>().capture.status) = self.clone();
-        let _ = app.emit_to("overlay", "flowstrap:capture", self);
-        let _ = app.emit_to("main", "flowstrap:capture", self);
-        native::notify(app, native::UPDATE);
+        let state = app.state::<Overlay>();
+        *lock(&state.capture.status) = self.clone();
+        state.capture.publish(app);
     }
 }
 impl Runner {
     fn begin_recording(&mut self, recording: &mut Option<ffmpeg::Mp4>) -> Result<(), String> {
+        if self.stop.load(Ordering::Acquire) {
+            return Ok(());
+        }
         *recording = Some(ffmpeg::Mp4::open(&self.exe, &self.dir, "record")?);
         self.status.started = Some(Instant::now());
         self.status.message.clear();
@@ -395,7 +444,13 @@ impl Runner {
     ) -> Result<Option<PathBuf>, String> {
         let elapsed = self.status.started.take().map(|t| t.elapsed().as_secs());
         let result = finish(recording, stream);
-        if let Some(seconds) = elapsed {
+        let disabled = self
+            .app
+            .state::<Overlay>()
+            .capture
+            .nvidia
+            .load(Ordering::Acquire);
+        if let Some(seconds) = elapsed.filter(|_| !disabled || result.is_err()) {
             push(
                 &self.app,
                 Some(self.player),
@@ -452,6 +507,7 @@ impl Runner {
                 &self.exe,
                 self.player,
                 self.status.display,
+                self.status.showcase.then_some(&self.app),
                 codec,
                 self.tx.clone(),
                 attempt,
@@ -741,7 +797,8 @@ mod tests {
         let mut record = Some(ffmpeg::Mp4::open(&exe, &dir, "test").unwrap());
         let mut ok = false;
         for (n, (name, codec)) in ffmpeg::ENCODERS.iter().enumerate() {
-            let _encoder = ffmpeg::Encoder::spawn(&exe, player, 0, codec, tx.clone(), n).unwrap();
+            let _encoder =
+                ffmpeg::Encoder::spawn(&exe, player, 0, None, codec, tx.clone(), n).unwrap();
             let now = Instant::now();
             while now.elapsed().as_secs() < duration {
                 match rx.recv_timeout(Duration::from_secs(7)).unwrap() {

@@ -41,6 +41,8 @@ pub(crate) struct Preferences {
     hud_opacity: u8,
     hud_compact: bool,
     monitor_fallback: bool,
+    showcase: bool,
+    third_party_overlay: bool,
     chat_enabled: bool,
     chat_shortcut: String,
     chat_x: u8,
@@ -64,6 +66,8 @@ impl Default for Preferences {
             hud_opacity: 90,
             hud_compact: false,
             monitor_fallback: false,
+            showcase: false,
+            third_party_overlay: false,
             chat_enabled: true,
             chat_shortcut: "Alt+J".into(),
             chat_x: 100,
@@ -109,6 +113,10 @@ fn chord(text: &str) -> Result<(u32, u32), String> {
     Ok((bits, vk))
 }
 impl Preferences {
+    #[cfg(windows)]
+    fn allow_monitor(&self) -> bool {
+        self.monitor_fallback && !self.showcase && !self.third_party_overlay
+    }
     // Old configurations may have already assigned Alt+J to the menu or replay.
     pub(crate) fn assign_chat_shortcut(&mut self) {
         for candidate in ["Alt+J", "Alt+Shift+J", "Ctrl+Alt+J"] {
@@ -670,6 +678,23 @@ mod tests {
         assert!(!room.matches(Some(job), &[42]));
         assert!(json!(room).get("pid").is_none());
     }
+    #[cfg(windows)]
+    #[test]
+    fn neither_showcase_switch_authorizes_monitor_capture() {
+        for (showcase, third_party_overlay) in
+            [(true, false), (false, true), (true, true), (false, false)]
+        {
+            let mut prefs = Preferences {
+                showcase,
+                third_party_overlay,
+                ..Preferences::default()
+            };
+            assert!(!prefs.allow_monitor());
+            prefs.monitor_fallback = true;
+            assert_eq!(prefs.allow_monitor(), !showcase && !third_party_overlay);
+        }
+    }
+
     #[test]
     fn chat_settings_migrate_without_taking_over_existing_shortcuts() {
         let old = crate::normalize_config(json!({"overlay":{
@@ -677,6 +702,16 @@ mod tests {
         }}))
         .unwrap();
         assert_eq!(old["overlay"]["chatShortcut"], "Ctrl+Alt+J");
+        assert_eq!(old["overlay"]["showcase"], false);
+        assert_eq!(old["overlay"]["thirdPartyOverlay"], false);
+        for (own, external) in [(true, false), (false, true), (true, true)] {
+            let prefs = crate::normalize_config(json!({"overlay":{
+                "showcase": own, "thirdPartyOverlay": external
+            }}))
+            .unwrap();
+            assert_eq!(prefs["overlay"]["showcase"], own);
+            assert_eq!(prefs["overlay"]["thirdPartyOverlay"], external);
+        }
         assert_eq!(old["overlay"]["chatX"], 100);
         assert_eq!(old["overlay"]["chatLines"], 5);
         assert_eq!(old["overlay"]["chatOpacity"], 85);

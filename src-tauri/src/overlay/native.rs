@@ -280,7 +280,7 @@ impl Drop for Hook {
 // update must not retry a contested chord or spam the user with notifications.
 #[derive(Default)]
 struct Keys {
-    desired: Option<(String, Option<String>, Option<String>)>,
+    desired: (Option<String>, Option<String>, Option<String>),
     menu: Option<String>,
     save: bool,
     reply: bool,
@@ -291,14 +291,20 @@ impl Keys {
             RegisterHotKey(null_mut(), id, mods | MOD_NOREPEAT, vk) != 0
         })
     }
-    fn sync(&mut self, app: &AppHandle, desired: Option<&Preferences>, replay: bool, chat: bool) {
-        let next = desired.map(|p| {
-            (
-                p.shortcut.clone(),
-                replay.then(|| p.save_shortcut.clone()),
-                chat.then(|| p.chat_shortcut.clone()),
-            )
-        });
+    fn sync(
+        &mut self,
+        app: &AppHandle,
+        desired: Option<&Preferences>,
+        replay: bool,
+        reply: Option<&str>,
+    ) {
+        // Reply stays registered while focus moves between Player and its editor.
+        // Never reserve the menu or replay chords while the streamer is typing.
+        let next = (
+            desired.map(|p| p.shortcut.clone()),
+            desired.filter(|_| replay).map(|p| p.save_shortcut.clone()),
+            reply.map(str::to_owned),
+        );
         if self.desired == next {
             return;
         }
@@ -313,7 +319,8 @@ impl Keys {
             }
             self.save = false;
         }
-        if self.reply {
+        let change_reply = self.desired.2 != next.2;
+        if change_reply && self.reply {
             unsafe {
                 UnregisterHotKey(null_mut(), REPLY);
             }
@@ -326,7 +333,7 @@ impl Keys {
                 self.menu = Some(p.shortcut.clone());
             } else if p.shortcut == "Alt+F"
                 && chord(&p.save_shortcut) != chord("Alt+Shift+F")
-                && (!chat || chord(&p.chat_shortcut) != chord("Alt+Shift+F"))
+                && (reply.is_none() || chord(&p.chat_shortcut) != chord("Alt+Shift+F"))
                 && Self::register(MENU, "Alt+Shift+F")
             {
                 self.menu = Some("Alt+Shift+F".into());
@@ -343,15 +350,16 @@ impl Keys {
                     ));
                 }
             }
-            if chat {
-                self.reply = Self::register(REPLY, &p.chat_shortcut);
-                if !self.reply {
-                    warning.push_str(&format!(
-                        "{} 已被占用，请更换回复弹幕快捷键。",
-                        p.chat_shortcut
-                    ));
-                }
+        }
+        if let Some(key) = reply {
+            if change_reply {
+                self.reply = Self::register(REPLY, key);
             }
+            if !self.reply {
+                warning.push_str(&format!("{key} 已被占用，请更换回复弹幕快捷键。"));
+            }
+        }
+        if desired.is_some() {
             let _ = app.emit_to("main", "flowstrap:hotkey-status", &warning);
             if !warning.is_empty() {
                 crate::toast(app, &warning);
@@ -417,6 +425,9 @@ pub(super) fn start(app: AppHandle) {
         let mut settle = 0;
         let watch = SetTimer(null_mut(), 0, WATCH_TICK_MS, None);
         let mut keys = Keys::default();
+        let mut notified_nvidia = false;
+        let mut sharing = false;
+        let mut nvidia = capture::nvidia::Watch::start(app.clone());
         let mut target = None;
         let mut hooks = Vec::new();
         let mut hud = hud::Hud::default();
@@ -495,6 +506,7 @@ pub(super) fn start(app: AppHandle) {
                 state.capture.stop();
                 hooks.clear();
                 target = game;
+                notified_nvidia = false;
                 {
                     let mut current = lock(&state.target);
                     lock(&state.notices).clear();
@@ -515,20 +527,53 @@ pub(super) fn start(app: AppHandle) {
             // interaction. Keep a window-only stream across Alt+Tab.
             let chat_foreground =
                 chat.owns(live) && target.is_some_and(|p| chat::is_reply(&app, p, live));
+            nvidia.sync(&state.capture, target.filter(|_| prefs.enabled));
             state
                 .capture
                 .sync(&app, target, bind || chat_foreground, &prefs);
             let status = state.capture.status_for(target);
-            let can_reply = prefs.chat_enabled
+            let share = prefs.enabled && prefs.third_party_overlay && !status.monitor;
+            if share != sharing {
+                sharing = share;
+                for label in ["overlay", "island"] {
+                    if let Some(window) = app.get_webview_window(label) {
+                        if let Ok(hwnd) = window.hwnd() {
+                            if !public_capture(hwnd.0, share) {
+                                crate::toast(&app, "无法更改叠加层的录制权限");
+                            }
+                        }
+                    }
+                }
+            }
+            if !status.nvidia || !prefs.enabled {
+                if notified_nvidia {
+                    lock(&state.notices)
+                        .retain(|n| !matches!(n, island::Notice::RecordingDisabled { .. }));
+                }
+                notified_nvidia = false;
+            } else if !notified_nvidia && target.is_some_and(|p| p.foreground(&app)) {
+                island::push(
+                    &app,
+                    target,
+                    island::Notice::RecordingDisabled {
+                        stopped: state.capture.interrupted(),
+                    },
+                );
+                notified_nvidia = true;
+            }
+            let can_reply = prefs.enabled
+                && prefs.chat_enabled
                 && !drawer.active()
                 && !in_menu
                 && chat.can_bind(&app, target)
-                && target.is_some_and(|p| p.window() == live && p.client_rect().is_some());
+                && target.is_some_and(|p| {
+                    (p.window() == live || chat_foreground) && p.client_rect().is_some()
+                });
             keys.sync(
                 &app,
                 (bind && !in_chat && !chat.owns(live)).then_some(&prefs),
-                status.replay,
-                can_reply,
+                status.replay && !status.nvidia,
+                can_reply.then_some(prefs.chat_shortcut.as_str()),
             );
             let toggle = msg.message == WM_HOTKEY
                 && msg.wParam == MENU as usize
@@ -585,7 +630,7 @@ pub(super) fn start(app: AppHandle) {
             island.sync(
                 &app,
                 target.filter(|_| prefs.enabled),
-                bind && !in_chat,
+                target.is_some_and(|p| live == p.window() || drawer.owns(live) || chat_foreground),
                 keys.menu.as_deref(),
                 matches!(
                     msg.message,
@@ -604,14 +649,29 @@ pub(super) fn start(app: AppHandle) {
         island.dismiss(&app);
         drawer.discard(&app);
         state.thread.store(0, Ordering::Release);
-        keys.sync(&app, None, false, false);
+        keys.sync(&app, None, false, None);
     });
+}
+
+// Display affinity is a system-wide property of our top-level windows. This
+// helper is only for public UI, never the independently protected chat HWND.
+pub(super) fn public_capture(hwnd: HWND, share: bool) -> bool {
+    let affinity = if share {
+        WDA_NONE
+    } else {
+        WDA_EXCLUDEFROMCAPTURE
+    };
+    let mut current = 0;
+    unsafe {
+        (GetWindowDisplayAffinity(hwnd, &mut current) != 0 && current == affinity)
+            || SetWindowDisplayAffinity(hwnd, affinity) != 0
+    }
 }
 
 pub(super) fn monitor_allowed(app: &AppHandle, player: Player) -> bool {
     let state = app.state::<Overlay>();
     let prefs = lock(&state.settings).prefs.clone();
-    prefs.enabled && prefs.monitor_fallback && player.fullscreen() && player.foreground(app)
+    prefs.enabled && prefs.allow_monitor() && player.fullscreen() && player.foreground(app)
 }
 
 #[cfg(test)]

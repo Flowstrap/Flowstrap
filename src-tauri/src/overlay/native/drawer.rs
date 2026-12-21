@@ -91,8 +91,11 @@ fn present(menu: WebviewWindow, player: Player, anchor: layout::Position) -> tau
             post(&app, DISMISSED, hwnd as usize);
             return;
         }
-        if SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) == 0 {
-            crate::toast(&app, "系统未能排除菜单窗口，录屏可能包含菜单");
+        if !public_capture(
+            hwnd,
+            lock(&state.settings).prefs.third_party_overlay && !state.capture.status().monitor,
+        ) {
+            crate::toast(&app, "无法设置菜单的录制权限");
         }
         if GetForegroundWindow() != player.window() {
             post(&app, DISMISSED, hwnd as usize);

@@ -30,6 +30,7 @@ pub(in crate::overlay) struct Access {
     epoch: u32,
     replying: bool,
     key_available: bool,
+    compact: [f64; 2],
 }
 
 fn protected(hwnd: HWND) -> bool {
@@ -48,7 +49,7 @@ fn supported() -> bool {
     unsafe { RtlGetVersion(&mut os) == 0 && os.dwBuildNumber >= 19041 }
 }
 
-pub(super) fn is_reply(app: &AppHandle, player: Player, fg: HWND) -> bool {
+pub(in crate::overlay) fn is_reply(app: &AppHandle, player: Player, fg: HWND) -> bool {
     let state = app.state::<Overlay>();
     let access = *lock(&state.chat_view);
     access.is_some_and(|a| {
@@ -100,6 +101,7 @@ pub(in crate::overlay) fn snapshot(window: &WebviewWindow) -> Option<Value> {
     let lines = state.chat.snapshot(view.owner.session, limit)?;
     Some(json!({
         "epoch": view.epoch, "replying": view.replying, "lines": lines,
+        "draftId": view.owner.session.to_string(), "compact": view.compact,
         "theme": &settings.theme, "avatars": p.chat_avatars, "opacity": p.chat_opacity,
         "shortcut": view.key_available.then_some(&p.chat_shortcut),
     }))
@@ -177,6 +179,9 @@ fn build(app: AppHandle) {
                 api.prevent_close();
                 post(&owner, LEAVE, id);
             }
+            // Clicking Player already moved focus; reconcile instead of requesting
+            // activation (which could steal it back from an unrelated application).
+            tauri::WindowEvent::Focused(false) => notify(&owner, UPDATE),
             tauri::WindowEvent::Destroyed => {
                 post(&owner, DESTROYED, id);
             }
@@ -248,10 +253,22 @@ unsafe fn hide(app: &AppHandle, hwnd: HWND) {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
     Sync,
-    Enter,
+    Toggle,
     Leave,
     Hide,
     Dispose,
+}
+
+impl Action {
+    // Only the hotkey may enter. A click on the game already moved focus, so
+    // a queued toggle or reconciliation must never pull it back into the editor.
+    fn replying(self, was_reply: bool, in_editor: bool, can_enter: bool) -> bool {
+        match self {
+            Self::Toggle => !was_reply && !in_editor && can_enter,
+            Self::Sync => was_reply && in_editor,
+            _ => false,
+        }
+    }
 }
 
 // All HWND changes are serialized on the GUI thread. Re-check the actual
@@ -290,9 +307,14 @@ fn present(app: &AppHandle, id: usize, owner: Owner, action: Action, key_availab
         }) else {
             return hide(&handle, hwnd);
         };
-        let entering =
-            action == Action::Enter && fg == player.window() && key_available && previous.is_some();
-        let replying = entering || (was_reply && fg == hwnd && action != Action::Leave);
+        let replying = action.replying(
+            was_reply,
+            fg == hwnd,
+            key_available
+                && fg == player.window()
+                && previous.is_some_and(|a| a.owner == owner && a.hwnd == id),
+        );
+        let entering = replying && !was_reply;
         let first = IsWindowVisible(hwnd) == 0;
         let changed = first || replying != was_reply || previous.is_none();
         let fail = || {
@@ -322,7 +344,16 @@ fn present(app: &AppHandle, id: usize, owner: Owner, action: Action, key_availab
         {
             return hide(&handle, hwnd);
         }
-        let r = bounds(client, GetDpiForWindow(player.window()), &prefs, replying);
+        // The transparent, click-through host never jumps between two sizes. Its
+        // WebView animates the panel inside it, using our exact DPI-rounded bounds.
+        let dpi = GetDpiForWindow(player.window());
+        let r = bounds(client, dpi, &prefs, true);
+        let read = bounds(client, dpi, &prefs, false);
+        let percent = 100. / f64::from(r.bottom - r.top);
+        let compact = [
+            f64::from(read.top - r.top) * percent,
+            f64::from(read.bottom - read.top) * percent,
+        ];
         let mut old = RECT::default();
         if changed
             || GetWindowRect(hwnd, &mut old) == 0
@@ -342,25 +373,33 @@ fn present(app: &AppHandle, id: usize, owner: Owner, action: Action, key_availab
                 return fail();
             }
         }
-        if entering {
-            if GetForegroundWindow() != player.window()
-                || (SetForegroundWindow(hwnd) == 0 && GetForegroundWindow() != hwnd)
-            {
-                hide(&handle, hwnd);
-                notify(&handle, UPDATE);
-                return;
-            }
-            let _ = window.as_ref().set_focus();
-        }
-        if changed || (!replying && previous.is_some_and(|a| a.key_available != key_available)) {
-            let epoch = NEXT_EPOCH.fetch_add(1, Ordering::Relaxed);
+        let refresh = changed
+            || previous.is_some_and(|a| a.key_available != key_available || a.compact != compact);
+        if refresh {
+            // Publish the protected owner before activation can fire the foreground
+            // event. IPC still requires actual foreground ownership in access().
+            let epoch = match previous {
+                Some(a) if !changed => a.epoch,
+                _ => NEXT_EPOCH.fetch_add(1, Ordering::Relaxed),
+            };
             *lock(&state.chat_view) = Some(Access {
                 owner,
                 hwnd: id,
                 epoch,
                 replying,
                 key_available,
+                compact,
             });
+            if entering {
+                if GetForegroundWindow() != player.window()
+                    || (SetForegroundWindow(hwnd) == 0 && GetForegroundWindow() != hwnd)
+                {
+                    hide(&handle, hwnd);
+                    notify(&handle, UPDATE);
+                    return;
+                }
+                let _ = window.as_ref().set_focus();
+            }
             if changed && !replying {
                 // The pump may only reserve the shortcut once protection is active.
                 notify(&handle, UPDATE);
@@ -391,8 +430,8 @@ impl Presenter {
         !self.closing
             && self.shown
             && view.is_some_and(|a| {
-                !a.replying
-                    && a.hwnd == self.hwnd
+                a.hwnd == self.hwnd
+                    && protected(self.hwnd as HWND)
                     && Some(a.owner.player) == player
                     && state.chat.session() == Some(a.owner.session)
             })
@@ -492,7 +531,7 @@ impl Presenter {
         let action = if !visible {
             Action::Hide
         } else if msg.message == WM_HOTKEY && msg.wParam == REPLY as usize && key {
-            Action::Enter
+            Action::Toggle
         } else if msg.message == LEAVE && msg.wParam == self.hwnd {
             Action::Leave
         } else {
@@ -505,6 +544,16 @@ impl Presenter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_a_registered_toggle_opens_and_player_focus_always_collapses() {
+        assert!(Action::Toggle.replying(false, false, true));
+        assert!(!Action::Toggle.replying(false, false, false));
+        assert!(Action::Sync.replying(true, true, false));
+        assert!(!Action::Toggle.replying(true, true, false));
+        assert!(!Action::Sync.replying(true, false, true));
+        assert!(!Action::Toggle.replying(true, false, true));
+        assert!(!Action::Leave.replying(true, true, true));
+    }
     #[test]
     fn anchor_tracks_available_space_and_grows_upward_at_bottom_right() {
         let client = RECT {

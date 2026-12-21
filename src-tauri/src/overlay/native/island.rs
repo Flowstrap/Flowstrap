@@ -17,6 +17,7 @@ pub(in crate::overlay) enum Notice {
     Ready { shortcut: String },
     Joined { title: String, region: String },
     RecordingStarted { monitor: bool },
+    RecordingDisabled { stopped: bool },
     RecordingStopped { seconds: u64, saved: bool },
     ReplaySaved { seconds: u8 },
     ScreenshotSaved,
@@ -92,7 +93,16 @@ pub(in crate::overlay) fn push(app: &AppHandle, source: Option<Player>, notice: 
         return;
     }
     let mut queue = lock(&state.notices);
-    if queue.len() < 256 {
+    if matches!(notice, Notice::RecordingDisabled { .. }) {
+        queue.retain(|n| {
+            !matches!(
+                n,
+                Notice::RecordingStarted { .. } | Notice::RecordingDisabled { .. }
+            )
+        });
+        queue.truncate(255);
+        queue.push_front(notice);
+    } else if queue.len() < 256 {
         queue.push_back(notice);
     }
     drop(queue);
@@ -223,9 +233,10 @@ fn present(app: &AppHandle, id: usize, player: Player, notice: Option<Notice>, h
         let in_drawer = owner
             .get_webview_window("overlay")
             .is_some_and(|w| w.hwnd().is_ok_and(|h| h.0 == fg));
+        let in_reply = chat::is_reply(&owner, player, fg);
         let state = owner.state::<Overlay>();
         let Some(client) = player.client_rect().filter(|_| {
-            (fg == player.window() || in_drawer)
+            (fg == player.window() || in_drawer || in_reply)
                 && player.valid()
                 && lock(&state.settings).prefs.enabled
                 && *lock(&state.target) == Some(player)
@@ -236,7 +247,7 @@ fn present(app: &AppHandle, id: usize, player: Player, notice: Option<Notice>, h
         let anchor = lock(&state.layout).island;
         let mut r = bounds(client, GetDpiForWindow(player.window()), anchor);
         let mut menu = RECT::default();
-        if in_drawer && GetWindowRect(fg, &mut menu) != 0 {
+        if (in_drawer || in_reply) && GetWindowRect(fg, &mut menu) != 0 {
             r = avoid(client, r, menu);
         } else if let Some(hud) = hud {
             r = avoid(client, r, hud);
@@ -260,8 +271,11 @@ fn present(app: &AppHandle, id: usize, player: Player, notice: Option<Notice>, h
                 let _ = window.destroy();
                 return;
             }
-            if SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) == 0 {
-                crate::toast(&owner, "系统未能从录屏中排除游戏提示窗");
+            if !public_capture(
+                hwnd,
+                lock(&state.settings).prefs.third_party_overlay && !state.capture.status().monitor,
+            ) {
+                crate::toast(&owner, "无法设置游戏提示窗的录制权限");
             }
         }
         if SetWindowPos(
@@ -424,14 +438,18 @@ impl Presenter {
         if matches!(self.phase, Phase::Closing | Phase::Loading) {
             return;
         }
+        let priority = matches!(
+            lock(&state.notices).front(),
+            Some(Notice::RecordingDisabled { .. })
+        );
+        let greeting = key.filter(|_| !self.greeted && !priority);
+        if greeting.is_none() && lock(&state.notices).is_empty() {
+            return;
+        }
         if self.phase == Phase::Absent {
             self.phase = Phase::Loading;
             self.arm(10000);
             build(app.clone());
-            return;
-        }
-        let greeting = key.filter(|_| !self.greeted);
-        if greeting.is_none() && lock(&state.notices).is_empty() {
             return;
         }
         let notice = if let Some(shortcut) = greeting {
@@ -499,6 +517,10 @@ mod tests {
             (
                 Notice::ReplaySaved { seconds: 29 },
                 json!({"type":"replay_saved","seconds":29}),
+            ),
+            (
+                Notice::RecordingDisabled { stopped: false },
+                json!({"type":"recording_disabled","stopped":false}),
             ),
             (Notice::ScreenshotSaved, json!({"type":"screenshot_saved"})),
             (

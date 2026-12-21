@@ -11,6 +11,8 @@ function describe(notice) {
       return { title: '打开控制面板', shortcut, dwell: 3000 };
     case 'joined':
       return { icon: 'gamepad', title, sub: region, badge: '已加入', dwell: 3000 };
+    case 'recording_disabled':
+      return { icon: 'stop', title: 'Flowstrap 录制', sub: 'NVIDIA App 正在录制', badge: notice.stopped ? '已停用' : '已禁用', dwell: 3000 };
     case 'recording_started':
       return { icon: 'record', title: '正在录制', sub: notice.monitor ? '显示器与游戏声音' : '游戏窗口与声音', badge: 'MP4', alert: true };
     case 'recording_stopped':

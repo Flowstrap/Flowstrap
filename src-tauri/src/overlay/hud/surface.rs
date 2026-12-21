@@ -44,7 +44,6 @@ pub(super) struct Surface {
     dc: HDC,
     bitmap: HBITMAP,
     size: SIZE,
-    #[cfg(test)]
     pixels: *mut u32,
 }
 impl Drop for Surface {
@@ -188,7 +187,6 @@ impl Surface {
                     cx: width,
                     cy: height,
                 },
-                #[cfg(test)]
                 pixels: null_mut(),
             };
             let info = BITMAPINFO {
@@ -211,10 +209,7 @@ impl Surface {
             {
                 return None;
             }
-            #[cfg(test)]
-            {
-                surface.pixels = bits.cast();
-            }
+            surface.pixels = bits.cast();
             Some(surface)
         }
     }
@@ -381,6 +376,20 @@ impl Surface {
             target.EndDraw(None, None).ok()?;
             GdiFlush();
             Some(surface)
+        }
+    }
+    pub fn snapshot(
+        &self,
+        player: super::Player,
+        hwnd: HWND,
+    ) -> super::super::capture::showcase::Pill {
+        let len = (self.size.cx * self.size.cy) as usize * 4;
+        super::super::capture::showcase::Pill {
+            player,
+            hwnd: hwnd as usize,
+            width: self.size.cx,
+            height: self.size.cy,
+            pixels: unsafe { std::slice::from_raw_parts(self.pixels.cast::<u8>(), len) }.into(),
         }
     }
     pub fn present(&self, hwnd: HWND, pill: &Pill) -> bool {

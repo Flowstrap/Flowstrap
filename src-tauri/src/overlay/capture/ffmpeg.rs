@@ -1,5 +1,5 @@
 //! WGC and hardware H.264 are provided by FFmpeg's gfxcapture filter. Only
-//! encoded transport packets cross the pipe, except for a tiny opt-in probe.
+//! the optional public UI track, loopback audio and encoded packets cross pipes.
 use super::{native::Player, Message};
 use std::{
     fs,
@@ -240,19 +240,11 @@ impl Encoder {
         exe: &Path,
         player: Player,
         monitor: usize,
+        showcase: Option<&super::AppHandle>,
         codec: &str,
         tx: SyncSender<Message>,
         attempt: usize,
     ) -> Result<Self, String> {
-        let convert = if codec == "h264_qsv" {
-            ",hwmap=derive_device=qsv,format=qsv,vpp_qsv=format=nv12"
-        } else {
-            ""
-        };
-        let graph = format!(
-            "{}:width=-2:height=-2:max_framerate=60{convert}[v]",
-            source(player, monitor)
-        );
         let job = Job::new()?;
         let mut c = command(exe);
         c.args([
@@ -268,6 +260,24 @@ impl Encoder {
             "0",
             "-i",
             "pipe:0",
+        ]);
+        let track = showcase
+            .map(|app| super::showcase::Track::new(app, player))
+            .transpose()?;
+        let graph = if let Some(track) = &track {
+            track.configure(&mut c, &source(player, 0))
+        } else {
+            let convert = if codec == "h264_qsv" {
+                ",hwmap=derive_device=qsv,format=qsv,vpp_qsv=format=nv12"
+            } else {
+                ""
+            };
+            format!(
+                "{}:width=-2:height=-2:max_framerate=60{convert}[v]",
+                source(player, monitor)
+            )
+        };
+        c.args([
             "-filter_complex",
             &graph,
             "-map",
@@ -315,6 +325,9 @@ impl Encoder {
         let errors = child.stderr.take().unwrap();
         let input = child.stdin.take().unwrap();
         let stop = Arc::new(AtomicBool::new(false));
+        if let Some(track) = track {
+            track.start(child.id(), stop.clone());
+        }
         let audio_stop = stop.clone();
         let audio_tx = tx.clone();
         thread::spawn(move || {

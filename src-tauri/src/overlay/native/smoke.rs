@@ -518,21 +518,18 @@ fn check_island(app: &AppHandle, game: usize) {
     });
     assert_eq!(visible(), Some(hwnd));
     let end = Instant::now();
-    // Tauri removes the label slightly before USER32 retires the handle.
-    until("no idle island", || {
-        app.get_webview_window("island").is_none() && unsafe { IsWindow(hwnd) == 0 }
-    });
+    until("hide idle island", || visible().is_none());
     assert!(
         end.elapsed() < Duration::from_secs(8),
         "expected page acknowledgement, not watchdog"
     );
-    assert_eq!(unsafe { IsWindow(hwnd) }, 0);
     assert_eq!(unsafe { GetForegroundWindow() as usize }, game);
     notify(app, UPDATE);
     thread::sleep(Duration::from_millis(150));
-    assert!(
-        app.get_webview_window("island").is_none(),
-        "ready replayed on update"
-    );
-    eprintln!("island: ready -> sent -> accepted, native hit-test, focus and destruction verified");
+    assert!(visible().is_none(), "ready replayed on update");
+    let idle = app
+        .get_webview_window("island")
+        .expect("kept warm for this Player");
+    assert_eq!(idle.hwnd().unwrap().0, hwnd, "idle island was reloaded");
+    eprintln!("island: ready -> sent -> accepted, native hit-test, focus and reuse verified");
 }

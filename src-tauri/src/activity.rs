@@ -32,7 +32,7 @@ pub(super) fn running(_: &str)->Result<Vec<u32>,String>{Err("仅支持 Windows".
 
 // Never bootstrap a newly opened Player from a previous process's crash log.
 #[cfg(windows)]
-fn player_started(pid:u32)->Option<SystemTime> {
+pub(super) fn process_started(pid:u32)->Option<SystemTime> {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows_sys::Win32::{Foundation::FILETIME, System::Threading::*};
     unsafe {
@@ -48,7 +48,7 @@ fn player_started(pid:u32)->Option<SystemTime> {
     }
 }
 #[cfg(not(windows))]
-fn player_started(_:u32)->Option<SystemTime>{None}
+fn process_started(_:u32)->Option<SystemTime>{None}
 
 #[derive(Clone, Default)]
 pub(super) struct Preferences {
@@ -539,7 +539,7 @@ fn watch(app:AppHandle){
         // If tracking is enabled after Player already opened its log, bootstrap its current
         // confirmed join instead of waiting for the next game. This only reads the recent tail.
         let bootstrap = (preference_changed || root_changed).then(||running(Target::Player.exe()).ok()).flatten()
-            .and_then(|ids| match ids.as_slice() { [pid]=>player_started(*pid), _=>None });
+            .and_then(|ids| match ids.as_slice() { [pid]=>process_started(*pid), _=>None });
         if let Some(started)=bootstrap {
             if let Some(path)=Tail::newest(root,Some(started)) {
                 if let Ok((_,bytes))=tail.read(path,8*1024*1024) {

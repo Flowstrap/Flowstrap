@@ -20,6 +20,19 @@ try {
   assert.equal((await config()).keepInBackground, false);
   await page.locator('#swKeepInBackground').click();
   assert.equal((await config()).keepInBackground, true);
+  const flags = async () => {
+    const { showcase, thirdPartyOverlay } = (await config()).overlay;
+    return [showcase, thirdPartyOverlay];
+  };
+  assert.deepEqual(await flags(), [false, false]);
+  await page.locator('#swShowcase').click();
+  assert.deepEqual(await flags(), [true, false]);
+  assert.equal(await page.locator('#swMonitorFallback').evaluate(el => el.disabled), true);
+  await page.locator('#swThirdPartyOverlay').click();
+  await page.locator('#swShowcase').click();
+  assert.deepEqual(await flags(), [false, true]);
+  await page.locator('#swThirdPartyOverlay').click();
+  assert.equal(await page.locator('#swMonitorFallback').evaluate(el => el.disabled), false);
   await page.locator('#chatPosition [aria-label="左上角"]').click();
   await page.locator('#chatPosition [aria-label="左上角"]').press('ArrowRight');
   const prefs = (await config()).overlay;
@@ -232,7 +245,11 @@ try {
     window.__TAURI_INTERNALS__ = {
       transformCallback: callback => callback,
       async invoke(cmd, args) {
-        if (cmd === 'plugin:event|listen') { window.refreshChat = args.handler; return 1; }
+        if (cmd === 'plugin:event|listen') {
+          if (args.event === 'flowstrap:chat-update') window.refreshChat = args.handler;
+          if (args.event === 'flowstrap:capture') window.captureUpdate = args.handler;
+          return 1;
+        }
         if (cmd === 'overlay_snapshot') return {
           prefs: { chatEnabled: true, chatShortcut: 'Alt+K', saveShortcut: 'Ctrl+S' },
           chatConnected: true, chatPhase: 'live',
@@ -264,7 +281,7 @@ try {
     await window.refreshChat();
   }, state);
   const read = {
-    epoch: 7, replying: false, avatars: true, opacity: 85, shortcut: 'Alt+J',
+    epoch: 7, draftId: 'live-1', replying: false, avatars: true, opacity: 85, shortcut: 'Alt+J',
     theme: { scheme: 'dark', color: '#00AEC9', variant: 'expressive', contrast: 'standard' },
     lines: Array.from({ length: 5 }, (_, seq) => ({ seq: seq + 1, name: `用户${seq}`, text: '<img src=x>', moderator: !seq })),
   };
@@ -298,20 +315,57 @@ try {
   assert.deepEqual(await page.evaluate(() => window.sent), [{ text: '@用户4 收到', epoch: 8 }]);
   await update({ ...read, replying: true, epoch: 9 });
   await page.evaluate(() => { window.signal = ''; window.rejectSend = true; });
+  assert.equal(await page.locator('#msg').inputValue(), '');
+  assert.equal(await page.locator('#mention').isVisible(), false);
+  await page.locator('button.row').first().click();
   await page.fill('#msg', '草稿');
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => document.querySelector('#tip').textContent.includes('发送失败'));
   assert.equal(await page.locator('#msg').inputValue(), '草稿');
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => window.signal === 'leave');
+  // Return via Esc, hotkey, or clicking the game: ownership changes, not the live session.
+  const compact = { ...read, compact: [37.56, 62.44], shortcut: 'Alt+K' };
+  await update({ ...compact, epoch: 10 });
+  assert.equal(await page.locator('#msg').isEnabled(), false);
+  assert.equal(await page.locator('#chat').evaluate(el => el.getAnimations().length), 0);
+  await update({ ...compact, epoch: 11, replying: true });
+  assert.equal(await page.locator('#msg').inputValue(), '草稿');
+  assert.equal(await page.locator('#who').textContent(), '回复 用户0');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'msg');
+  assert.match(await page.locator('#exitHint').textContent(), /Alt \+ K/);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.evaluate(() => {
+    window.heights = [];
+    document.querySelector('#chat').addEventListener('transitionrun', e => {
+      if (e.propertyName === 'height') window.heights.push(document.querySelector('#chat').hasAttribute('data-open'));
+    });
+  });
+  await update({ ...compact, epoch: 12 });
+  assert.equal(await page.locator('#chat').evaluate(el => getComputedStyle(el).pointerEvents), 'none');
+  await page.waitForFunction(() => window.heights.includes(false));
+  await page.evaluate(async () => Promise.allSettled(document.querySelector('#chat').getAnimations().map(a => a.finished)));
+  await update({ ...compact, epoch: 13, replying: true });
+  await page.waitForFunction(() => window.heights.includes(true));
+  assert.equal(await page.locator('#msg').inputValue(), '草稿');
   await update(null);
   assert.equal(await page.locator('#chat').isVisible(), false);
   assert.equal(await page.locator('#msg').inputValue(), '');
   assert.equal(await page.locator('.row').count(), 0);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await update({ ...read, epoch: 14, draftId: 'live-2', replying: true });
+  assert.equal(await page.locator('#msg').inputValue(), '');
+  assert.equal(await page.locator('#mention').isVisible(), false);
   await page.setViewportSize({ width: 384, height: 688 });
   await page.goto(`${origin}/overlay.html`);
   await page.waitForFunction(() => window.drawerAction === 'ready');
   assert.equal(await page.locator('#chatHint').innerText(), 'Alt + K 回复弹幕');
+  await page.evaluate(() => window.captureUpdate({ payload: { nvidia: true, recording: true, recordingElapsedMs: 2000 } }));
+  assert.equal(await page.locator('#record').evaluate(el => el.disabled), true);
+  assert.equal(await page.locator('#save').evaluate(el => el.disabled), true);
+  assert.equal(await page.locator('#encoder').textContent(), 'NVIDIA App 正在录制');
+  await page.evaluate(() => window.captureUpdate({ payload: { nvidia: false } }));
+  assert.equal(await page.locator('#record').evaluate(el => el.disabled), false);
   await page.locator('#liveChat').click();
   assert.equal(await page.evaluate(() => window.drawerAction), 'chat');
   assert.deepEqual(errors, []);

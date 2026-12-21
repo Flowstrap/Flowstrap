@@ -37,10 +37,12 @@ tokio = { version = "1", features = ["macros", "time", "sync"] }
 
 [target.'cfg(windows)'.dependencies]
 wasapi = "0.28"
+png = "0.18"
+webview2-com = "0.39"
 windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell", "Win32_Storage_FileSystem", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi"] }
 windows-numerics = "0.3"
 winreg = "0.56"
-windows-sys = { version = "0.61", features = ["Wdk_Graphics_Direct3D", "Wdk_System_SystemServices", "Win32_System_SystemInformation", "Win32_Globalization", "Win32_NetworkManagement_IpHelper", "Win32_System_Diagnostics_Etw", "Win32_System_Time", "Win32_Graphics_Dwm", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_HiDpi", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_System_JobObjects", "Win32_Security"] }
+windows-sys = { version = "0.61", features = ["Win32_System_IO", "Win32_Storage_FileSystem", "Wdk_Graphics_Direct3D", "Wdk_System_SystemServices", "Win32_System_SystemInformation", "Win32_Globalization", "Win32_NetworkManagement_IpHelper", "Win32_System_Diagnostics_Etw", "Win32_System_Time", "Win32_Graphics_Dwm", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_HiDpi", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_System_JobObjects", "Win32_Security"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Security", "Win32_Storage_FileSystem"] }

@@ -66,23 +66,24 @@ async function loadIcon() {
   } catch { /* The local brand mark remains visible when artwork is unavailable. */ }
 }
 function renderCapture(status = {}) {
-  const { recording, replay, encoder, pending, monitor, seconds = 0, saving, message } = status;
+  const { nvidia, showcase, replay, encoder, pending, monitor, seconds = 0, saving, message } = status;
+  const recording = !nvidia && status.recording;
   recordingStart = recording && Number.isFinite(status.recordingElapsedMs) ? performance.now() - status.recordingElapsedMs : null;
-  if (recordingStart == null) $('recordLabel').textContent = recording ? '取消录制' : '开始录制';
+  if (recordingStart == null) $('recordLabel').textContent = nvidia ? '录制已停用' : recording ? '取消录制' : '开始录制';
   tick();
   if ($('record').hasAttribute('data-recording') !== Boolean(recording)) {
     $('record').querySelector('.ico').innerHTML = svg(recording ? 'stop' : 'record');
     $('record').toggleAttribute('data-recording', Boolean(recording));
   }
-  $('record').disabled = !desktop;
+  $('record').disabled = !desktop || !!nvidia;
   $('saveLabel').textContent = saving ? '正在保存…' : replay && seconds ? `保存最近 ${seconds} 秒` : '保存回放';
-  $('save').disabled = !desktop || !autoReplay || !replay || pending || !seconds || saving;
-  $('saveChord').hidden = !autoReplay || !replay;
-  $('replayStatus').textContent = !autoReplay ? '未开启' :
+  $('save').disabled = !desktop || nvidia || !autoReplay || !replay || pending || !seconds || saving;
+  $('saveChord').hidden = nvidia || !autoReplay || !replay;
+  $('replayStatus').textContent = nvidia && autoReplay ? '已暂停缓冲' : !autoReplay ? '未开启' :
     !replay ? (message && !message.startsWith('已保存') ? '回放不可用' : '未在缓冲') :
     pending || !seconds ? '正在缓冲回放…' :
     saving ? '正在保存…' : `已缓冲 ${seconds} 秒`;
-  $('encoder').textContent = pending ? '正在准备采集…' : encoder ? `${monitor ? '显示器' : '窗口'} · ${encoder}` : '';
+  $('encoder').textContent = nvidia ? 'NVIDIA App 正在录制' : pending ? '正在准备采集…' : encoder ? `${monitor ? '显示器' : showcase ? '展示模式' : '窗口'} · ${encoder}` : '';
   if (visible && message && message !== lastCaptureMessage) feedback(message, !message.startsWith('已保存') && !message.startsWith('正在'));
   if (visible) lastCaptureMessage = message;
 }

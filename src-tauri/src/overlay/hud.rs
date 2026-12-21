@@ -5,8 +5,11 @@ mod frames;
 pub(crate) use dxgi::stop_trace;
 mod surface;
 use super::{
-    capture::Status, layout::Position, lock, native::Player, AppHandle, Manager, Overlay,
-    Preferences, Room,
+    capture::Status,
+    layout::Position,
+    lock,
+    native::{self, Player},
+    AppHandle, Manager, Overlay, Preferences, Room,
 };
 use chrono::Local;
 use std::ptr::{null, null_mut};
@@ -177,7 +180,7 @@ impl Hud {
             }
         }
     }
-    fn create(&mut self, app: &AppHandle) -> bool {
+    fn create(&mut self) -> bool {
         unsafe {
             let class = WNDCLASSW {
                 lpfnWndProc: Some(DefWindowProcW),
@@ -207,14 +210,21 @@ impl Hud {
             if self.hwnd.is_null() {
                 return false;
             }
-            if SetWindowDisplayAffinity(self.hwnd, WDA_EXCLUDEFROMCAPTURE) == 0 {
-                crate::toast(app, "系统未能从录制中排除状态胶囊");
-            }
             true
         }
     }
     pub fn update(&mut self, app: &AppHandle, player: Option<Player>) {
-        let Some(p) = player.filter(|p| p.window() == unsafe { GetForegroundWindow() }) else {
+        self.paint(app, player);
+        if self.last.is_none() {
+            lock(&app.state::<Overlay>().capture.pill).take();
+        }
+    }
+    fn paint(&mut self, app: &AppHandle, player: Option<Player>) {
+        let in_game = |p: &Player| {
+            let fg = unsafe { GetForegroundWindow() };
+            p.window() == fg || native::chat::is_reply(app, *p, fg)
+        };
+        let Some(p) = player.filter(in_game) else {
             return self.dismiss();
         };
         let Some(r) = p.client_rect() else {
@@ -272,18 +282,33 @@ impl Hud {
             top: r.top + inset,
             available,
         };
-        if self.last.as_ref() == Some(&pill) || (self.hwnd.is_null() && !self.create(app)) {
+        if self.hwnd.is_null() && !self.create() {
             return;
+        }
+        if !native::public_capture(
+            self.hwnd,
+            settings.prefs.third_party_overlay && !status.monitor,
+        ) && self.last.is_none()
+        {
+            crate::toast(app, "无法设置状态胶囊的录制权限");
+        }
+        let showcase = settings.prefs.showcase && status.showcase;
+        if self.last.as_ref() == Some(&pill) {
+            let mut cached = lock(&state.capture.pill);
+            if !showcase {
+                *cached = None;
+                return;
+            }
+            if cached.as_ref().is_some_and(|c| c.player == p) {
+                return;
+            }
         }
         let Some(bitmap) = Surface::paint(&pill) else {
             return self.dismiss();
         };
         // Shaping a cold font can take long enough for an Alt+Tab or a
         // player switch. Check again immediately before putting pixels up.
-        if p.window() != unsafe { GetForegroundWindow() }
-            || !p.valid()
-            || !bitmap.present(self.hwnd, &pill)
-        {
+        if !in_game(&p) || !p.valid() || !bitmap.present(self.hwnd, &pill) {
             return self.dismiss();
         }
         unsafe {
@@ -291,6 +316,7 @@ impl Hud {
                 ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             }
         }
+        *lock(&state.capture.pill) = showcase.then(|| bitmap.snapshot(p, self.hwnd));
         self.last = Some(pill);
     }
 }

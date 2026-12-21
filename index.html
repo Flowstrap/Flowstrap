@@ -296,6 +296,26 @@
                   </div>
                 </div>
               </div>
+              <div class="group-wrap" id="showcaseSettings">
+                <h2 class="group-heading">展示模式</h2>
+                <div class="m3e-list">
+                  <div class="m3e-list-item">
+                    <div class="item-copy">
+                      <div class="item-title" id="showcaseLabel">在 Flowstrap 录制中显示叠加层</div>
+                      <div class="item-desc" id="showcaseHelp">将状态胶囊、控制面板和灵动岛录入视频和回放。仅采集游戏窗口，可能增加性能开销。</div>
+                    </div>
+                    <m3e-switch id="swShowcase" aria-labelledby="showcaseLabel" aria-describedby="showcaseHelp" icons="selected"></m3e-switch>
+                  </div>
+                  <div class="m3e-list-item">
+                    <div class="item-copy">
+                      <div class="item-title" id="thirdPartyLabel">允许第三方录制叠加层</div>
+                      <div class="item-desc" id="thirdPartyHelp">适用于 OBS、NVIDIA App 等的屏幕捕获。只捕获游戏窗口时不会显示叠加层。</div>
+                    </div>
+                    <m3e-switch id="swThirdPartyOverlay" aria-labelledby="thirdPartyLabel" aria-describedby="thirdPartyHelp" icons="selected"></m3e-switch>
+                  </div>
+                </div>
+                <p class="item-desc chat-privacy">两项设置均不包含直播弹幕和回复草稿。检测到 NVIDIA App 正在录制时，Flowstrap 会结束当前录屏并暂停回放。</p>
+              </div>
               <div class="group-wrap" id="hudSettings">
                 <h2 class="group-heading" id="hudLabel">状态胶囊</h2>
                 <div class="m3e-list">
@@ -345,7 +365,7 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title" id="chatKeyLabel">回复弹幕</div>
-                      <div class="item-desc">平时鼠标穿透。按快捷键后可点选观众，Enter 发送，Esc 返回游戏。</div>
+                      <div class="item-desc">按快捷键打开或收起回复。Enter 发送，按 Esc 或点回游戏可保留草稿。</div>
                     </div>
                     <m3e-button variant="tonal" shape="square" id="chatShortcut" title="点击修改快捷键" aria-labelledby="chatKeyLabel chatShortcut">Alt + J</m3e-button>
                   </div>
