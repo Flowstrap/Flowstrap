@@ -11,12 +11,12 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-const GH_PROXY: &str = "https://gh-proxy.org/";
+pub(super) const GH_PROXY: &str = "https://gh-proxy.org/";
 const PROBE_BYTES: u64 = 256 * 1024;
 const HEAD_START: Duration = Duration::from_secs(3);
 
 #[cfg(windows)]
-fn prefer_proxy() -> bool {
+pub(super) fn prefer_proxy() -> bool {
     // Local region setting, not display language or an IP geolocation request.
     let mut region = [0u16; 16];
     let len = unsafe {
@@ -29,7 +29,7 @@ fn prefer_proxy() -> bool {
 }
 
 #[cfg(not(windows))]
-fn prefer_proxy() -> bool {
+pub(super) fn prefer_proxy() -> bool {
     false
 }
 
@@ -154,7 +154,8 @@ async fn choose(
     }
 }
 
-enum Failure {
+#[derive(Debug)]
+pub(super) enum Failure {
     Source(String),
     Disk(std::io::Error),
 }

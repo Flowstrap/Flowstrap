@@ -1,14 +1,17 @@
 //! Daily builds come only from successful main-branch CI. GitHub is the sole
-//! source of run identity and archive digest. nightly.link transports the
-//! otherwise login-gated public archive; it never supplies update metadata.
+//! source of run identity and archive digest. Both download services are
+//! untrusted transports for the same public Actions ZIP, never metadata.
+use super::download::{prefer_proxy, Failure, GH_PROXY};
 use super::*;
 use serde_json::Value;
+use std::cell::Cell;
 use std::io::{Seek, Write};
 use tempfile::NamedTempFile;
 
 const REPO: &str = "Flowstrap/Flowstrap";
 const RUNS: &str = "https://api.github.com/repos/Flowstrap/Flowstrap/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=20";
 const PUBLIC: &str = "https://github.com/Flowstrap/Flowstrap/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush+is%3Asuccess";
+const NIGHTLY: &str = "https://nightly.link/Flowstrap/Flowstrap/actions/artifacts/";
 const PREFIX: &str = "flowstrap-windows-nsis-v";
 const INVALID: &str = "无法确认 Daily 构建来源或校验值";
 
@@ -86,7 +89,7 @@ fn info(
     }
     let sha256 = parse_digest(digest.strip_prefix("sha256:").ok_or(INVALID)?)?;
     let update_available = is_newer(version, current);
-    let url = format!("https://nightly.link/{REPO}/actions/artifacts/{artifact_id}.zip");
+    let url = format!("{NIGHTLY}{artifact_id}.zip");
     let name = installer_name(version)?;
     if !name.ends_with("_x64-setup.exe") {
         return Err("Daily 暂仅提供 Windows x64 版本".into());
@@ -259,23 +262,32 @@ fn storage(url: &reqwest::Url) -> bool {
         })
 }
 
+type Route = (&'static str, String);
+
+fn routes(url: &str, proxy_first: bool) -> Result<[Route; 2], String> {
+    // Reconstruct the public archive endpoint from the numeric ID, never
+    // forward a signed redirect, arbitrary API URL or credentials to a proxy.
+    let id = url
+        .strip_prefix(NIGHTLY)
+        .and_then(|s| s.strip_suffix(".zip"))
+        .and_then(|s| s.parse::<u64>().ok())
+        .filter(|&id| id > 0 && url == format!("{NIGHTLY}{id}.zip"))
+        .ok_or(INVALID)?;
+    let proxy = format!("{GH_PROXY}https://api.github.com/repos/{REPO}/actions/artifacts/{id}/zip");
+    let mut routes = [("nightly.link", url.to_owned()), ("GH Proxy", proxy)];
+    if proxy_first {
+        routes.swap(0, 1);
+    }
+    Ok(routes)
+}
+
 pub(super) fn download(
     asset: &InstallerAsset,
     version: &str,
     dir: &Path,
     progress: &mut impl FnMut(u8) -> Result<(), String>,
 ) -> Result<(NamedTempFile, InstallerAsset), String> {
-    let file = tauri::async_runtime::block_on(fetch(asset, version, dir, progress))?;
-    progress(97)?;
-    extract(file, asset, dir)
-}
-
-async fn fetch(
-    asset: &InstallerAsset,
-    version: &str,
-    dir: &Path,
-    progress: &mut impl FnMut(u8) -> Result<(), String>,
-) -> Result<File, String> {
+    let urls = routes(&asset.url, prefer_proxy())?;
     let request = reqwest::Client::builder()
         .user_agent(format!("Flowstrap/{version}"))
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
@@ -292,68 +304,117 @@ async fn fetch(
         .timeout(Duration::from_secs(600))
         .build()
         .map_err(|_| INVALID)?;
-    let id = asset
-        .url
-        .strip_prefix("https://nightly.link/Flowstrap/Flowstrap/actions/artifacts/")
-        .and_then(|s| s.strip_suffix(".zip"))
-        .ok_or(INVALID)?;
-    if id.is_empty() || !id.bytes().all(|c| c.is_ascii_digit()) {
-        return Err(INVALID.into());
+    let file = tauri::async_runtime::block_on(fetch(&request, &urls, asset, dir, progress))?;
+    progress(97)?;
+    extract(file, asset, dir)
+}
+
+#[derive(Debug)]
+struct VerifiedArchive(File);
+
+async fn fetch(
+    client: &reqwest::Client,
+    urls: &[Route; 2],
+    asset: &InstallerAsset,
+    dir: &Path,
+    progress: &mut impl FnMut(u8) -> Result<(), String>,
+) -> Result<VerifiedArchive, String> {
+    let mut errors = Vec::new();
+    for (label, url) in urls {
+        // Cancellation and local I/O failures must not start another transfer.
+        progress(0)?;
+        let percent = Cell::new(0);
+        let task = receive(client, url, asset, dir, &percent);
+        tokio::pin!(task);
+        let result = loop {
+            tokio::select! {
+                result = &mut task => break result,
+                _ = tokio::time::sleep(Duration::from_millis(150)) => progress(percent.get())?,
+            }
+        };
+        match result {
+            Ok(file) => return Ok(file),
+            Err(Failure::Disk(e)) => return Err(crate::io_error(e)),
+            Err(Failure::Source(e)) => errors.push(format!("{label}：{e}")),
+        }
     }
-    let mut response = request
-        .get(&asset.url)
+    Err(format!("Daily 下载失败（{}）", errors.join("；")))
+}
+
+async fn receive(
+    client: &reqwest::Client,
+    url: &str,
+    asset: &InstallerAsset,
+    dir: &Path,
+    percent: &Cell<u8>,
+) -> Result<VerifiedArchive, Failure> {
+    use Failure::{Disk, Source};
+    let mut response = client
+        .get(url)
         .header("Accept-Encoding", "identity")
         .send()
         .await
-        .and_then(|r| r.error_for_status())
-        .map_err(|e| format!("下载 Daily 构建失败：{}", e.without_url()))?;
-    let size = response
-        .content_length()
-        .filter(|&n| {
-            (1024..=MAX_INSTALLER_BYTES).contains(&n) && (asset.size == 0 || n == asset.size)
-        })
-        .ok_or("Daily 构建大小不符")?;
-    // The unnamed file is opened exclusively on Windows. Never reopen a ZIP
-    // by path between the digest check and extracting the installer.
-    let mut archive = tempfile::tempfile_in(dir).map_err(crate::io_error)?;
+        .map_err(|e| Source(e.without_url().to_string()))?;
+    if response.status() != reqwest::StatusCode::OK {
+        return Err(Source(format!("HTTP {}", response.status().as_u16())));
+    }
+    // A mirror may use chunked transfer. In that case only GitHub's exact
+    // API size is acceptable; the HTML fallback reports a rounded size.
+    let size = response.content_length().unwrap_or(asset.size);
+    if !(1024..=MAX_INSTALLER_BYTES).contains(&size) || (asset.size != 0 && size != asset.size) {
+        return Err(Source("构建大小不符".into()));
+    }
+    // Each route gets a new anonymous file. Never mix bytes from different
+    // services, or reopen a ZIP by path after checking its digest.
+    let mut archive = tempfile::tempfile_in(dir).map_err(Disk)?;
     let mut total = 0;
-    while let Some(bytes) = response.chunk().await.map_err(|_| "Daily 下载中断")? {
+    while let Some(bytes) = response
+        .chunk()
+        .await
+        .map_err(|_| Source("下载中断".into()))?
+    {
         total += bytes.len() as u64;
         if total > size {
-            return Err(INVALID.into());
+            return Err(Source("构建大小不符".into()));
         }
-        archive.write_all(&bytes).map_err(crate::io_error)?;
-        progress((total * 95 / size) as u8)?;
+        archive.write_all(&bytes).map_err(Disk)?;
+        percent.set((total * 95 / size) as u8);
     }
     if total != size {
-        return Err("Daily 下载不完整".into());
+        return Err(Source("下载不完整".into()));
     }
-    Ok(archive)
+    verify_archive(archive, asset)
 }
 
-fn extract(
-    mut file: File,
-    asset: &InstallerAsset,
-    dir: &Path,
-) -> Result<(NamedTempFile, InstallerAsset), String> {
-    let size = file.metadata().map_err(crate::io_error)?.len();
+fn verify_archive(mut file: File, asset: &InstallerAsset) -> Result<VerifiedArchive, Failure> {
+    use Failure::{Disk, Source};
+    let size = file.metadata().map_err(Disk)?.len();
     if !(1024..=MAX_INSTALLER_BYTES).contains(&size) || (asset.size != 0 && size != asset.size) {
-        return Err(INVALID.into());
+        return Err(Source("构建大小不符".into()));
     }
-    file.rewind().map_err(crate::io_error)?;
+    file.rewind().map_err(Disk)?;
     let mut hash = Sha256::new();
     let mut buf = vec![0; 256 * 1024];
     loop {
-        let n = file.read(&mut buf).map_err(crate::io_error)?;
+        let n = file.read(&mut buf).map_err(Disk)?;
         if n == 0 {
             break;
         }
         hash.update(&buf[..n]);
     }
     if hash.finalize().as_slice() != asset.sha256 {
-        return Err("Daily 压缩包 SHA-256 校验失败".into());
+        return Err(Source("压缩包 SHA-256 校验失败".into()));
     }
-    file.rewind().map_err(crate::io_error)?;
+    file.rewind().map_err(Disk)?;
+    Ok(VerifiedArchive(file))
+}
+
+fn extract(
+    VerifiedArchive(file): VerifiedArchive,
+    asset: &InstallerAsset,
+    dir: &Path,
+) -> Result<(NamedTempFile, InstallerAsset), String> {
+    let mut buf = vec![0; 256 * 1024];
     let mut zip = zip::ZipArchive::new(file).map_err(|_| "Daily 构建格式错误")?;
     if zip.len() != 1 {
         return Err(INVALID.into());

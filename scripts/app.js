@@ -1591,7 +1591,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     selectAppChannel(state.appUpdateChannel);
     document.getElementById('appChannelHint').textContent = APP_CHANNELS[state.appUpdateChannel].hint;
     document.getElementById('appUpdateSource').textContent = state.appUpdateChannel === 'daily'
-      ? '通过 nightly.link 下载，按 GitHub 公布的 SHA-256 校验。'
+      ? '通过 nightly.link 或 GH Proxy 下载，失败自动换线。按 GitHub 公布的 SHA-256 校验。'
       : '自动选择 GitHub 或 GH Proxy 下载，校验 SHA-256。';
   }
 

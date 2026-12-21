@@ -1,3 +1,4 @@
+use super::super::test_server::{full, server};
 use super::*;
 use serde_json::json;
 
@@ -125,6 +126,121 @@ fn redirects_only_reach_actions_storage() {
 }
 
 #[test]
+fn routes_only_use_the_same_public_artifact_id() {
+    let direct = format!("{NIGHTLY}17398385930.zip");
+    let proxy = "https://gh-proxy.org/https://api.github.com/repos/Flowstrap/Flowstrap/actions/artifacts/17398385930/zip";
+    let pair = routes(&direct, false).unwrap();
+    assert_eq!(pair[0].1, direct);
+    assert_eq!(pair[1].1, proxy);
+    assert_eq!(
+        routes(&direct, true).unwrap(),
+        [pair[1].clone(), pair[0].clone()]
+    );
+    for url in [
+        proxy.to_owned(),
+        format!("{NIGHTLY}0.zip"),
+        format!("{NIGHTLY}../300.zip"),
+        format!("{NIGHTLY}123.zip?param=1"),
+        direct.replace("/Flowstrap/", "/fork/"),
+        direct.replace("nightly.link/", "nightly.link.example.com/"),
+    ] {
+        assert!(routes(&url, true).is_err());
+    }
+}
+
+fn local_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap()
+}
+
+fn archive_asset(bytes: &[u8]) -> InstallerAsset {
+    InstallerAsset {
+        name: "setup.exe".into(),
+        url: format!("{NIGHTLY}300.zip"),
+        size: bytes.len() as u64,
+        sha256: Sha256::digest(bytes).into(),
+    }
+}
+
+#[tokio::test]
+async fn daily_restarts_on_the_other_route_after_500_interruption_or_corruption() {
+    use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
+    let mut zip = ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    zip.start_file(
+        "setup.exe",
+        SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+    )
+    .unwrap();
+    let mut setup = vec![0; 4096];
+    setup[..2].copy_from_slice(b"MZ");
+    zip.write_all(&setup).unwrap();
+    let bytes = zip.finish().unwrap().into_inner();
+    let client = local_client();
+    for case in 0..3 {
+        let dir = tempfile::tempdir().unwrap();
+        let mut asset = archive_asset(&bytes);
+        // The public HTML fallback cannot supply the exact byte count.
+        if case == 0 {
+            asset.size = 0;
+        }
+        let len = bytes.len();
+        let (first, a) = server(1, move |_, _, c| match case {
+            0 => c
+                .write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n")
+                .unwrap(),
+            1 => write!(c, "HTTP/1.1 200 OK\r\nContent-Length: {len}\r\n\r\nPK").unwrap(),
+            _ => full(c, &vec![0; len]),
+        });
+        let good = bytes.clone();
+        let (second, b) = server(1, move |_, headers, c| {
+            assert!(!headers.contains("range:") && headers.contains("accept-encoding: identity"));
+            full(c, &good);
+        });
+        let routes = [("nightly.link", first), ("GH Proxy", second)];
+        let file = fetch(&client, &routes, &asset, dir.path(), &mut |_| Ok(()))
+            .await
+            .unwrap();
+        let (tmp, _) = extract(file, &asset, dir.path()).unwrap();
+        assert_eq!(std::fs::read(tmp.path()).unwrap(), setup);
+        a.join().unwrap();
+        b.join().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn failed_routes_report_both_statuses_and_cancellation_does_not_retry() {
+    let client = local_client();
+    let dir = tempfile::tempdir().unwrap();
+    let asset = archive_asset(&[0; 2048]);
+    let (a, task) = server(2, |i, _, c| {
+        let status = if i == 0 { 502 } else { 500 };
+        write!(
+            c,
+            "HTTP/1.1 {status} Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+        )
+        .unwrap();
+    });
+    let urls = [("GH Proxy", a.clone()), ("nightly.link", a)];
+    let error = fetch(&client, &urls, &asset, dir.path(), &mut |_| Ok(()))
+        .await
+        .unwrap_err();
+    assert!(error.contains("GH Proxy：HTTP 502") && error.contains("nightly.link：HTTP 500"));
+    assert!(!error.contains("http://"));
+    task.join().unwrap();
+    let error = fetch(&client, &urls, &asset, dir.path(), &mut |_| {
+        Err("取消".into())
+    })
+    .await
+    .unwrap_err();
+    assert_eq!(error, "取消");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
 fn only_a_single_verified_exactly_named_setup_is_extracted() {
     use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
     let dir = tempfile::tempdir().unwrap();
@@ -144,21 +260,18 @@ fn only_a_single_verified_exactly_named_setup_is_extracted() {
         zip.rewind().unwrap();
         let mut bytes = Vec::new();
         zip.read_to_end(&mut bytes).unwrap();
-        let asset = InstallerAsset {
-            name: "setup.exe".into(),
-            url: String::new(),
-            size: bytes.len() as u64,
-            sha256: Sha256::digest(bytes).into(),
-        };
-        (zip, asset)
+        (zip, archive_asset(&bytes))
+    };
+    let unpack = |file, asset: &InstallerAsset| {
+        extract(verify_archive(file, asset).unwrap(), asset, dir.path())
     };
     let (file, asset) = package(&["setup.exe"], &data);
-    let (mut exe, verified) = extract(file, &asset, dir.path()).unwrap();
+    let (mut exe, verified) = unpack(file, &asset).unwrap();
     exe.as_file_mut().rewind().unwrap();
     verified.check_contents(exe.as_file_mut()).unwrap();
     let (file, mut bad) = package(&["setup.exe"], &data);
     bad.sha256[0] ^= 1;
-    assert!(extract(file, &bad, dir.path()).is_err());
+    assert!(verify_archive(file, &bad).is_err());
     for names in [
         vec!["other.exe"],
         vec!["dir/setup.exe"],
@@ -166,8 +279,8 @@ fn only_a_single_verified_exactly_named_setup_is_extracted() {
         vec!["setup.exe", "second.exe"],
     ] {
         let (file, asset) = package(&names, &data);
-        assert!(extract(file, &asset, dir.path()).is_err());
+        assert!(unpack(file, &asset).is_err());
     }
     let (file, asset) = package(&["setup.exe"], &[0; 4096]);
-    assert!(extract(file, &asset, dir.path()).is_err());
+    assert!(unpack(file, &asset).is_err());
 }

@@ -2,6 +2,8 @@
 //! Both the launcher and the NSIS wizard use this exact download path.
 mod daily;
 mod download;
+#[cfg(test)]
+mod test_server;
 use reqwest::blocking::Client;
 use semver::Version;
 use serde::{Deserialize, Serialize};
