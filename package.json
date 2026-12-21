@@ -1,6 +1,6 @@
 {
   "name": "flowstrap",
-  "version": "0.1.6-alpha",
+  "version": "0.1.7-alpha",
   "license": "GPL-3.0-only",
   "private": true,
   "type": "module",

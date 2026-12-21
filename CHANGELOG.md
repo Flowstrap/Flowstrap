@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.1.7-alpha](https://github.com/Flowstrap/Flowstrap/compare/v0.1.6-alpha...v0.1.7-alpha) (2026-12-21)
+
+
+### 新功能
+
+* **overlay:** 在游戏内菜单切换直播间弹幕并显示开播状态 ([432fddc](https://github.com/Flowstrap/Flowstrap/commit/432fddc38d6628d19791814c9946cc5484a2fd63))
+* **overlay:** 复用 RB-Linker 接入主播开播弹幕、捕获保护和快捷回复 ([3f933fc](https://github.com/Flowstrap/Flowstrap/commit/3f933fc7d5fb28f73136fbfd60079539b62e4d6a))
+* **overlay:** 弹幕回复双向切换与草稿保留，新增展示模式和 NVIDIA 录制互斥 ([3e16384](https://github.com/Flowstrap/Flowstrap/commit/3e163845f3635934865bda599dca086c75554efa))
+* **theme:** add time-based Monet palette mode ([acace6a](https://github.com/Flowstrap/Flowstrap/commit/acace6a7c2104f877fae80e6de33a95ee331cba3))
+* **updater:** 为 Flowstrap 加入 Daily、Alpha 和 Stable 频道及 Actions 构建校验 ([e973cca](https://github.com/Flowstrap/Flowstrap/commit/e973cca4d53cc6401957ab94bd311157e7bb18c2))
+* **updater:** 接入三频道版本与更新横幅并自动生成 Release 宣传图 ([ba4314e](https://github.com/Flowstrap/Flowstrap/commit/ba4314e5b92ee50156f5f0fea801a59eb05db530))
+* **website:** 增加双语更新日志、版本索引与深浅色长图 ([9b33d14](https://github.com/Flowstrap/Flowstrap/commit/9b33d147b51d2ffebafc9baeed53071f7c7bfa86))
+
+
+### 问题修复
+
+* **overlay:** 修复弹幕窗口白块，支持连续回复并优化原生展开动画 ([e7be905](https://github.com/Flowstrap/Flowstrap/commit/e7be905d461e7cc043708f517fa544369c6238e1))
+* **overlay:** 补齐弹幕窗主题初始化依赖的品牌图标 ([b09cf86](https://github.com/Flowstrap/Flowstrap/commit/b09cf8632559d6884131d8628be1c27b4a6f8d06))
+* **overlay:** 载入 B 站观众头像，修正弹幕背景透明度并重排 M3E 回复界面 ([0b7cd37](https://github.com/Flowstrap/Flowstrap/commit/0b7cd37eef3e6d9a720af887f61b83666c6c4242))
+* **tray:** 即时保存后台驻留开关，关闭主窗口前确认托盘可用 ([e5f5448](https://github.com/Flowstrap/Flowstrap/commit/e5f544891b75a041f7a8dc6c2d4fff03d961686b))
+* **updater:** Daily 下载遇到 500 时自动切换 GH Proxy 与 nightly.link ([a9b8098](https://github.com/Flowstrap/Flowstrap/commit/a9b8098c3c7e7c25c329caf413010759ec65bb90))
+* **website:** 修正窄屏更新日志文字带裁切和快捷键换行 ([83eed73](https://github.com/Flowstrap/Flowstrap/commit/83eed73bd4e37b647197e632a6e2a13f2fbcd20c))
+
 ## [0.1.6-alpha](https://github.com/Flowstrap/Flowstrap/compare/v0.1.5-alpha...v0.1.6-alpha) (2026-12-20)
 
 
