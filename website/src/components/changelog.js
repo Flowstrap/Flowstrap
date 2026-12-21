@@ -40,9 +40,11 @@ function sectionContent(section, language, compact) {
   const [title,...sentences] = section[language];
   const channels = section.art === 'channels' ? `<ul class="log-channels">${['Daily','Alpha','Stable'].map(name =>
     `<li data-channel="${name.toLowerCase()}">${badge(name.toLowerCase())}${name}</li>`).join('')}</ul>` : '';
+  const body = text(sentences.join(language === 'zh' ? '' : ' '))
+    .replaceAll('Alt + J', 'Alt&nbsp;+&nbsp;J').replaceAll('HTTP 500', 'HTTP&nbsp;500');
   return `<div class="log-section${section.art ? ` log-${section.art}` : ''}">
       ${compact ? '' : `<div class="log-subhead"><h3>${text(title)}</h3>${channels}</div>`}
-      <p>${text(sentences.join(language === 'zh' ? '' : ' '))}</p>
+      <p>${body}</p>
     </div>`;
 }
 

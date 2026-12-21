@@ -45,6 +45,7 @@
 .log-ribbon span { flex:none; white-space:nowrap }
 @media (max-width:60rem) { .log-ribbon span:nth-child(n+4) { display:none } }
 @media (max-width:42rem) { .log-ribbon span:nth-child(n+3) { display:none } }
+@media (max-width:23rem) { .log-ribbon span:not(:first-child) { display:none } }
 .log-field {
   position:relative; isolation:isolate; display:flex; align-items:center; justify-content:space-between;
   padding-block:clamp(1.25rem,3.8vw,3rem); padding-inline-end:10%; gap:4%;
@@ -159,6 +160,11 @@
   .log-channels m3e-shape { --m3e-shape-size:.86rem }
   .log-index ol a { min-block-size:2.5rem; font-size:.86rem; padding-inline:.68rem }
   .log-entry + .log-entry:not(.log-compact) { margin-block-start:2.25rem }
+}
+@media (max-width:26rem) {
+  :lang(en) .log-posters { display:grid }
+  :lang(en) .log-posters a:first-child { border-radius:1.55rem 1.55rem .6rem .6rem }
+  :lang(en) .log-posters a:last-child { border-radius:.6rem .6rem 1.55rem 1.55rem }
 }
 @media (forced-colors:active) {
   .log-ribbon, .log-field > svg, .log-mark, .log-chat::after, .log-storage::after { display:none }
