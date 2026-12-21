@@ -1,0 +1,14 @@
+.fs-banner-stage {
+  overflow: hidden;
+  width: 100%;
+  min-width: 0;
+  aspect-ratio: 16 / 7;
+  border-radius: var(--shape-lg-inc, 20px);
+  background: var(--sys-surface-container);
+}
+.fs-banner-stage svg { display: block; width: 100%; height: auto; }
+.fs-banner-stage svg text { font-family: var(--font-sans); }
+@media (forced-colors: active) {
+  .fs-banner-stage svg rect { fill: Canvas; }
+  .fs-banner-stage svg text, .fs-banner-stage svg path { fill: CanvasText; }
+}

@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { preview } from 'vite';
+import { readFile } from 'node:fs/promises';
+import { detectChannelFromVersion } from '../scripts/release-banner.js';
 
 const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } });
 const origin = `http://127.0.0.1:${server.httpServer.address().port}`;
@@ -59,9 +61,15 @@ try {
           return;
         }
         if (cmd === 'check_app_update') {
+          const latestVersion = channel === 'daily' ? '0.1.6-alpha+daily.64.1.2026-12-21' : '0.1.7-alpha';
           const result = { managed: true, staged: channel !== 'stable', release: {
-            channel, published: channel !== 'stable', currentVersion: '0.1.6-alpha', latestVersion: '0.1.7-alpha'
+            channel, published: channel !== 'stable', currentVersion: '0.1.6-alpha',
+            latestVersion, updateAvailable: channel !== 'stable'
           }};
+          if (channel === 'daily') {
+            window.updateProgress({ payload: { requestId: args.requestId, version: latestVersion, percent: 0 } });
+            return new Promise(resolve => { window.finishDownload = () => resolve(result); });
+          }
           if (channel !== 'alpha') return result;
           return new Promise(resolve => { window.finishOldCheck = () => {
             window.updateProgress({ payload: { requestId: args.requestId, version: 'old', percent: 66 } });
@@ -76,17 +84,65 @@ try {
   await launcher.waitForFunction(() => Boolean(window.finishOldCheck));
   await launcher.locator('#desktopNav [data-page="deployment"]').click();
   const channelButton = value => launcher.locator(`#appUpdateChannel m3e-button[value="${value}"]`);
+  const current = launcher.locator('#currentVersionBanner svg');
+  const target = launcher.locator('#updateReleaseBanner svg');
+  const installed = JSON.parse(await readFile(new URL('../package.json', import.meta.url))).version;
+  assert.equal(await current.getAttribute('data-channel'), detectChannelFromVersion(installed));
+  assert.equal(await current.getAttribute('data-mode'), 'current');
+  assert.equal(await launcher.locator('#appVersionPill').textContent(), `v${installed}`);
+  assert.equal(await target.count(), 0);
   assert.equal(await channelButton('alpha').evaluate(el => el.selected), true);
   await channelButton('alpha').press('ArrowRight');
   await launcher.waitForFunction(() => document.querySelector('#appUpdateStatusLine').textContent.includes('暂未发布正式版'));
   await launcher.evaluate(() => window.finishOldCheck());
   assert.equal(await launcher.locator('#installAppUpdateBtn').isVisible(), false);
   assert.match(await launcher.locator('#appUpdateStatusLine').innerText(), /暂未发布正式版/);
+  assert.equal(await current.getAttribute('data-channel'), 'alpha');
+  assert.equal(await target.count(), 0);
   await channelButton('daily').click();
+  // The first progress event shows the artwork before the installer is ready.
+  await target.waitFor();
+  assert.equal(await launcher.locator('#installAppUpdateBtn').isVisible(), false);
+  assert.equal(await target.getAttribute('data-channel'), 'daily');
+  assert.equal(await target.getAttribute('data-mode'), 'update');
+  assert.match(await target.getAttribute('aria-label'), /0\.1\.6-alpha → 0\.1\.6-alpha\+daily\.64/);
+  assert.equal(await current.getAttribute('data-channel'), 'alpha');
+  assert.equal(await launcher.locator('#appUpdateSettings').evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  const fitsBanner = svg => svg.evaluate(async el => {
+    await document.fonts.ready;
+    const box = el.getBoundingClientRect();
+    const plate = el.querySelector('rect[x^="-"][height="204"]').getBBox();
+    const text = [...el.querySelectorAll('text')].filter(node => +node.getAttribute('font-size') > 22);
+    return box.width > 0 && Math.abs(box.height / box.width - 7 / 16) < .01 && text.every(node => {
+      const b = node.getBBox();
+      return b.x >= 0 && b.x + b.width < plate.x + plate.width && b.y >= plate.y && b.y + b.height <= plate.y + plate.height;
+    });
+  });
+  assert.ok(await fitsBanner(current));
+  assert.ok(await fitsBanner(target));
+  await launcher.evaluate(() => window.finishDownload());
   await launcher.locator('#installAppUpdateBtn').waitFor();
   assert.match(await launcher.locator('#appChannelHint').innerText(), /GitHub Actions/);
+  const swatches = () => launcher.locator('#appUpdateSettings svg').evaluateAll(svgs =>
+    svgs.map(svg => svg.querySelector('rect').getAttribute('fill')));
+  const dark = await swatches();
+  await launcher.locator('#quickThemeBtn').click();
+  const light = await swatches();
+  assert.ok(light.length === 2 && light.every((hex, i) => hex !== dark[i]));
+  await launcher.locator('#desktopNav [data-page="appearance"]').click();
+  await launcher.locator('#seedSwatches [data-color="#BE123C"]').click();
+  const tinted = await swatches();
+  assert.ok(tinted.length === 2 && tinted.every((hex, i) => hex !== light[i]));
+  await launcher.locator('#desktopNav [data-page="home"]').click();
+  assert.equal(await launcher.locator('#homeUpdateBanner svg').getAttribute('data-channel'), 'daily');
+  assert.match(await launcher.locator('#homeUpdateTitle').textContent(), /已就绪/);
+  await launcher.locator('#openAppUpdateBtn').click();
+  await target.waitFor();
   await channelButton('stable').click();
   await launcher.locator('#installAppUpdateBtn').waitFor({ state: 'hidden' });
+  assert.equal(await target.count(), 0);
+  assert.equal(await launcher.locator('#homeUpdateBanner svg').count(), 0);
+  assert.equal(await launcher.locator('#homeAppUpdate').evaluate(el => el.hidden), true);
   await launcher.evaluate(() => { window.failSave = true; });
   await channelButton('daily').click();
   assert.equal(await channelButton('stable').evaluate(el => el.selected), true);
@@ -95,6 +151,28 @@ try {
   assert.deepEqual([saved.appUpdateChannel, saved.deployment.channel], ['stable', 'LIVE']);
   assert.ok(await launcher.locator('#appUpdateSettings').evaluate(el => el.scrollWidth <= el.clientWidth));
   await launcher.close();
+
+  // Browser preview has no native installer bridge. Only supply update metadata.
+  await page.setViewportSize({ width: 950, height: 620 });
+  await page.goto(`${origin}/installer/index.html`);
+  await page.evaluate(() => window.FlowstrapInstallerAPI.setUpdateInfo({
+    currentVersion: '1.0.0', latestVersion: '1.0.1', updateAvailable: true, installer: {}
+  }));
+  const installerArt = page.locator('#installerUpdateArtwork svg');
+  await installerArt.waitFor();
+  assert.equal(await installerArt.getAttribute('data-channel'), 'stable');
+  assert.ok(await fitsBanner(installerArt));
+  const installerColor = () => installerArt.locator('rect').first().getAttribute('fill');
+  const before = await installerColor();
+  await page.locator('#schemeToggleBtn').click();
+  assert.notEqual(await installerColor(), before);
+  await page.evaluate(() => window.FlowstrapInstallerAPI.setUpdateInfo({
+    currentVersion: '1.0.0', latestVersion: '1.0.1', updateAvailable: true, installer: null
+  }));
+  assert.equal(await installerArt.isVisible(), true);
+  assert.equal(await page.locator('#updateDownloadBtn').isVisible(), false);
+  await page.evaluate(() => window.FlowstrapInstallerAPI.setMode('uninstall'));
+  assert.equal(await installerArt.isVisible(), false);
 
   await page.setViewportSize({ width: 384, height: 276 });
   await page.addInitScript(() => {

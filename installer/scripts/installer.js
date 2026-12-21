@@ -1,3 +1,5 @@
+import { mountBanner } from '../../scripts/banner-view.js';
+
 (function () {
   const DEFAULT_PATH = '%LocalAppData%\\Flowstrap';
 
@@ -86,6 +88,7 @@
     if (window.FlowstrapMonet) {
       window.FlowstrapMonet.apply(state.theme.seed, state.theme.scheme, state.theme.variant);
     }
+    renderUpdateArtwork();
     const btn = document.getElementById('schemeToggleBtn');
     if (btn) {
       btn.innerHTML = `<span class="ico">${window.FlowstrapIcons.svg(state.theme.scheme === 'dark' ? 'sun' : 'moon')}</span>`;
@@ -124,6 +127,15 @@
     el.checked = Boolean(val);
   }
 
+  function renderUpdateArtwork() {
+    if (document.getElementById('updateBanner').hidden || !latestUpdate?.updateAvailable) return;
+    mountBanner(document.getElementById('installerUpdateArtwork'), {
+      channel: latestUpdate.channel,
+      fromVersion: latestUpdate.currentVersion || installerVersion,
+      toVersion: latestUpdate.latestVersion
+    }, { ...state.theme, color: state.theme.seed });
+  }
+
   function renderAll() {
     const meta = MODE_META[state.mode];
     const isUninstall = state.mode === 'uninstall';
@@ -154,7 +166,7 @@
     let heroSubText = !isUninstall && installedPath ? '已安装，可重新安装或更改选项' : meta.heroSub;
     if (!isUninstall && installerVersion) {
       if (latestUpdate?.updateAvailable) {
-        heroSubText = `当前安装包 v${installerVersion} · GitHub 最新版 v${latestUpdate.latestVersion}`;
+        heroSubText = `当前安装包 v${installerVersion}`;
       } else if (checkingUpdate) {
         heroSubText = `v${installerVersion} · 正在检查 GitHub 最新版本…`;
       } else if (latestUpdate) {
@@ -166,12 +178,14 @@
     document.getElementById('heroSub').textContent = heroSubText;
     const banner = document.getElementById('updateBanner');
     if (banner) {
-      const showBanner = !isUninstall && !uninstallOnly && Boolean(latestUpdate?.updateAvailable && latestUpdate?.installer);
+      const showBanner = !isUninstall && !uninstallOnly && Boolean(latestUpdate?.updateAvailable && latestUpdate.latestVersion);
       banner.hidden = !showBanner;
       if (showBanner) {
         document.getElementById('updateBannerTitle').textContent = `发现新版本 v${latestUpdate.latestVersion}`;
-        document.getElementById('updateBannerDesc').textContent =
-          '自动选择 GitHub 直连或 GH Proxy 加速，校验通过后启动新版安装程序。';
+        document.getElementById('updateDownloadBtn').hidden = !latestUpdate.installer;
+        document.getElementById('updateBannerDesc').textContent = latestUpdate.installer
+          ? '校验通过后自动打开新版安装程序。' : '新版安装包尚未发布，可继续安装当前版本。';
+        renderUpdateArtwork();
       }
     }
     document.getElementById('welcomeSplitToggle').hidden = uninstallOnly;

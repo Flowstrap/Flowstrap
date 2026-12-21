@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 1420",
     "build": "vite build",
+    "banner": "node scripts/generate-release-banner.mjs",
     "preview": "vite preview --host 127.0.0.1",
     "tauri": "node scripts/run-tauri.js",
     "tauri:dev": "node scripts/run-tauri.js dev",
@@ -15,6 +16,7 @@
   },
   "dependencies": {
     "@m3e/web": "2.14.1",
+    "@material/material-color-utilities": "0.4.0",
     "@tauri-apps/api": "2.13.0",
     "@tauri-apps/plugin-dialog": "2.9.0"
   },

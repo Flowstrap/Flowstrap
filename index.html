@@ -146,6 +146,15 @@
                 </div>
               </div>
 
+              <section class="home-update" id="homeAppUpdate" hidden>
+                <div class="fs-banner-stage" id="homeUpdateBanner"></div>
+                <div class="home-update-copy">
+                  <h2 class="item-title" id="homeUpdateTitle">发现启动器更新</h2>
+                  <div class="item-desc" id="homeUpdateVersion"></div>
+                  <m3e-button variant="tonal" id="openAppUpdateBtn">查看更新</m3e-button>
+                </div>
+              </section>
+
               <div class="shape-kpi-grid">
                 <button class="shape-tile tile-squircle" data-jump="engine" type="button">
                   <div class="tile-top">
@@ -1021,26 +1030,28 @@
                     </m3e-button>
                   </div>
                 </div>
-                <div class="m3e-list" id="appUpdateSettings">
+                <div id="appUpdateSettings">
+                  <div class="fs-banner-stage" id="currentVersionBanner"></div>
+                  <div class="fs-banner-stage" id="updateReleaseBanner" hidden></div>
+                  <div class="app-update-summary">
+                    <div class="item-title" id="installedChannel">当前版本</div>
+                    <div id="appVersionPill"></div>
+                    <div class="item-desc" id="appUpdateStatusLine" role="status">打开时自动检查并下载，退出时安装。</div>
+                    <m3e-linear-progress-indicator id="appUpdateProgress" aria-label="启动器下载进度" max="100" value="0" hidden></m3e-linear-progress-indicator>
+                  </div>
+                </div>
+                <div class="m3e-list app-update-options">
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title" id="appChannelLabel">更新频道</div>
                       <div class="item-desc" id="appChannelHint"></div>
+                      <div class="item-desc" id="appUpdateSource"></div>
                     </div>
                     <m3e-button-group id="appUpdateChannel" variant="connected" aria-labelledby="appChannelLabel" aria-describedby="appChannelHint">
                       <m3e-button variant="tonal" toggle value="daily">Daily</m3e-button>
                       <m3e-button variant="tonal" toggle value="alpha" selected>Alpha</m3e-button>
                       <m3e-button variant="tonal" toggle value="stable">Stable</m3e-button>
                     </m3e-button-group>
-                  </div>
-                  <div class="m3e-list-item">
-                    <div class="item-copy">
-                      <div class="item-title">自动更新</div>
-                      <div class="item-desc" id="appUpdateStatusLine" role="status">打开时自动检查并下载，退出时安装。</div>
-                      <div class="item-desc" id="appUpdateSource"></div>
-                      <m3e-linear-progress-indicator id="appUpdateProgress" aria-label="启动器下载进度" max="100" value="0" hidden></m3e-linear-progress-indicator>
-                    </div>
-                    <span class="version-pill" id="appVersionPill"></span>
                   </div>
                 </div>
               </div>

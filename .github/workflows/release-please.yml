@@ -89,6 +89,19 @@ jobs:
           $assets = @(Get-ChildItem -Path $dir -Filter "*.exe" | ForEach-Object { $_.FullName })
           $assets += (Resolve-Path "$dir/SHA256SUMS.txt").Path
           gh release upload $env:TAG @assets --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Installer upload failed" }
           if ($env:VERSION -match '^0\.' -or $env:VERSION -match '-') {
             gh release edit $env:TAG --prerelease
           }
+
+      - name: Render light and dark update banners
+        env:
+          VERSION: ${{ needs.release-please.outputs.version }}
+        run: node scripts/generate-release-banner.mjs --changelog --to "$env:VERSION" --pack release-art
+
+      - name: Attach update artwork and preserve release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release-please.outputs.tag_name }}
+          VERSION: ${{ needs.release-please.outputs.version }}
+        run: node scripts/publish-release-banner.mjs

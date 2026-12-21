@@ -602,10 +602,35 @@ m3e-theme {
 }
 #page-deployment [hidden] { display: none; }
 #appUpdateProgress { margin-block-start: 10px; }
-#appUpdateSettings .m3e-list-item,
+#appUpdateSettings, .home-update {
+  display: grid;
+  grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+}
+#appUpdateSettings:has(#updateReleaseBanner:not([hidden])) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#updateReleaseBanner:not([hidden]) + .app-update-summary { grid-column: 1 / -1; }
+#updateReleaseBanner:not([hidden]) + .app-update-summary :is(.item-title, #appVersionPill) { display: inline; margin-inline-end: 6px; }
+.app-update-summary, .home-update-copy {
+  padding: 18px 22px;
+  border-radius: var(--shape-lg-inc);
+  background: var(--sys-surface-container);
+  align-self: stretch;
+  align-content: center;
+  min-width: 0;
+}
+#appVersionPill { font-weight: 650; color: var(--sys-primary); margin-block: 4px 10px; }
+#appUpdateStatusLine { overflow-wrap: anywhere; }
+#appVersionPill, #homeUpdateVersion { overflow-wrap: anywhere; user-select: text; font-variant-numeric: tabular-nums; }
+.home-update[hidden] { display: none; }
+.home-update h2 { margin: 0; font-size: 19px; }
+#openAppUpdateBtn { margin-block-start: 14px; }
+.app-update-options .m3e-list-item,
 #gameStorage .m3e-list-item { flex-wrap: wrap; gap: 14px; }
-#appUpdateSettings .item-copy { flex-basis: 260px; }
-#appVersionPill { max-width: 100%; height: auto; min-height: 32px; overflow-wrap: anywhere; user-select: text; }
+.app-update-options .item-copy { flex-basis: 260px; }
+@media (max-width: 650px) {
+  #appUpdateSettings, #appUpdateSettings:has(#updateReleaseBanner:not([hidden])), .home-update { grid-template-columns: minmax(0, 1fr); }
+}
 #gameStorage .item-copy { flex-basis: 320px; }
 #gameFolderPath { overflow-wrap: anywhere; user-select: text; }
 #gameMoveDialog[open] { width: min(460px, 100% - 40px); }

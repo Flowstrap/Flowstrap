@@ -5,6 +5,8 @@ import { createModCatalog } from './mod-catalog.js';
 import { bindLinker } from './linker.js';
 import { createOverlaySettings, overlayDefaults } from './overlay-settings.js';
 import { bindChoice } from './overlay-controls.js';
+import { mountBanner } from './banner-view.js';
+import { detectChannelFromVersion } from './release-banner.js';
 import './icons.js';
 import './monet.js';
 import { createGameFonts, fontLabel, fontMetadata } from './game-fonts.js';
@@ -66,7 +68,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     activePage: 'home',
     sidebarCollapsed: false,
     keepInBackground: false,
-    appUpdateChannel: appVersion.includes('+daily.') ? 'daily' : appVersion.split('+')[0].includes('-') ? 'alpha' : 'stable',
+    appUpdateChannel: detectChannelFromVersion(appVersion),
     dirty: false,
     theme: {
       color: '#00AEC9',
@@ -252,6 +254,12 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
       await listen('flowstrap:app-update-progress', event => {
         const { requestId, percent, version } = event.payload;
         if (!appUpdateBusy || requestId !== updateTicket || !Number.isFinite(percent)) return;
+        // The native downloader emits 0 before opening the connection. Don't
+        // wait for a large package to finish before showing the update.
+        if (version && version !== availableUpdate?.toVersion) {
+          showUpdateArtwork({ channel: state.appUpdateChannel, fromVersion: installedVersion, toVersion: version });
+        }
+        homeUpdateTitle.textContent = percent >= 100 ? '正在校验安装包' : `正在下载更新 · ${percent}%`;
         const bar = document.getElementById('appUpdateProgress');
         bar.hidden = false;
         appStatus.setAttribute('aria-busy', 'true');
@@ -565,6 +573,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     themeEl.setAttribute('motion', state.theme.expressiveMotion ? 'expressive' : 'standard');
 
     window.FlowstrapMonet.apply(state.theme.color, state.theme.scheme, state.theme.variant);
+    renderAppBanners();
     overlay.sync();
 
     const isLight = state.theme.scheme === 'light';
@@ -1547,7 +1556,35 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
   const appRestart = document.getElementById('installAppUpdateBtn');
   const appStatus = document.getElementById('appUpdateStatusLine');
   const appPill = document.getElementById('appVersionPill');
-  appPill.textContent = `v${appVersion}`;
+  const homeUpdateTitle = document.getElementById('homeUpdateTitle');
+  let installedVersion = appVersion;
+  let availableUpdate = null;
+
+  function renderAppBanners() {
+    const theme = { ...state.theme, contrast: state.contrast };
+    // Installed build identity is independent of the selected update feed.
+    const channel = detectChannelFromVersion(installedVersion);
+    document.getElementById('installedChannel').textContent = `当前版本 · ${channel[0].toUpperCase() + channel.slice(1)}`;
+    appPill.textContent = `v${installedVersion}`;
+    mountBanner(document.getElementById('currentVersionBanner'), { channel, version: installedVersion }, theme);
+    const update = document.getElementById('updateReleaseBanner');
+    const home = document.getElementById('homeUpdateBanner');
+    update.hidden = document.getElementById('homeAppUpdate').hidden = !availableUpdate;
+    if (!availableUpdate) {
+      update.replaceChildren();
+      home.replaceChildren();
+      return;
+    }
+    mountBanner(update, availableUpdate, theme);
+    home.replaceChildren(update.firstElementChild.cloneNode(true));
+    document.getElementById('homeUpdateVersion').textContent = `v${availableUpdate.toVersion}`;
+  }
+
+  function showUpdateArtwork(update) {
+    availableUpdate = update;
+    homeUpdateTitle.textContent = '发现启动器更新';
+    renderAppBanners();
+  }
   const selectAppChannel = bindChoice(document.getElementById('appUpdateChannel'), changeAppChannel);
 
   function renderAppChannel() {
@@ -1563,6 +1600,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     clearTimeout(retryTimer);
     retryDelay = 60_000;
     appRestart.hidden = true;
+    showUpdateArtwork(null);
     appCheck.hidden = appCheck.disabled = appUpdateBusy = false;
     appStatus.removeAttribute('aria-busy');
     appStatus.textContent = '打开时自动检查并下载，退出时安装。';
@@ -1605,8 +1643,12 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
       // Rust selects the release and keeps the verified installer until exit.
       const { release, staged, managed } = await tauri.call('check_app_update', { requestId });
       if (requestId !== updateTicket || release.channel !== state.appUpdateChannel) return;
-      appPill.textContent = `v${release.currentVersion}`;
+      installedVersion = release.currentVersion;
+      showUpdateArtwork(release.updateAvailable || staged ? {
+        channel: release.channel, fromVersion: installedVersion, toVersion: release.latestVersion
+      } : null);
       if (staged) {
+        homeUpdateTitle.textContent = '启动器更新已就绪';
         appStatus.textContent = `v${release.latestVersion} 已就绪，退出 Flowstrap 时自动安装。`;
         appCheck.hidden = true;
         appRestart.hidden = false;
@@ -1628,6 +1670,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
       }
     } catch (error) {
       if (requestId !== updateTicket) return;
+      if (availableUpdate) homeUpdateTitle.textContent = '更新失败，稍后重试';
       appStatus.textContent = `启动器更新失败，稍后自动重试：${error?.message || error}`;
       if (!silent) showSnackbar(appStatus.textContent, 'alert');
       retryAppUpdate();
@@ -1693,6 +1736,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     document.getElementById('menuDemoLaunch').addEventListener('click', runDemoLaunchPreview);
     document.getElementById('previewSplashBtn').addEventListener('click', runDemoLaunchPreview);
     document.getElementById('checkUpdatePageBtn').addEventListener('click', () => void runOperation('checkUpdate', state.deployment.channel));
+    document.getElementById('openAppUpdateBtn').addEventListener('click', () => switchPage('deployment'));
     appCheck.addEventListener('click', () => void checkAppUpdate(false));
     appRestart.addEventListener('click', () => void installAppUpdate());
 

@@ -18,6 +18,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -77,6 +78,9 @@ jobs:
       - name: Build frontend
         run: npm run build
 
+      - name: Check banner layout, channel colours and release notes
+        run: node --test tests/release-banner.mjs
+
       - name: Check launcher settings and chat in Edge
         run: node tests/overlay.mjs
 
@@ -106,5 +110,49 @@ jobs:
         with:
           name: flowstrap-windows-nsis-v${{ steps.stamp.outputs.version }}
           path: src-tauri/target/release/bundle/nsis/Flowstrap_${{ steps.stamp.outputs.version }}_*-setup.exe
+          retention-days: 14
+          if-no-files-found: error
+
+      # Keep the updater's single-EXE archive separate from social assets.
+      - name: Find the previous successful Daily installer
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        id: previous
+        # If GitHub cannot supply history, label only the new build.
+        continue-on-error: true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $base = "repos/$env:GITHUB_REPOSITORY/actions"
+          $list = gh api "$base/workflows/ci.yml/runs?branch=main&status=success&per_page=30" | ConvertFrom-Json
+          $previous = $list.workflow_runs | Where-Object {
+            $_.head_repository.full_name -eq $env:GITHUB_REPOSITORY -and
+            $_.head_branch -eq 'main' -and ($_.event -in 'push','workflow_dispatch') -and
+            $_.run_number -lt [int]$env:GITHUB_RUN_NUMBER
+          } | Sort-Object run_number -Descending | Select-Object -First 1
+          if ($previous) {
+            $items = gh api "$base/runs/$($previous.id)/artifacts" | ConvertFrom-Json
+            $stamp = "daily\.$($previous.run_number)\.$($previous.run_attempt)\.\d{4}-\d{2}-\d{2}"
+            foreach ($item in $items.artifacts) {
+              if (!$item.expired -and $item.name -cmatch "^flowstrap-windows-nsis-v([0-9A-Za-z.+-]+[+.]${stamp})$") {
+                "version=$($Matches[1])" >> $env:GITHUB_OUTPUT
+                break
+              }
+            }
+          }
+
+      - name: Generate Daily update artwork
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          PREVIOUS: ${{ steps.previous.outputs.version }}
+          VERSION: ${{ steps.stamp.outputs.version }}
+        run: node scripts/generate-release-banner.mjs "--from=$env:PREVIOUS" --to "$env:VERSION" --pack release-art
+
+      - name: Upload Daily PNG and SVG artwork
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: flowstrap-banners-v${{ steps.stamp.outputs.version }}
+          path: release-art/flowstrap-update-*
           retention-days: 14
           if-no-files-found: error

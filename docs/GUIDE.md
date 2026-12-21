@@ -16,6 +16,23 @@
 
 版本、大小和 SHA-256 由 GitHub 直接提供，不经过 GH Proxy。允许预发布版本的客户端在 GitHub 版本接口受限时还会检查官方发布订阅源。下载或校验失败时换线路重试，校验未通过不会安装。Roblox 客户端和账号请求不走 GH Proxy。
 
+### 版本与更新横幅
+
+「渠道与缓存」里的当前版本图按正在运行的程序显示，不会跟着订阅频道改变。发现新版时，概览、更新设置和安装向导显示目标版本的更新图。图案随深浅色切换，颜色由频道种子色和当前主题色混合生成。
+
+发布新 Release 时，工作流在原说明前插入适配深浅色的更新图，并附上 PNG 和 SVG。Daily 的更新图可从对应 Actions 构建的 `flowstrap-banners-v…` 单独下载，不在安装包里。
+
+本地导图需要 Node.js 22、项目依赖和 Microsoft Edge。在仓库根目录运行：
+
+```sh
+# 从当前版本的更新日志读取上一版，同时导出深浅两套 PNG 和 SVG
+npm run banner -- --changelog --pack dist/artwork
+# 输出当前版本图，可指定与启动器相同的主题种子色
+npm run banner -- --mode current --seed "#00AEC9" --pack dist/artwork
+```
+
+可用 `--from`、`--to` 指定新旧版本，`--channel daily|alpha|stable` 指定频道。`--ratio release`（默认）、`16x9`、`og` 的 PNG 尺寸分别是 2560×1120、2560×1440 和 2400×1260。仅需单张时，用 `--scheme light --out dist/update.png` 替换 `--pack dist/artwork`。
+
 ## 游戏内叠加层与布局
 
 - 进入 Roblox Player 后按 `Alt + F` 呼出菜单，按同键或 `Esc` 返回游戏；若热键被占用会自动尝试 `Alt + Shift + F`，可在「集成 → 游戏内叠加层」修改。
