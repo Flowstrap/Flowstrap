@@ -915,9 +915,13 @@
                   <div class="m3e-list">
                     <div class="m3e-list-item swatch-item">
                       <div class="item-copy">
-                        <div class="item-title">主题种子色</div>
-                        <div class="item-desc">由 Google HCT 色彩引擎实时生成整套 M3E 纯色调色板</div>
+                        <div class="item-title">主题配色</div>
+                        <div class="item-desc">选固定种子色，或跟随本地时间换一枚莫奈种子色</div>
                       </div>
+                      <m3e-button-group id="seedMode" variant="connected" aria-label="主题配色来源">
+                        <m3e-button variant="tonal" toggle value="fixed" selected>固定</m3e-button>
+                        <m3e-button variant="tonal" toggle value="time">时段</m3e-button>
+                      </m3e-button-group>
                       <div class="swatch-grid" id="seedSwatches">
                         <button class="swatch-tile active" data-color="#00AEC9" style="background: #00AEC9;" title="青蓝" type="button"></button>
                         <button class="swatch-tile" data-color="#6750A4" style="background: #6750A4;" title="莫奈紫" type="button"></button>
@@ -931,6 +935,28 @@
                           <input type="color" id="customSeedPicker" value="#00AEC9" aria-label="自定义种子色" />
                           <span class="ico sm" data-ico="palette"></span>
                         </label>
+                      </div>
+                      <div class="time-color-panel" id="timePalette" hidden>
+                        <div class="time-color-card">
+                          <span class="time-color-shape-wrap" aria-hidden="true">
+                            <m3e-shape id="timeColorShape" name="flower"></m3e-shape>
+                          </span>
+                          <div class="time-color-copy">
+                            <div class="time-color-line">
+                              <span class="time-color-period" id="timeColorName">上午 · 09:00–11:59</span>
+                              <span class="time-color-clock" id="timeColorClock">10:30</span>
+                            </div>
+                            <div class="item-desc">本次种子色 · <span id="timeColorSeed">晴空蓝</span></div>
+                            <code class="time-color-hex" id="timeColorHex">#397999</code>
+                          </div>
+                        </div>
+                        <div class="time-color-actions">
+                          <m3e-button variant="tonal" id="shuffleTimeColor">
+                            <span class="ico sm" slot="icon" data-ico="shuffle" aria-hidden="true"></span>
+                            再抽一枚
+                          </m3e-button>
+                          <m3e-button variant="text" id="pinTimeColor">用作固定色</m3e-button>
+                        </div>
                       </div>
                     </div>
 

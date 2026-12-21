@@ -53,7 +53,7 @@ try {
         if (cmd === 'rb_linker_get_config') return { config: {} };
         if (cmd === 'rb_linker_status') return { running: false };
         if (cmd === 'roblox_storage') return { path: 'D:/Roblox', bytes: 1024 };
-        if (cmd === 'configure_overlay') return;
+        if (cmd === 'configure_overlay') { window.overlayColor = args.theme.color; return; }
         if (cmd === 'set_app_update_channel') {
           if (window.failSave) throw new Error('保存失败');
           window.channelWrites.push(args.channel);
@@ -150,6 +150,58 @@ try {
   const saved = await launcher.evaluate(() => window.FlowstrapAPI.getConfig());
   assert.deepEqual([saved.appUpdateChannel, saved.deployment.channel], ['stable', 'LIVE']);
   assert.ok(await launcher.locator('#appUpdateSettings').evaluate(el => el.scrollWidth <= el.clientWidth));
+
+  // Freeze only the palette scenario; keep the update checks on their normal clock.
+  await launcher.clock.setFixedTime(new Date(2026, 0, 15, 10, 30));
+  await launcher.locator('#desktopNav [data-page="appearance"]').click();
+  const manual = saved.theme.color.toUpperCase(); // Swatch selected for the banners above.
+  const seedButton = value => launcher.locator(`#seedMode m3e-button[value="${value}"]`);
+  const checkSeed = async (mode, stored = manual) => {
+    const fixed = mode === 'fixed';
+    await launcher.locator(fixed ? '#seedSwatches' : '#timePalette').waitFor();
+    assert.equal(await launcher.locator(fixed ? '#timePalette' : '#seedSwatches').isVisible(), false);
+    assert.equal(await seedButton(mode).evaluate(el => el.selected), true);
+    const theme = await launcher.evaluate(() => window.FlowstrapAPI.getConfig().theme);
+    assert.deepEqual([theme.colorMode, theme.color.toUpperCase()], [mode, stored]);
+    const seed = (await launcher.locator('#appTheme').getAttribute('color')).toUpperCase();
+    assert.match(seed, /^#[0-9A-F]{6}$/);
+    if (fixed) assert.equal(seed, stored);
+    await launcher.waitForFunction(color => window.overlayColor?.toUpperCase() === color, seed);
+    return seed;
+  };
+  const shuffle = async previous => {
+    await launcher.locator('#shuffleTimeColor').click();
+    const next = await checkSeed('time');
+    assert.notEqual(next, previous);
+    return next;
+  };
+  const pickTimeColor = async () => {
+    await seedButton('time').click();
+    const first = await checkSeed('time');
+    assert.match(await launcher.locator('#timeColorName').innerText(), /\p{Script=Han}/u);
+    const next = await shuffle(first);
+    // A random match would make restoring the manual color indistinguishable from pinning.
+    return next === manual ? shuffle(next) : next;
+  };
+  const readLogoMark = () => launcher.locator('#appTheme').evaluate(el => el.style.getPropertyValue('--flow-mark'));
+  const readBannerMarkup = () => launcher.locator('#currentVersionBanner svg').evaluate(el => el.outerHTML);
+  await checkSeed('fixed');
+  const fixedLogoMark = await readLogoMark();
+  const fixedBannerMarkup = await readBannerMarkup();
+  await pickTimeColor();
+  const timedLogoMark = await readLogoMark();
+  assert.notEqual(timedLogoMark, fixedLogoMark);
+  assert.notEqual(await readBannerMarkup(), fixedBannerMarkup);
+  await seedButton('fixed').click();
+  await checkSeed('fixed');
+  assert.equal(await readLogoMark(), fixedLogoMark);
+  assert.equal(await readBannerMarkup(), fixedBannerMarkup);
+  const pinned = await pickTimeColor();
+  const pinnedLogoMark = await readLogoMark();
+  await launcher.locator('#pinTimeColor').click();
+  await checkSeed('fixed', pinned);
+  assert.equal(await readLogoMark(), pinnedLogoMark);
+  assert.notEqual(await readBannerMarkup(), fixedBannerMarkup);
   await launcher.close();
 
   // Browser preview has no native installer bridge. Only supply update metadata.

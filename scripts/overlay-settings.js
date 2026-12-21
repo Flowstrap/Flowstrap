@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import '@m3e/web/checkbox';
 import { bindChoice } from './overlay-controls.js';
+import { getTimeColor } from './time-palette.js';
 
 export const overlayDefaults = {
   enabled: true, shortcut: 'Alt+F', saveShortcut: 'Alt+Shift+S', autoReplay: true, monitorFallback: false,
@@ -117,7 +118,8 @@ export function createOverlaySettings({ desktop, state, dirty, error, rejoin, rp
     await theme.updateComplete;
     const roles = ['surface', 'surface-container-high', 'on-surface', 'primary', 'error', 'on-error'];
     const hud = Object.fromEntries(roles.map(role => [role, window.FlowstrapMonet.readComputedHex(theme, '--sys-' + role)]));
-    const args = { prefs, theme: { ...model.theme, contrast: model.contrast, hud } };
+    const seed = model.theme.colorMode === 'time' ? getTimeColor().hex : model.theme.color;
+    const args = { prefs, theme: { ...model.theme, color: seed || model.theme.color, contrast: model.contrast, hud } };
     const next = JSON.stringify(args);
     if (next === lastSent) return;
     lastSent = next;

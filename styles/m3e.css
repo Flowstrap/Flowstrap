@@ -918,6 +918,60 @@ m3e-theme {
   gap: 16px;
 }
 
+/* Time-aware Monet seed selection. The changing sample is labelled in text as well as colour. */
+#seedMode { align-self: flex-start; }
+#seedSwatches[hidden], #timePalette[hidden] { display: none; }
+.time-color-panel { display: grid; gap: 12px; width: 100%; }
+.time-color-card {
+  display: grid;
+  grid-template-columns: 60px minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  padding: 16px 18px;
+  background: var(--sys-primary-container);
+  border-radius: var(--shape-lg-inc);
+  color: var(--sys-on-primary-container);
+}
+.time-color-shape-wrap {
+  width: 60px;
+  height: 60px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 60px;
+  color: var(--sys-primary);
+}
+#timeColorShape {
+  width: 60px;
+  height: 60px;
+  --m3e-shape-size: 60px;
+  --m3e-shape-container-color: var(--sys-primary);
+  --m3e-shape-transition: var(--m3e-spring-effects, 420ms cubic-bezier(.2, .8, .2, 1));
+  color: var(--sys-primary);
+}
+.time-color-copy { min-width: 0; }
+.time-color-line { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 12px; }
+.time-color-period { font-size: 17px; font-weight: 720; letter-spacing: -.02em; }
+.time-color-clock {
+  color: var(--sys-on-primary-container);
+  opacity: .8;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.time-color-hex {
+  display: inline-block;
+  margin-block-start: 6px;
+  color: var(--sys-on-primary-container);
+  opacity: .76;
+  font: 12px/1.35 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.time-color-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+@media (max-width: 520px) {
+  .time-color-card { grid-template-columns: 48px minmax(0, 1fr); gap: 12px; padding: 14px; }
+  .time-color-shape-wrap, #timeColorShape { width: 48px; height: 48px; --m3e-shape-size: 48px; }
+}
+
 /* Monet Swatches & Palette Strip */
 .swatch-item {
   flex-direction: column;

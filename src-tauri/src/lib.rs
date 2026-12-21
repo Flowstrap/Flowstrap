@@ -930,6 +930,7 @@ pub(crate) fn default_config() -> Value {
         "appUpdateChannel": app_update::Channel::default(),
         "theme": {
             "color": "#00AEC9",
+            "colorMode": "fixed",
             "scheme": "dark",
             "variant": "expressive",
             "expressiveMotion": true,
@@ -1031,6 +1032,7 @@ fn normalize_config(mut cfg:Value)->Result<Value,String>{
     if !cfg["engine"]["fps"].as_u64().is_some_and(|fps|fps<=360){return Err("帧率必须在 0–360 内".into());}
     let theme=&cfg["theme"];
     if !theme["color"].as_str().and_then(|s|s.strip_prefix('#')).is_some_and(|s|s.len()==6 && s.bytes().all(|b|b.is_ascii_hexdigit()))
+        || !matches!(theme["colorMode"].as_str(),Some("fixed"|"time"))
         || !matches!(theme["scheme"].as_str(),Some("dark"|"light"))
         || !matches!(theme["variant"].as_str(),Some("tonal-spot"|"vibrant"|"expressive"|"monochrome"))
         || !matches!(theme["splashStyle"].as_str(),Some("m3e"|"fluent"|"vista"|"minimal")) {return Err("外观配置无效".into());}

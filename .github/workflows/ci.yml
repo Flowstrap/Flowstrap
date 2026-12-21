@@ -78,8 +78,8 @@ jobs:
       - name: Build frontend
         run: npm run build
 
-      - name: Check banner layout, channel colours and release notes
-        run: node --test tests/release-banner.mjs
+      - name: Check banners, time palette and release notes
+        run: node --test tests/release-banner.mjs tests/time-palette.mjs
 
       - name: Check launcher settings and chat in Edge
         run: node tests/overlay.mjs

@@ -9,6 +9,7 @@ import { mountBanner } from './banner-view.js';
 import { detectChannelFromVersion } from './release-banner.js';
 import './icons.js';
 import './monet.js';
+import { getTimeColor, localClock, shuffleTimeColor, timePeriodAt, TIME_PERIODS } from './time-palette.js';
 import { createGameFonts, fontLabel, fontMetadata } from './game-fonts.js';
 import { createRobloxStorage } from './roblox-storage.js';
 import { createLaunchWindow } from './launch-window.js';
@@ -72,6 +73,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     dirty: false,
     theme: {
       color: '#00AEC9',
+      colorMode: 'fixed',
       scheme: 'dark',
       variant: 'expressive',
       expressiveMotion: true,
@@ -496,6 +498,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
       } else next[key] = value;
     }
     if (!Object.hasOwn(APP_CHANNELS, next.appUpdateChannel)) throw new Error('启动器更新频道无效');
+    if (!['fixed', 'time'].includes(next.theme.colorMode)) next.theme.colorMode = 'fixed';
     if (!config?.fontScope && ['Inter', 'Noto Sans SC', 'JetBrains Mono'].includes(next.font)) next.fontScope = 'builder';
     if (!['all', 'builder'].includes(next.fontScope) || (next.font === 'Custom' && !next.customFont)) throw new Error('游戏字体设置不完整');
     next.fastFlags = flagsToRows(config?.fastFlags || {});
@@ -554,6 +557,38 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     document.getElementById('dirtyPill').classList.toggle('show', dirty);
   }
 
+  function activeThemeColor() {
+    return state.theme.colorMode === 'time' ? getTimeColor().hex : state.theme.color;
+  }
+
+  function renderTimePalette(date = new Date(), palette = getTimeColor(date)) {
+    const period = TIME_PERIODS.find(item => item.id === palette.period) || timePeriodAt(date);
+    document.getElementById('timeColorName').textContent = `${period.name} · ${period.range}`;
+    document.getElementById('timeColorClock').textContent = localClock(date);
+    document.getElementById('timeColorSeed').textContent = palette.name;
+    document.getElementById('timeColorHex').textContent = palette.hex.toUpperCase();
+    const shape = document.getElementById('timeColorShape');
+    shape.name = period.shape;
+    shape.style.setProperty('--m3e-shape-container-color', palette.hex);
+    shape.style.setProperty('--m3e-shape-size', '60px');
+  }
+
+  function renderSeedMode(date = new Date()) {
+    const timed = state.theme.colorMode === 'time';
+    document.getElementById('timePalette').hidden = !timed;
+    document.getElementById('seedSwatches').hidden = timed;
+    selectSeedMode(timed ? 'time' : 'fixed');
+    if (timed) renderTimePalette(date);
+  }
+
+  function checkTimePalette() {
+    if (state.theme.colorMode !== 'time') return;
+    const date = new Date();
+    const color = getTimeColor(date).hex;
+    renderTimePalette(date);
+    if (document.getElementById('appTheme').getAttribute('color')?.toUpperCase() !== color.toUpperCase()) applyTheme();
+  }
+
   function updateMonetHexes() {
     requestAnimationFrame(() => {
       document.querySelectorAll('#monetStrip .monet-cell').forEach(cell => {
@@ -566,13 +601,14 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 
   function applyTheme() {
     const themeEl = document.getElementById('appTheme');
-    themeEl.setAttribute('color', state.theme.color);
+    const seedColor = activeThemeColor();
+    themeEl.setAttribute('color', seedColor);
     themeEl.setAttribute('scheme', state.theme.scheme);
     themeEl.setAttribute('variant', state.theme.variant);
     themeEl.setAttribute('contrast', state.contrast || 'standard');
     themeEl.setAttribute('motion', state.theme.expressiveMotion ? 'expressive' : 'standard');
 
-    window.FlowstrapMonet.apply(state.theme.color, state.theme.scheme, state.theme.variant);
+    window.FlowstrapMonet.apply(seedColor, state.theme.scheme, state.theme.variant);
     renderAppBanners();
     overlay.sync();
 
@@ -582,6 +618,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     quickIcon.innerHTML = svgIcon(quickIcon.dataset.ico);
     document.getElementById('quickThemeBtn').setAttribute('aria-label', isLight ? '切换到深色' : '切换到浅色');
     document.getElementById('customSeedPicker').value = state.theme.color;
+    renderSeedMode();
     document.getElementById('selThemeVariant').value = state.theme.variant;
     setSwitchState(document.getElementById('swExpressiveMotion'), state.theme.expressiveMotion);
 
@@ -1561,7 +1598,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
   let availableUpdate = null;
 
   function renderAppBanners() {
-    const theme = { ...state.theme, contrast: state.contrast };
+    const theme = { ...state.theme, color: activeThemeColor(), contrast: state.contrast };
     // Installed build identity is independent of the selected update feed.
     const channel = detectChannelFromVersion(installedVersion);
     document.getElementById('installedChannel').textContent = `当前版本 · ${channel[0].toUpperCase() + channel.slice(1)}`;
@@ -1585,6 +1622,12 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     homeUpdateTitle.textContent = '发现启动器更新';
     renderAppBanners();
   }
+  const selectSeedMode = bindChoice(document.getElementById('seedMode'), mode => {
+    state.theme.colorMode = mode;
+    applyTheme();
+    markDirty(true);
+  });
+
   const selectAppChannel = bindChoice(document.getElementById('appUpdateChannel'), changeAppChannel);
 
   function renderAppChannel() {
@@ -1988,6 +2031,17 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     });
 
     // Appearance
+    document.getElementById('shuffleTimeColor').addEventListener('click', () => {
+      if (state.theme.colorMode !== 'time') return;
+      shuffleTimeColor();
+      applyTheme();
+    });
+    document.getElementById('pinTimeColor').addEventListener('click', () => {
+      state.theme.color = activeThemeColor();
+      state.theme.colorMode = 'fixed';
+      applyTheme();
+      markDirty(true);
+    });
     document.querySelectorAll('#seedSwatches .swatch-tile').forEach(btn => {
       btn.addEventListener('click', () => { state.theme.color = btn.dataset.color; applyTheme(); markDirty(true); });
     });
@@ -2255,6 +2309,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     if (title) control.setAttribute('aria-label', title.textContent);
   });
   initRender();
+  setInterval(checkTimePalette, 60_000);
+  document.addEventListener('visibilitychange', checkTimePalette);
   if (isTauri) {
     setAppLoading(true);
     void tauri.bindEvents().then(() => tauri.hydrate()).then(() => { void checkAppUpdate(true); }).catch(showStartupError);
