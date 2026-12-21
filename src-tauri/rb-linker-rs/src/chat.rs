@@ -15,6 +15,7 @@ use std::{
 use tokio::sync::{mpsc, oneshot, watch};
 
 const MAX_LINES: usize = 40;
+pub const REPLY_INTERVAL: Duration = Duration::from_secs(2);
 const CHECK_INTERVAL: Duration = Duration::from_secs(15);
 const MAX_AGE: Duration = Duration::from_secs(25);
 const EXPIRED: &str = "直播状态已变化，未发送";
@@ -267,9 +268,7 @@ impl Chat {
             if !s.live() || s.generation != session {
                 return Err(EXPIRED);
             }
-            if s.last_send
-                .is_some_and(|t| t.elapsed() < Duration::from_secs(2))
-            {
+            if s.last_send.is_some_and(|t| t.elapsed() < REPLY_INTERVAL) {
                 return Err("发送太快，请稍后再试");
             }
             s.replies

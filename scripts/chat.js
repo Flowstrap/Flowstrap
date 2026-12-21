@@ -15,7 +15,7 @@ const chat = $('chat'), input = $('msg'), list = $('list');
 let view, themeKey, unread = 0, composing = false;
 // One in-memory draft per live broadcast, never persisted or shared with main.
 // A view epoch authorizes an individual interaction, not the lifetime of a draft.
-let draft = { busy: false };
+let draft = {}, wakeSend;
 
 function tip(text, error = false) {
   $('tip').textContent = text;
@@ -27,24 +27,39 @@ function message() {
 }
 
 function composer() {
-  $('mention').hidden = !draft.target;
-  $('who').textContent = draft.target ? `回复 ${draft.target.name}` : '';
+  clearTimeout(wakeSend);
+  if (!view?.replying) return;
+  const remaining = (draft.nextSend || 0) - performance.now();
+  const seconds = Math.max(0, Math.ceil(remaining / 1000));
   const length = Array.from(message()).length;
   $('count').textContent = `${length} / 20`;
   $('count').classList.toggle('over', length > 20);
-  $('send').disabled = input.readOnly = draft.busy;
-  $('clear').disabled = draft.busy;
-  if (draft.busy) tip('发送中…');
+  $('send').disabled = !!draft.pending || seconds > 0;
+  $('wait').hidden = !seconds;
+  $('wait').textContent = seconds ? `${seconds}s` : '';
+  $('send').setAttribute('aria-label', seconds ? `${seconds} 秒后可发送` : '发送弹幕');
+  $('recover').hidden = !draft.failed;
+  $('exitHint').hidden = !!draft.failed;
+  if (seconds) wakeSend = setTimeout(composer, remaining - (seconds - 1) * 1000 + 1);
+  if (draft.pending) tip('发送中…');
+  else if (draft.error) tip(draft.error, true);
   else if (length > 20) tip('内容超过 20 个字', true);
+  else if (seconds) tip(input.value.trim() ? '稍后可发送' : '已发送');
   else tip(draft.target || input.value.trim() ? 'Enter 发送' : '点击弹幕回复');
 }
 
+function syncTarget() {
+  $('mention').hidden = !view?.replying || !draft.target;
+  $('who').textContent = $('mention').hidden ? '' : `回复 ${draft.target.name}`;
+  list.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
+  if (draft.target) list.querySelector(`[data-seq="${draft.target.seq}"]`)?.setAttribute('aria-pressed', 'true');
+}
+
 function select(line) {
-  if (!view?.replying || draft.busy) return;
+  if (!view?.replying) return;
   draft.target = draft.target?.seq === line?.seq ? null : line;
-  for (const row of list.querySelectorAll('button')) {
-    row.setAttribute('aria-pressed', String(Number(row.dataset.seq) === draft.target?.seq));
-  }
+  draft.error = null;
+  syncTarget();
   composer();
   input.focus({ preventScroll: true });
 }
@@ -66,12 +81,17 @@ const faces = new IntersectionObserver(entries => {
       image.src = src;
       await image.decode();
       if (avatar.isConnected && epoch === view?.epoch) avatar.replaceChildren(image);
-    }).catch(() => { /* Leave the initial in place. */ });
+    }).catch(() => { /* Leave the initial in place. */ }).finally(() => {
+      // The native side discards avatar results for an expired interaction.
+      if (avatar.isConnected && view?.avatars && epoch !== view.epoch && !avatar.firstElementChild) {
+        faces.observe(avatar);
+      }
+    });
   }
 }, { root: list });
 
 function makeRow(line) {
-  const interactive = view.replying && !line.own;
+  const interactive = !line.own;
   const row = document.createElement(interactive ? 'button' : 'div');
   row.className = line.own ? 'row own' : 'row';
   row.dataset.seq = String(line.seq);
@@ -114,9 +134,14 @@ function catchUp() {
   list.scrollTop = list.scrollHeight;
 }
 
-function renderLines(reset) {
-  const newest = Number(list.lastElementChild?.dataset.seq || 0);
-  const follow = reset || !view.replying || list.scrollHeight - list.scrollTop - list.clientHeight < 18;
+function nearBottom() {
+  return list.scrollHeight - list.scrollTop - list.clientHeight < 18;
+}
+
+// Sequences are stable across interaction epochs. Keep overlapping rows (and
+// decoded faces) mounted when switching between the compact and history slices.
+function renderLines(reset, switched) {
+  const follow = reset || switched || !view.replying || nearBottom();
   if (reset) { faces.disconnect(); list.replaceChildren(); }
   const oldest = view.lines[0]?.seq ?? Infinity;
   while (list.firstElementChild && Number(list.firstElementChild.dataset.seq) < oldest) {
@@ -124,13 +149,22 @@ function renderLines(reset) {
     if (avatar) faces.unobserve(avatar);
     list.firstElementChild.remove();
   }
+  const first = Number(list.firstElementChild?.dataset.seq ?? Infinity);
+  const last = Number(list.lastElementChild?.dataset.seq ?? -1);
+  const history = document.createDocumentFragment(), incoming = document.createDocumentFragment();
   for (const line of view.lines) {
-    if (!reset && line.seq <= newest) continue;
+    if (line.seq >= first && line.seq <= last) continue;
     const row = makeRow(line);
-    if (!reset && follow) row.classList.add('incoming');
-    if (!follow) unread++;
-    list.append(row);
+    if (line.seq < first && first !== Infinity) {
+      history.append(row);
+    } else {
+      if (!reset && !switched && follow) row.classList.add('incoming');
+      if (!follow) unread++;
+      incoming.append(row);
+    }
   }
+  if (history.childElementCount) list.prepend(history);
+  if (incoming.childElementCount) list.append(incoming);
   if (follow) catchUp();
   else if (unread) {
     $('unread').textContent = `${unread} 条新弹幕`;
@@ -138,15 +172,10 @@ function renderLines(reset) {
   }
 }
 
-// Keep the newest message pinned while the available height changes, but
-// never pull a streamer away from a message they scrolled back to read.
-new ResizeObserver(() => {
-  if (view && (!view.replying || chat.getAnimations().length)) catchUp();
-}).observe(list);
-
 async function paint(next) {
-  const changed = next?.epoch !== view?.epoch || next?.draftId !== view?.draftId;
-  const rebuild = changed || next?.avatars !== view?.avatars;
+  const changed = next?.epoch !== view?.epoch || next?.draftId !== view?.draftId || next?.replying !== view?.replying;
+  const rebuild = next?.draftId !== view?.draftId || next?.avatars !== view?.avatars;
+  const previous = view;
   if (view?.replying && changed) {
     input.blur();
     composing = false;
@@ -155,6 +184,7 @@ async function paint(next) {
   }
   view = next;
   if (!view) {
+    clearTimeout(wakeSend);
     chat.hidden = true;
     faces.disconnect();
     list.replaceChildren();
@@ -162,19 +192,24 @@ async function paint(next) {
     input.value = $('who').textContent = '';
     return;
   }
-  if (draft.id !== view.draftId) draft = { id: view.draftId, busy: false };
+  if (draft.id !== view.draftId) draft = { id: view.draftId };
   const key = JSON.stringify(view.theme);
+  // A normal socket update must not disturb the editor, IME or shortcut UI.
+  if (!changed && !rebuild && previous.shortcut === view.shortcut
+    && previous.opacity === view.opacity && previous.compactHeight === view.compactHeight
+    && themeKey === key) {
+    renderLines(false, false);
+    return;
+  }
   if (key !== themeKey) {
     await applyOverlayTheme(view.theme);
     themeKey = key;
   }
-  const [top, height] = view.compact ?? [0, 100];
-  chat.style.setProperty('--read-top', `${top}%`);
-  chat.style.setProperty('--read-height', `${height}%`);
+  chat.style.setProperty('--read-height', `${view.compactHeight ?? 100}%`);
   chat.style.setProperty('--panel-opacity', String(view.opacity / 100));
   chat.classList.toggle('no-avatars', !view.avatars);
   chat.toggleAttribute('data-open', view.replying);
-  $('compose').inert = $('compose').hidden = !view.replying;
+  list.inert = $('compose').inert = $('compose').hidden = !view.replying;
   $('exit').hidden = input.disabled = !view.replying;
   $('hint').hidden = view.replying;
   const chord = view.shortcut?.replaceAll('+', ' + ');
@@ -183,11 +218,12 @@ async function paint(next) {
   $('keyLabel').textContent = chord ? '回复' : '快捷键不可用';
   $('exitHint').textContent = chord ? `${chord} / Esc 返回游戏` : 'Esc 返回游戏';
   if (changed) {
-    input.value = draft.text || '';
+    input.value = view.replying ? draft.text || '' : '';
+    syncTarget();
     composer();
   }
   chat.hidden = false;
-  renderLines(rebuild);
+  renderLines(rebuild, changed || previous?.compactHeight !== view.compactHeight);
   if (view.replying && changed) {
     input.focus({ preventScroll: true });
     if (draft.selection) input.setSelectionRange(...draft.selection);
@@ -218,46 +254,68 @@ function leave() {
   void invoke('chat_signal', { signal: 'leave', epoch: view.epoch }).catch(refresh);
 }
 
+function currentDraft() {
+  return { text: input.value, target: draft.target, selection: [input.selectionStart, input.selectionEnd] };
+}
+
+function replaceDraft(value) {
+  Object.assign(draft, value);
+  if (!view?.replying) return;
+  input.value = value.text;
+  input.setSelectionRange(...value.selection);
+  syncTarget();
+}
+
 $('compose').addEventListener('submit', async event => {
   event.preventDefault();
-  if (!view?.replying || draft.busy || composing) return;
+  if (!view?.replying || composing) return;
+  input.focus({ preventScroll: true });
+  if (draft.pending || performance.now() < (draft.nextSend || 0)) return;
   const text = message(), epoch = view.epoch;
   if (!input.value.trim() || Array.from(text).length > 20) {
     tip(!input.value.trim() ? '请输入弹幕' : '内容超过 20 个字', true);
-    input.focus();
     return;
   }
-  const sent = draft;
-  sent.busy = true;
+  // Detach the submitted draft immediately. An acknowledgement, even after a
+  // click back to Player, must never clear the next line or reclaim focus.
+  const session = draft, sent = currentDraft();
+  const nextSend = performance.now() + (view.sendIntervalMs || 0);
+  draft.pending = true;
+  draft.error = null;
+  replaceDraft({ text: '', target: null, selection: [0, 0] });
   composer();
   try {
     await invoke('chat_send', { epoch, text });
-    if (sent !== draft) return;
-    sent.busy = false;
-    sent.target = sent.selection = null;
-    sent.text = input.value = '';
-    list.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
-    composer();
-    // A delayed acknowledgement must not close a newly reopened editor.
-    if (view?.epoch === epoch) {
-      tip('已发送');
-      leave();
-    }
+    if (draft !== session) return;
+    draft.nextSend = nextSend;
   } catch (error) {
-    if (sent !== draft) return;
-    sent.busy = false;
-    if (!view?.replying) return;
-    composer();
-    tip(String(error), true);
-    if (view.epoch === epoch) input.focus();
+    if (draft !== session) return;
+    draft.error = error instanceof Error ? error.message : String(error);
+    if (composing || draft.target || (view?.replying ? input.value : draft.text)) draft.failed = sent;
+    else replaceDraft(sent);
+  } finally {
+    if (draft === session) {
+      draft.pending = false;
+      composer();
+    }
   }
 });
 
-input.addEventListener('input', composer);
+$('recover').addEventListener('click', () => {
+  if (!view?.replying || !draft.failed || draft.pending || composing) return;
+  const previous = currentDraft();
+  replaceDraft(draft.failed);
+  draft.failed = previous.text || previous.target ? previous : null;
+  draft.error = null;
+  composer();
+  input.focus({ preventScroll: true });
+});
+input.addEventListener('input', () => { draft.error = null; composer(); });
 input.addEventListener('compositionstart', () => { composing = true; });
 input.addEventListener('compositionend', () => { composing = false; });
 document.addEventListener('keydown', event => {
   if (event.isComposing || composing || event.keyCode === 229 || !view?.replying) return;
+  if (event.key === 'Enter' && event.repeat) event.preventDefault();
   if (event.key === 'Escape') { event.preventDefault(); leave(); }
 });
 $('send').addEventListener('click', () => $('compose').requestSubmit());

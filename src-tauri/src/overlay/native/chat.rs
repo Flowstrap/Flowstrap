@@ -30,7 +30,7 @@ pub(in crate::overlay) struct Access {
     epoch: u32,
     replying: bool,
     key_available: bool,
-    compact: [f64; 2],
+    panel: Panel,
 }
 
 fn protected(hwnd: HWND) -> bool {
@@ -101,7 +101,9 @@ pub(in crate::overlay) fn snapshot(window: &WebviewWindow) -> Option<Value> {
     let lines = state.chat.snapshot(view.owner.session, limit)?;
     Some(json!({
         "epoch": view.epoch, "replying": view.replying, "lines": lines,
-        "draftId": view.owner.session.to_string(), "compact": view.compact,
+        "draftId": view.owner.session.to_string(),
+        "compactHeight": 100. * f64::from(view.panel.read_height) / f64::from(view.panel.height),
+        "sendIntervalMs": rb_linker::chat::REPLY_INTERVAL.as_millis(),
         "theme": &settings.theme, "avatars": p.chat_avatars, "opacity": p.chat_opacity,
         "shortcut": view.key_available.then_some(&p.chat_shortcut),
     }))
@@ -148,7 +150,7 @@ fn build(app: AppHandle) {
             tauri::WebviewUrl::App("chat.html".into()),
         )
         .title("")
-        .inner_size(384., 276.)
+        .inner_size(384., 442.)
         .transparent(true)
         .background_color(tauri::window::Color(0, 0, 0, 0))
         .decorations(false)
@@ -220,6 +222,131 @@ fn bounds(client: RECT, dpi: u32, prefs: &Preferences, replying: bool) -> RECT {
         right: left + width,
         bottom: top + height,
     }
+}
+
+// Transparent pixels in a protected WebView can show up white on Windows.
+// As with the drawer, move the full-size child with the native clip. Never
+// resize the WebView or ask JS to reposition it on an animation frame.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Panel {
+    width: i32,
+    height: i32,
+    read_top: i32,
+    read_height: i32,
+    diameter: i32,
+}
+
+impl Panel {
+    fn new(host: RECT, read: RECT, dpi: u32) -> Self {
+        Self {
+            width: host.right - host.left,
+            height: host.bottom - host.top,
+            read_top: read.top - host.top,
+            read_height: read.bottom - read.top,
+            diameter: (56 * dpi.max(96) as i32 + 48) / 96,
+        }
+    }
+
+    fn edges(self, progress: f64) -> (i32, i32) {
+        let inset = |n: i32| (f64::from(n) * (1. - progress)).round() as i32;
+        (
+            inset(self.read_top),
+            self.height - inset(self.height - self.read_top - self.read_height),
+        )
+    }
+
+    unsafe fn region(self, top: i32, bottom: i32) -> HRGN {
+        let d = self.diameter.min(self.width).min(bottom - top);
+        CreateRoundRectRgn(0, top, self.width + 1, bottom + 1, d, d)
+    }
+
+    unsafe fn apply(self, w: &WebviewWindow, hwnd: HWND, edges: (i32, i32), show: bool) -> bool {
+        // Cover a newly exposed strip *before* opening the mask. When closing,
+        // clip first and only then move the WebView away from the old edge.
+        let align = || {
+            w.as_ref()
+                .set_position(tauri::PhysicalPosition::new(0, edges.0))
+                .is_ok()
+        };
+        let mut old = RECT::default();
+        let reveal = !show && GetWindowRgnBox(hwnd, &mut old) > NULLREGION && edges.0 < old.top;
+        if reveal && !align() {
+            return false;
+        }
+        let clip = self.region(edges.0, edges.1);
+        if clip.is_null() {
+            return false;
+        }
+        if SetWindowRgn(hwnd, clip, 0) == 0 {
+            DeleteObject(clip);
+            return false;
+        }
+        // USER32 owns the region now. Show only after installing the mask,
+        // but before moving the child: WRY resets its origin on the first WM_SIZE.
+        if show {
+            if !protected(hwnd) {
+                return false;
+            }
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+        reveal || align()
+    }
+}
+
+impl Access {
+    fn current(self, window: &WebviewWindow) -> bool {
+        lock(&window.state::<Overlay>().chat_view)
+            .is_some_and(|a| a.epoch == self.epoch && a.hwnd == self.hwnd && a.panel == self.panel)
+    }
+}
+
+fn animate(window: WebviewWindow, view: Access, from: f64, expressive: bool) {
+    // The compact panel stays visible. Ease into both endpoints instead of
+    // accelerating off-screen as the drawer does on exit.
+    let start = if view.replying { from } else { 1. - from };
+    let motion = slide::Slide::new(start, true, expressive && view.replying);
+    std::thread::spawn(move || {
+        let mut last = view.panel.edges(from);
+        let pending = std::sync::Arc::new(AtomicBool::new(false));
+        while view.current(&window) {
+            let tick = Instant::now();
+            if unsafe { DwmFlush() } < 0 || tick.elapsed() < Duration::from_millis(1) {
+                std::thread::sleep(Duration::from_millis(8));
+            }
+            let (progress, done) = motion.sample();
+            let edges = view.panel.edges(if view.replying {
+                progress
+            } else {
+                1. - progress
+            });
+            // Never replay an animation backlog after a busy GUI thread.
+            if done || (edges != last && !pending.swap(true, Ordering::AcqRel)) {
+                let queued = pending.clone();
+                let w = window.clone();
+                // Reversals, resizes and lost broadcasts invalidate queued frames.
+                if window
+                    .run_on_main_thread(move || unsafe {
+                        queued.store(false, Ordering::Release);
+                        let hwnd = view.hwnd as HWND;
+                        if view.current(&w)
+                            && w.hwnd().is_ok_and(|h| h.0 == hwnd)
+                            && (!protected(hwnd) || !view.panel.apply(&w, hwnd, edges, false))
+                        {
+                            hide(w.app_handle(), hwnd);
+                            post(w.app_handle(), FAILED, view.hwnd);
+                        }
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+                last = edges;
+            }
+            if done {
+                break;
+            }
+        }
+    });
 }
 
 unsafe fn input_mode(hwnd: HWND, replying: bool) -> bool {
@@ -344,37 +471,55 @@ fn present(app: &AppHandle, id: usize, owner: Owner, action: Action, key_availab
         {
             return hide(&handle, hwnd);
         }
-        // The transparent, click-through host never jumps between two sizes. Its
-        // WebView animates the panel inside it, using our exact DPI-rounded bounds.
         let dpi = GetDpiForWindow(player.window());
         let r = bounds(client, dpi, &prefs, true);
-        let read = bounds(client, dpi, &prefs, false);
-        let percent = 100. / f64::from(r.bottom - r.top);
-        let compact = [
-            f64::from(read.top - r.top) * percent,
-            f64::from(read.bottom - read.top) * percent,
-        ];
+        let panel = Panel::new(r, bounds(client, dpi, &prefs, false), dpi);
         let mut old = RECT::default();
-        if changed
+        let place = first
             || GetWindowRect(hwnd, &mut old) == 0
-            || (old.left, old.top, old.right, old.bottom) != (r.left, r.top, r.right, r.bottom)
-        {
-            if SetWindowPos(
+            || (old.left, old.top, old.right, old.bottom) != (r.left, r.top, r.right, r.bottom);
+        if place
+            && SetWindowPos(
                 hwnd,
                 HWND_TOPMOST,
                 r.left,
                 r.top,
-                r.right - r.left,
-                r.bottom - r.top,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+                panel.width,
+                panel.height,
+                SWP_NOACTIVATE,
             ) == 0
-                || !protected(hwnd)
-            {
-                return fail();
-            }
+        {
+            return fail();
         }
-        let refresh = changed
-            || previous.is_some_and(|a| a.key_available != key_available || a.compact != compact);
+        let resized = previous.is_none_or(|a| a.panel != panel);
+        let mut region = RECT::default();
+        let from = (changed
+            && !place
+            && !resized
+            && panel.height > panel.read_height
+            && slide::enabled()
+            && GetWindowRgnBox(hwnd, &mut region) > NULLREGION)
+            .then(|| {
+                (f64::from(region.bottom - region.top - panel.read_height)
+                    / f64::from(panel.height - panel.read_height))
+                .clamp(0., 1.)
+            });
+        if (changed || place || resized)
+            && from.is_none()
+            && !panel.apply(
+                &window,
+                hwnd,
+                panel.edges(if replying { 1. } else { 0. }),
+                first,
+            )
+        {
+            return fail();
+        }
+        if !protected(hwnd) {
+            return fail();
+        }
+        let refresh =
+            changed || resized || previous.is_some_and(|a| a.key_available != key_available);
         if refresh {
             // Publish the protected owner before activation can fire the foreground
             // event. IPC still requires actual foreground ownership in access().
@@ -382,14 +527,15 @@ fn present(app: &AppHandle, id: usize, owner: Owner, action: Action, key_availab
                 Some(a) if !changed => a.epoch,
                 _ => NEXT_EPOCH.fetch_add(1, Ordering::Relaxed),
             };
-            *lock(&state.chat_view) = Some(Access {
+            let view = Access {
                 owner,
                 hwnd: id,
                 epoch,
                 replying,
                 key_available,
-                compact,
-            });
+                panel,
+            };
+            *lock(&state.chat_view) = Some(view);
             if entering {
                 if GetForegroundWindow() != player.window()
                     || (SetForegroundWindow(hwnd) == 0 && GetForegroundWindow() != hwnd)
@@ -405,6 +551,10 @@ fn present(app: &AppHandle, id: usize, owner: Owner, action: Action, key_availab
                 notify(&handle, UPDATE);
             }
             let _ = handle.emit_to(LABEL, "flowstrap:chat-update", ());
+            if let Some(from) = from {
+                let expressive = lock(&state.settings).theme["expressiveMotion"] != false;
+                animate(window, view, from, expressive);
+            }
         }
     });
 }
@@ -553,6 +703,54 @@ mod tests {
         assert!(!Action::Sync.replying(true, false, true));
         assert!(!Action::Toggle.replying(true, false, true));
         assert!(!Action::Leave.replying(true, true, true));
+    }
+    #[test]
+    fn native_mask_excludes_the_unused_reply_surface_at_every_anchor() {
+        let client = RECT {
+            left: -2560,
+            top: -100,
+            right: 0,
+            bottom: 1340,
+        };
+        for dpi in [96, 120, 144, 192] {
+            for (chat_lines, chat_avatars) in [(3, false), (5, true), (7, true)] {
+                for chat_y in [0, 33, 50, 100] {
+                    let prefs = Preferences {
+                        chat_lines,
+                        chat_avatars,
+                        chat_y,
+                        ..Preferences::default()
+                    };
+                    let host = bounds(client, dpi, &prefs, true);
+                    let read = bounds(client, dpi, &prefs, false);
+                    let panel = Panel::new(host, read, dpi);
+                    assert_eq!(
+                        panel.edges(0.),
+                        (read.top - host.top, read.bottom - host.top)
+                    );
+                    assert_eq!(panel.edges(1.), (0, host.bottom - host.top));
+                    for progress in [0., 0.25, 0.5, 0.75, 1.] {
+                        let (top, bottom) = panel.edges(progress);
+                        assert!(0 <= top && top < bottom && bottom <= panel.height);
+                        unsafe {
+                            let region = panel.region(top, bottom);
+                            assert!(!region.is_null());
+                            let mut actual = RECT::default();
+                            assert_ne!(GetRgnBox(region, &mut actual), RGN_ERROR);
+                            assert_eq!(
+                                (actual.left, actual.top, actual.right, actual.bottom),
+                                (0, top, panel.width, bottom)
+                            );
+                            assert_eq!(PtInRegion(region, panel.width / 2, top - 1), 0);
+                            assert_eq!(PtInRegion(region, panel.width / 2, bottom), 0);
+                            assert_eq!(PtInRegion(region, 0, top), 0);
+                            assert_ne!(PtInRegion(region, panel.width / 2, top), 0);
+                            DeleteObject(region);
+                        }
+                    }
+                }
+            }
+        }
     }
     #[test]
     fn anchor_tracks_available_space_and_grows_upward_at_bottom_right() {

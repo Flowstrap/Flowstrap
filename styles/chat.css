@@ -17,7 +17,7 @@ html, html body, body > m3e-theme {
   isolation: isolate;
   box-sizing: border-box;
   inset-inline: 0;
-  top: var(--read-top, 0%);
+  top: 0;
   height: var(--read-height, 100%);
   display: flex;
   flex-direction: column;
@@ -28,10 +28,12 @@ html, html body, body > m3e-theme {
   font: 500 15px/22px var(--font-sans);
   user-select: none;
 }
-#chat[data-open] { top: 0; height: 100%; }
+#chat[data-open] { height: 100%; }
 #chat::before {
+  /* The native rounded region only reveals the current panel. Paint behind
+     that whole sweep, even when the form is already inert on the way out. */
   content: '';
-  position: absolute;
+  position: fixed;
   inset: 0;
   z-index: -1;
   background: var(--sys-surface-container-low);
@@ -41,7 +43,7 @@ html, html body, body > m3e-theme {
 #chat:not([data-open]), #chat:not([data-open]) * { pointer-events: none; }
 :where(header, #tag, #hint, .row, .copy, .author, .field, .field label, .note, #mention) { display: flex; align-items: center; }
 svg { display: block; width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-header { height: 36px; flex: none; gap: 8px; padding-inline: 6px 8px; margin-bottom: 8px; }
+header { position: relative; height: 36px; flex: none; gap: 8px; padding-inline: 6px 8px; margin-bottom: 8px; }
 m3e-shape { --m3e-shape-size: 34px; --m3e-shape-container-color: var(--sys-primary); color: var(--sys-on-primary); flex: none; }
 m3e-shape svg { box-sizing: border-box; width: 34px; height: 34px; padding: 7px; }
 h1 { margin: 0; white-space: nowrap; font: 650 16px/24px var(--font-sans); }
@@ -57,7 +59,7 @@ kbd { overflow: hidden; text-overflow: ellipsis; padding: 4px 10px; border-radiu
   box-sizing: border-box;
   width: 100%; min-height: var(--row-height); gap: 12px;
   padding: 0 8px; text-align: start; color: inherit; font: inherit;
-  border: 0; background: transparent; border-radius: var(--shape-xs);
+  appearance: none; border: 0; background: transparent; border-radius: var(--shape-xs);
 }
 m3e-avatar {
   --m3e-avatar-size: 32px;
@@ -73,16 +75,14 @@ m3e-avatar {
 .badge { flex: none; padding-inline: 6px; font: 610 11px/18px var(--font-sans); border-radius: 6px; background: var(--sys-tertiary-container); color: var(--sys-on-tertiary-container); }
 .own .badge { background: var(--sys-primary); color: var(--sys-on-primary); }
 [data-open] #list { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--sys-primary-container) transparent; }
-[data-open] .row { padding-block: 8px; margin-bottom: 2px; background: color-mix(in srgb, var(--sys-surface-container-high) calc(100% * var(--panel-opacity)), transparent); }
+[data-open] .row { padding-block: 5px; margin-bottom: 2px; background: color-mix(in srgb, var(--sys-surface-container-high) calc(100% * var(--panel-opacity)), transparent); }
 [data-open] .row:first-child { border-start-start-radius: var(--shape-lg-inc); border-start-end-radius: var(--shape-lg-inc); }
 [data-open] .row:last-child { border-end-start-radius: var(--shape-lg-inc); border-end-end-radius: var(--shape-lg-inc); margin-bottom: 0; }
-[data-open] .copy { flex-direction: column; align-items: flex-start; gap: 1px; }
-[data-open] .author { max-width: 100%; font-size: 13px; }
 [data-open] .message { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
 button.row { cursor: pointer; }
-button.row:hover:not([aria-pressed="true"]) { background: var(--sys-surface-container-highest); }
-button.row[aria-pressed="true"] { background: var(--sys-secondary-container); color: var(--sys-on-secondary-container); border-radius: var(--shape-lg-inc); }
-button.row[aria-pressed="true"] .author { color: inherit; }
+[data-open] button.row:hover:not([aria-pressed="true"]) { background: var(--sys-surface-container-highest); }
+[data-open] button.row[aria-pressed="true"] { background: var(--sys-secondary-container); color: var(--sys-on-secondary-container); border-radius: var(--shape-lg-inc); }
+[data-open] button.row[aria-pressed="true"] .author { color: inherit; }
 button.row:focus-visible { outline: 3px solid var(--sys-primary); outline-offset: -3px; }
 #unread { align-self: center; margin-top: 6px; }
 #compose { margin: 10px 2px 0; }
@@ -94,35 +94,39 @@ button.row:focus-visible { outline: 3px solid var(--sys-primary); outline-offset
 #msg::placeholder { font-size: 14px; }
 #count { font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 #count.over, #tip.error { color: var(--sys-error); }
+#wait { font: 630 14px/1 var(--font-sans); font-variant-numeric: tabular-nums; color: var(--sys-on-surface-variant); }
+#wait:not([hidden]) + svg { display: none; }
 #send svg { width: 24px; height: 24px; }
 .note { font: 510 12px/16px var(--font-sans); justify-content: space-between; gap: 8px; padding: 8px 10px 0; }
+#recover { background: transparent; color: var(--sys-primary); padding: 0; border: 0; font: inherit; font-weight: 650; cursor: pointer; white-space: nowrap; }
+#tip { min-width: 0; }
 .note span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#mention { font: 580 13px/18px var(--font-sans); gap: 6px; color: var(--sys-on-primary-container); background: var(--sys-primary-container); border-radius: var(--shape-full); margin-bottom: 8px; padding-inline: 12px 2px; }
+#mention { font: 580 13px/18px var(--font-sans); gap: 6px; color: var(--sys-on-primary-container); background: var(--sys-primary-container); border-radius: var(--shape-full); min-width: 0; padding-inline: 10px 2px; }
 #who { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#clear { margin-inline-start: auto; }
+#clear { margin-inline-start: auto; flex: none; }
+#chat:has(#mention:not([hidden])) h1 { position: absolute; clip-path: inset(50%); }
+#chat:has(#mention:not([hidden])) #tag { display: none; }
 @media (width < 318px) { #tag, #keyLabel { display: none; } }
-@media (height < 211px) { [data-open] header, .note span:last-child { display: none; } #chat[data-open] { padding-block: 7px; } }
+@media (height < 211px) { [data-open] header:not(:has(#mention:not([hidden]))), .note span:last-child { display: none; } #chat[data-open] { padding-block: 7px; } }
 @media (forced-colors: active) {
   #chat::before, .field label { background: Canvas; }
-  button.row[aria-pressed="true"] { background: Highlight; color: HighlightText; }
+  [data-open] button.row[aria-pressed="true"] { background: Highlight; color: HighlightText; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  /* The host keeps one protected HWND. Only its panel changes size, so the
-     game receives input immediately, even during the reverse transition. */
-  #chat {
-    transition: top 180ms var(--m3e-spring-effects), height 180ms var(--m3e-spring-effects);
-  }
-  #chat[data-open] { transition-duration: 300ms; transition-timing-function: var(--m3e-spring-spatial); }
+  /* Only the HWND clip moves. The list lays out once per mode change, not
+     on every animation frame; the field never waits for motion to accept text. */
   #compose, #exit, #hint {
-    transition: opacity 140ms var(--m3e-spring-effects), translate 180ms var(--m3e-spring-spatial), display 150ms;
+    transition: opacity 120ms var(--m3e-spring-effects), translate 185ms var(--m3e-spring-spatial), display 130ms;
     transition-behavior: allow-discrete;
   }
-  #compose[hidden], #exit[hidden], #hint[hidden] { opacity: 0; translate: 0 8px; pointer-events: none; }
-  #exit[hidden], #hint[hidden] { position: absolute; right: 18px; }
+  #compose[hidden], #exit[hidden], #hint[hidden] { opacity: 0; translate: 0 6px; pointer-events: none; }
+  #exit[hidden], #hint[hidden] { position: absolute; right: 8px; }
+  #mention { transition: opacity 120ms var(--m3e-spring-effects), translate 160ms var(--m3e-spring-spatial); }
+  #compose[hidden] { position: fixed; bottom: 12px; inset-inline: 10px; }
   @starting-style {
-    #compose, #exit, #hint { opacity: 0; translate: 0 8px; }
+    #compose, #exit, #hint, #mention { opacity: 0; translate: 0 6px; }
   }
-  .incoming { animation: arrive 200ms var(--m3e-spring-effects); }
-  button.row { transition: border-radius 250ms var(--m3e-spring-spatial), background-color 150ms var(--m3e-spring-effects); }
-  @keyframes arrive { from { opacity: 0; transform: translateY(5px); } }
+  .incoming { animation: arrive 165ms var(--m3e-spring-effects); }
+  [data-open] button.row { transition: border-radius 200ms var(--m3e-spring-spatial), background-color 120ms var(--m3e-spring-effects); }
+  @keyframes arrive { from { opacity: 0; transform: translateY(6px); } }
 }

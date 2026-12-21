@@ -239,7 +239,7 @@ try {
   await page.evaluate(() => window.FlowstrapInstallerAPI.setMode('uninstall'));
   assert.equal(await installerArt.isVisible(), false);
 
-  await page.setViewportSize({ width: 384, height: 276 });
+  await page.setViewportSize({ width: 384, height: 442 });
   await page.addInitScript(() => {
     window.sent = [];
     window.__TAURI_INTERNALS__ = {
@@ -267,6 +267,10 @@ try {
         if (cmd === 'chat_send') {
           if (window.rejectSend) throw new Error('发送失败');
           window.sent.push(args);
+          if (window.deferSend) await new Promise((resolve, reject) => {
+            window.finishSend = () => resolve();
+            window.failSend = () => reject(new Error('发送失败'));
+          });
           return;
         }
         throw new Error(`Unexpected command ${cmd}`);
@@ -282,11 +286,14 @@ try {
   }, state);
   const read = {
     epoch: 7, draftId: 'live-1', replying: false, avatars: true, opacity: 85, shortcut: 'Alt+J',
+    compactHeight: 276 / 442 * 100, sendIntervalMs: 2000,
     theme: { scheme: 'dark', color: '#00AEC9', variant: 'expressive', contrast: 'standard' },
     lines: Array.from({ length: 5 }, (_, seq) => ({ seq: seq + 1, name: `用户${seq}`, text: '<img src=x>', moderator: !seq })),
   };
   await update(read);
   await page.locator('#chat').waitFor();
+  assert.equal(await page.locator('#chat').evaluate(el => el.offsetHeight), 276);
+  assert.equal(await page.locator('#list').evaluate(el => el.inert), true);
   assert.equal(await page.locator('.row').count(), 5);
   await page.locator('m3e-avatar img').first().waitFor();
   assert.equal(await page.locator('.copy img').count(), 0);
@@ -300,7 +307,6 @@ try {
   assert.deepEqual(await alpha(), ['rgba(0, 0, 0, 0)', '0', '1']);
   assert.equal(await page.locator('#chat').evaluate(el => getComputedStyle(el).pointerEvents), 'none');
   assert.equal(await page.locator('#msg').isEnabled(), false);
-  await page.setViewportSize({ width: 384, height: 442 });
   await update({ ...read, replying: true, epoch: 8, opacity: 36, theme: { ...read.theme, scheme: 'light', contrast: 'high' } });
   assert.deepEqual(await alpha(), ['rgba(0, 0, 0, 0)', '0.36', '1']);
   assert.equal(await page.evaluate(() => document.activeElement.id), 'msg');
@@ -310,13 +316,39 @@ try {
   await page.locator('#compose').evaluate(form => form.requestSubmit());
   assert.deepEqual(await page.evaluate(() => window.sent), []);
   await page.dispatchEvent('#msg', 'compositionend');
+  await page.evaluate(() => {
+    window.deferSend = true;
+    window.keptRow = document.querySelector('.row:last-child');
+    window.keptAvatar = window.keptRow.querySelector('m3e-avatar');
+    window.keptField = document.querySelector('#msg');
+  });
   await page.keyboard.press('Enter');
-  await page.waitForFunction(() => window.signal === 'leave');
   assert.deepEqual(await page.evaluate(() => window.sent), [{ text: '@用户4 收到', epoch: 8 }]);
-  await update({ ...read, replying: true, epoch: 9 });
-  await page.evaluate(() => { window.signal = ''; window.rejectSend = true; });
   assert.equal(await page.locator('#msg').inputValue(), '');
   assert.equal(await page.locator('#mention').isVisible(), false);
+  assert.equal(await page.evaluate(() => document.activeElement === window.keptField), true);
+  await page.keyboard.insertText('第二条');
+  await page.keyboard.press('Enter'); // A pending request cannot be submitted twice.
+  await page.evaluate(() => { window.deferSend = false; window.finishSend(); });
+  await page.locator('#wait').waitFor();
+  await page.keyboard.press('Enter'); // Cooldown only blocks submission, not typing.
+  assert.equal(await page.evaluate(() => window.sent.length), 1);
+  assert.equal(await page.locator('#msg').inputValue(), '第二条');
+  assert.equal(await page.evaluate(() => window.signal), 'ready');
+  // Real incoming chat includes our own echo, not a new interaction epoch.
+  const echoed = { ...read, replying: true, epoch: 8,
+    lines: [...read.lines, { seq: 6, own: true, name: '主播', text: '收到' }] };
+  await update(echoed);
+  assert.equal(await page.evaluate(() => window.keptRow.isConnected && window.keptAvatar.isConnected
+    && document.activeElement === window.keptField), true);
+  await page.waitForFunction(() => !document.querySelector('#send').disabled);
+  await page.locator('#send').click();
+  assert.equal(await page.evaluate(() => document.activeElement === window.keptField), true);
+  assert.equal(await page.locator('#msg').inputValue(), '');
+  assert.equal(await page.evaluate(() => window.signal), 'ready');
+  assert.deepEqual(await page.evaluate(() => window.sent[1]), { text: '第二条', epoch: 8 });
+  await page.waitForFunction(() => !document.querySelector('#send').disabled);
+  await page.evaluate(() => { window.signal = ''; window.rejectSend = true; });
   await page.locator('button.row').first().click();
   await page.fill('#msg', '草稿');
   await page.keyboard.press('Enter');
@@ -325,35 +357,54 @@ try {
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => window.signal === 'leave');
   // Return via Esc, hotkey, or clicking the game: ownership changes, not the live session.
-  const compact = { ...read, compact: [37.56, 62.44], shortcut: 'Alt+K' };
+  const compact = { ...read, lines: echoed.lines.slice(-5), shortcut: 'Alt+K' };
+  const expanded = { ...compact, lines: echoed.lines, replying: true };
   await update({ ...compact, epoch: 10 });
   assert.equal(await page.locator('#msg').isEnabled(), false);
-  assert.equal(await page.locator('#chat').evaluate(el => el.getAnimations().length), 0);
-  await update({ ...compact, epoch: 11, replying: true });
+  assert.equal(await page.locator('.row').count(), 5);
+  assert.equal(await page.locator('#compose').evaluate(el => el.getAnimations().length), 0);
+  await update({ ...expanded, epoch: 11 });
   assert.equal(await page.locator('#msg').inputValue(), '草稿');
   assert.equal(await page.locator('#who').textContent(), '回复 用户0');
   assert.equal(await page.evaluate(() => document.activeElement.id), 'msg');
   assert.match(await page.locator('#exitHint').textContent(), /Alt \+ K/);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.evaluate(() => {
-    window.heights = [];
-    document.querySelector('#chat').addEventListener('transitionrun', e => {
-      if (e.propertyName === 'height') window.heights.push(document.querySelector('#chat').hasAttribute('data-open'));
+    window.fades = [];
+    document.querySelector('#compose').addEventListener('transitionrun', e => {
+      if (e.propertyName === 'opacity') window.fades.push(!e.currentTarget.hidden);
     });
   });
   await update({ ...compact, epoch: 12 });
   assert.equal(await page.locator('#chat').evaluate(el => getComputedStyle(el).pointerEvents), 'none');
-  await page.waitForFunction(() => window.heights.includes(false));
-  await page.evaluate(async () => Promise.allSettled(document.querySelector('#chat').getAnimations().map(a => a.finished)));
-  await update({ ...compact, epoch: 13, replying: true });
-  await page.waitForFunction(() => window.heights.includes(true));
+  await page.waitForFunction(() => window.fades.includes(false));
+  await page.evaluate(async () => Promise.allSettled(document.querySelector('#compose').getAnimations().map(a => a.finished)));
+  await update({ ...expanded, epoch: 13 });
+  await page.waitForFunction(() => window.fades.includes(true));
   assert.equal(await page.locator('#msg').inputValue(), '草稿');
+  assert.equal(await page.evaluate(() => window.keptAvatar.isConnected && window.keptRow.isConnected), true);
+  assert.equal(await page.locator('#chat').evaluate(el => el.getAnimations().length), 0);
+  // A failed send with a new line in progress keeps both drafts, even if the
+  // streamer has switched back to the game before the error arrives.
+  await page.evaluate(() => { window.rejectSend = false; window.deferSend = true; });
+  await page.keyboard.press('Enter');
+  await page.keyboard.insertText('下一条');
+  await update({ ...compact, epoch: 14 });
+  await page.evaluate(() => window.failSend());
+  await update({ ...expanded, epoch: 15 });
+  assert.equal(await page.locator('#msg').inputValue(), '下一条');
+  await page.locator('#recover').click();
+  assert.equal(await page.locator('#msg').inputValue(), '草稿');
+  assert.equal(await page.locator('#who').textContent(), '回复 用户0');
+  await page.locator('#recover').click();
+  assert.equal(await page.locator('#msg').inputValue(), '下一条');
   await update(null);
   assert.equal(await page.locator('#chat').isVisible(), false);
   assert.equal(await page.locator('#msg').inputValue(), '');
   assert.equal(await page.locator('.row').count(), 0);
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await update({ ...read, epoch: 14, draftId: 'live-2', replying: true });
+  await update({ ...read, epoch: 16, draftId: 'live-2', replying: true });
+  assert.equal(await page.locator('#recover').isVisible(), false);
   assert.equal(await page.locator('#msg').inputValue(), '');
   assert.equal(await page.locator('#mention').isVisible(), false);
   await page.setViewportSize({ width: 384, height: 688 });
