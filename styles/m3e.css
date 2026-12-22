@@ -1038,6 +1038,13 @@ m3e-theme {
   place-items: center;
   cursor: pointer;
   overflow: hidden;
+  transition: border-radius 0.26s var(--m3e-spring-spatial), transform 0.22s var(--m3e-spring-spatial);
+}
+.swatch-picker-wrap:hover { transform: scale(1.08); }
+.swatch-picker-wrap.active {
+  border-radius: var(--shape-full);
+  color: #ffffff;
+  box-shadow: 0 0 0 3px var(--sys-surface), 0 0 0 6px var(--sys-primary);
 }
 .swatch-picker-wrap input[type="color"] {
   position: absolute;

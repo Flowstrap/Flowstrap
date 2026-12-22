@@ -141,6 +141,85 @@ pub fn validate_settings(value: &Value) -> Result<(), String> {
     Ok(())
 }
 
+fn is_github_mirror_host(host: &str) -> bool {
+    matches!(
+        host.trim_end_matches('.').to_ascii_lowercase().as_str(),
+        "fastly.jsdelivr.net"
+            | "cdn.jsdelivr.net"
+            | "gh-proxy.org"
+            | "cdn.gh-proxy.org"
+            | "hk.gh-proxy.org"
+    )
+}
+
+fn github_mirror_candidates(url: &Url) -> Vec<Url> {
+    let host = url
+        .host_str()
+        .unwrap_or_default()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    let mut routes = Vec::new();
+    let mut push = |raw: String| {
+        if let Ok(parsed) = checked_url(&raw) {
+            if !routes.contains(&parsed) {
+                routes.push(parsed);
+            }
+        }
+    };
+    match host.as_str() {
+        "raw.githubusercontent.com" => {
+            let trimmed = url.path().trim_start_matches('/');
+            let parts: Vec<&str> = trimmed.splitn(4, '/').collect();
+            if url.query().is_none()
+                && parts.len() == 4
+                && parts[..3].iter().all(|p| !p.is_empty())
+                && !parts[3].is_empty()
+            {
+                let (owner, repo, rev, rest) = (parts[0], parts[1], parts[2], parts[3]);
+                push(format!(
+                    "https://fastly.jsdelivr.net/gh/{owner}/{repo}@{rev}/{rest}"
+                ));
+                push(format!("https://gh-proxy.org/{url}"));
+                push(format!(
+                    "https://cdn.jsdelivr.net/gh/{owner}/{repo}@{rev}/{rest}"
+                ));
+                push(format!("https://cdn.gh-proxy.org/{url}"));
+            } else {
+                push(format!("https://gh-proxy.org/{url}"));
+                push(format!("https://cdn.gh-proxy.org/{url}"));
+            }
+        }
+        "api.github.com" => {
+            push(format!("https://gh-proxy.org/{url}"));
+            push(format!("https://hk.gh-proxy.org/{url}"));
+        }
+        "github.com" => {
+            push(format!("https://gh-proxy.org/{url}"));
+            push(format!("https://cdn.gh-proxy.org/{url}"));
+        }
+        _ => {}
+    }
+    if !routes.contains(url) {
+        routes.push(url.clone());
+    }
+    routes
+}
+
+fn download_accelerated<T>(
+    url: &Url,
+    limit: u64,
+    parse: impl Fn(Vec<u8>) -> Result<T, String>,
+) -> Result<T, String> {
+    let mut last_err = None;
+    for candidate in github_mirror_candidates(url) {
+        match download(&candidate, limit).and_then(&parse) {
+            Ok(value) => return Ok(value),
+            Err(err) => last_err = Some(err),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| "下载失败".into()))
+}
+
 // Resolve once and pin the addresses for untrusted hosts. Do not follow redirects
 // (including HTTP downgrades), use ambient credentials, or resolve again via a proxy.
 fn download(url: &Url, limit: u64) -> Result<Vec<u8>, String> {
@@ -166,7 +245,9 @@ fn download(url: &Url, limit: u64) -> Result<Vec<u8>, String> {
         .get(url.clone())
         .header(
             "Accept",
-            if host == "api.github.com" && url.path().contains("/git/blobs/") {
+            if (host == "api.github.com" || is_github_mirror_host(host))
+                && url.path().contains("/git/blobs/")
+            {
                 "application/vnd.github.raw+json"
             } else {
                 "*/*"
@@ -650,7 +731,7 @@ fn discover(source: &str) -> Result<Vec<Package>, String> {
             "https://api.github.com/repositories/{}/git/trees/HEAD?recursive=1",
             repo_id(source)
         ))?;
-        github(source, &download(&url, 4 << 20)?)
+        download_accelerated(&url, 4 << 20, |bytes| github(source, &bytes))
     } else if source == GAMEBANANA {
         let mut all = Vec::new();
         let mut seen = HashSet::new();
@@ -679,7 +760,7 @@ fn discover(source: &str) -> Result<Vec<Package>, String> {
         Ok(all)
     } else {
         let url = checked_url(source)?;
-        manifest(url.as_str(), &download(&url, 1 << 20)?)
+        download_accelerated(&url, 1 << 20, |bytes| manifest(url.as_str(), &bytes))
     }
 }
 
@@ -701,19 +782,26 @@ impl Package {
                         "https://api.github.com/repositories/{}/git/blobs/{sha}",
                         repo_id(&self.source)
                     ))?;
-                    let bytes = download(&url, MAX_FILE)?;
-                    use sha1::{Digest, Sha1};
-                    let mut git = Sha1::new();
-                    git.update(format!("blob {}\0", bytes.len()));
-                    git.update(&bytes);
-                    if format!("{:x}", git.finalize()) != *sha {
-                        return Err("GitHub 文件校验失败".into());
-                    }
+                    let bytes = download_accelerated(&url, MAX_FILE, |bytes| {
+                        use sha1::{Digest, Sha1};
+                        let mut git = Sha1::new();
+                        git.update(format!("blob {}\0", bytes.len()));
+                        git.update(&bytes);
+                        if format!("{:x}", git.finalize()) != *sha {
+                            return Err("GitHub 文件校验失败".into());
+                        }
+                        Ok(bytes)
+                    })?;
                     write_bytes(&stage.join(dest), &bytes)?;
                 }
             }
             Payload::Zip { url, sha256 } => {
-                let bytes = download(url, MAX_DOWNLOAD)?;
+                let bytes = download_accelerated(url, MAX_DOWNLOAD, |bytes| {
+                    if hash(&bytes) != *sha256 {
+                        return Err("ZIP 的 SHA-256 与清单不符".into());
+                    }
+                    Ok(bytes)
+                })?;
                 extract(stage, &bytes, sha256)?;
             }
             Payload::GameBanana { mod_id, .. } => {
@@ -1223,5 +1311,25 @@ mod tests {
         let font_only = archive(&["R&Sfont/STIMPY__.TTF"], b"font");
         let dir4 = tempfile::tempdir().unwrap();
         assert!(extract_gamebanana(dir4.path(), &font_only, None).is_err());
+    }
+
+    #[test]
+    fn github_domestic_mirror_candidates_preserve_origin_fallback() {
+        let api = checked_url("https://api.github.com/repositories/520583586/git/trees/HEAD?recursive=1").unwrap();
+        let api_routes: Vec<_> = github_mirror_candidates(&api).into_iter().map(|u| u.to_string()).collect();
+        assert_eq!(api_routes[0], format!("https://gh-proxy.org/{api}"));
+        assert_eq!(api_routes[1], format!("https://hk.gh-proxy.org/{api}"));
+        assert_eq!(api_routes.last().unwrap(), api.as_str());
+
+        let raw = checked_url("https://raw.githubusercontent.com/klikos-modloader/marketplace/abc123/index.json").unwrap();
+        let raw_routes: Vec<_> = github_mirror_candidates(&raw).into_iter().map(|u| u.to_string()).collect();
+        assert_eq!(raw_routes[0], "https://fastly.jsdelivr.net/gh/klikos-modloader/marketplace@abc123/index.json");
+        assert_eq!(raw_routes[1], format!("https://gh-proxy.org/{raw}"));
+        assert_eq!(raw_routes[2], "https://cdn.jsdelivr.net/gh/klikos-modloader/marketplace@abc123/index.json");
+        assert_eq!(raw_routes[3], format!("https://cdn.gh-proxy.org/{raw}"));
+        assert_eq!(raw_routes.last().unwrap(), raw.as_str());
+
+        let other = checked_url("https://example.org/mods.json").unwrap();
+        assert_eq!(github_mirror_candidates(&other), vec![other]);
     }
 }

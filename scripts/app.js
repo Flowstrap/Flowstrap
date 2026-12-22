@@ -630,11 +630,18 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 
     selectSegment('schemeChips', segment => segment.dataset.scheme === state.theme.scheme);
     selectSegment('contrastChips', segment => segment.dataset.contrast === state.contrast);
+    let matchedPreset = false;
     document.querySelectorAll('#seedSwatches .swatch-tile').forEach(btn => {
       const match = btn.dataset.color.toLowerCase() === state.theme.color.toLowerCase();
+      if (match) matchedPreset = true;
       btn.classList.toggle('active', match);
       btn.innerHTML = match ? `<span class="ico sm">${svgIcon('check')}</span>` : '';
     });
+    const pickerWrap = document.querySelector('#seedSwatches .swatch-picker-wrap');
+    if (pickerWrap) {
+      pickerWrap.classList.toggle('active', !matchedPreset);
+      pickerWrap.style.background = matchedPreset ? '' : state.theme.color;
+    }
 
     splash.style(state.theme.splashStyle);
     selectSegment('splashStyleChips', segment => segment.dataset.style === state.theme.splashStyle);
@@ -2087,11 +2094,15 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     document.querySelectorAll('#seedSwatches .swatch-tile').forEach(btn => {
       btn.addEventListener('click', () => { state.theme.color = btn.dataset.color; applyTheme(); markDirty(true); });
     });
-    document.getElementById('customSeedPicker').addEventListener('input', e => {
+    const applyCustomSeed = e => {
+      state.theme.colorMode = 'fixed';
       state.theme.color = e.target.value;
       applyTheme();
       markDirty(true);
-    });
+    };
+    const customPicker = document.getElementById('customSeedPicker');
+    customPicker.addEventListener('input', applyCustomSeed);
+    customPicker.addEventListener('change', applyCustomSeed);
     document.querySelectorAll('#schemeChips m3e-button-segment').forEach(btn => {
       btn.addEventListener('change', () => { if (!btn.checked) return; state.theme.scheme = btn.dataset.scheme; applyTheme(); markDirty(true); });
     });
