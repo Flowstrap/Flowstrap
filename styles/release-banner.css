@@ -39,17 +39,6 @@
 .fs-banner-stage[data-update-state="downloading"] {
   border-radius: var(--shape-xl, 28px);
 }
-.fs-banner-stage[data-update-state="downloading"]::after {
-  content: '';
-  position: absolute;
-  inset: auto 0 0 0;
-  height: 4px;
-  background: linear-gradient(90deg, var(--sys-primary), var(--sys-tertiary, var(--sys-primary)));
-  transform-origin: left center;
-  transform: scaleX(var(--update-progress, 0));
-  transition: transform 0.36s var(--m3e-spring-spatial, cubic-bezier(0.38, 1.21, 0.22, 1));
-  pointer-events: none;
-}
 .fs-banner-stage[data-update-state="downloading"] .fs-banner-seal {
   animation: fsSealSpin 20s linear infinite;
 }

@@ -1604,15 +1604,13 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
   let availableUpdate = null;
   let lastBannerSignature = '';
 
-  function setAppUpdateVisualState(mode, progressPct = 0) {
-    const clamped = Math.max(0, Math.min(100, Number(progressPct) || 0)) / 100;
+  function setAppUpdateVisualState(mode) {
     const card = document.getElementById('appUpdateSettings');
     const stage = document.getElementById('currentVersionBanner');
     const homeStage = document.getElementById('homeUpdateBanner');
     for (const el of [card, stage, homeStage]) {
       if (!el) continue;
       el.dataset.updateState = mode;
-      el.style.setProperty('--update-progress', clamped.toFixed(4));
     }
   }
 
