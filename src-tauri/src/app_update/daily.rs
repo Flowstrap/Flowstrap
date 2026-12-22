@@ -5,7 +5,7 @@ use super::download::{prefer_proxy, Failure, GH_PROXY};
 use super::*;
 use serde_json::Value;
 use std::cell::Cell;
-use std::io::{Seek, Write};
+use std::io::{Seek, SeekFrom, Write};
 use tempfile::NamedTempFile;
 
 const REPO: &str = "Flowstrap/Flowstrap";
@@ -14,6 +14,9 @@ const PUBLIC: &str = "https://github.com/Flowstrap/Flowstrap/actions/workflows/c
 const NIGHTLY: &str = "https://nightly.link/Flowstrap/Flowstrap/actions/artifacts/";
 const PREFIX: &str = "flowstrap-windows-nsis-v";
 const INVALID: &str = "无法确认 Daily 构建来源或校验值";
+const PROBE_BYTES: u64 = 128 * 1024;
+const PARALLEL_THRESHOLD: u64 = 4 * 1024 * 1024;
+const HEAD_START: Duration = Duration::from_millis(2500);
 
 pub(super) fn build(version: &Version) -> Option<(u64, u64)> {
     let mut stamp = version.build.rsplit('.');
@@ -304,7 +307,14 @@ pub(super) fn download(
         .timeout(Duration::from_secs(600))
         .build()
         .map_err(|_| INVALID)?;
-    let file = tauri::async_runtime::block_on(fetch(&request, &urls, asset, dir, progress))?;
+    let file = tauri::async_runtime::block_on(fetch(
+        &request,
+        &urls,
+        asset,
+        dir,
+        HEAD_START,
+        progress,
+    ))?;
     progress(97)?;
     extract(file, asset, dir)
 }
@@ -312,78 +322,278 @@ pub(super) fn download(
 #[derive(Debug)]
 struct VerifiedArchive(File);
 
+struct DailyStream {
+    response: reqwest::Response,
+    final_url: String,
+    prefix: Vec<u8>,
+    end: u64,
+    total_size: u64,
+}
+
+async fn request_range(
+    client: &reqwest::Client,
+    url: &str,
+    start: u64,
+    end: u64,
+    expected_size: u64,
+) -> Result<DailyStream, Failure> {
+    use Failure::Source;
+    let mut req = client.get(url).header("Accept-Encoding", "identity");
+    let ranged = expected_size > 0 && (start != 0 || end != expected_size);
+    if ranged {
+        req = req.header("Range", format!("bytes={start}-{}", end - 1));
+    }
+    let response = req
+        .send()
+        .await
+        .map_err(|e| Source(e.without_url().to_string()))?;
+    let final_url = response.url().as_str().to_owned();
+    let (stream_end, total_size) = match response.status() {
+        reqwest::StatusCode::OK if start == 0 => {
+            // A mirror may use chunked transfer. In that case only GitHub's exact
+            // API size is acceptable; the HTML fallback reports a rounded size.
+            let size = response.content_length().unwrap_or(expected_size);
+            if !(1024..=MAX_INSTALLER_BYTES).contains(&size)
+                || (expected_size != 0 && size != expected_size)
+            {
+                return Err(Source("构建大小不符".into()));
+            }
+            (size, size)
+        }
+        reqwest::StatusCode::PARTIAL_CONTENT if ranged => {
+            let expected_range = format!("bytes {start}-{}/{expected_size}", end - 1);
+            if response
+                .headers()
+                .get("Content-Range")
+                .and_then(|v| v.to_str().ok())
+                != Some(&expected_range)
+            {
+                return Err(Source("构建分段位置不符".into()));
+            }
+            if response
+                .content_length()
+                .is_some_and(|len| len != end - start)
+            {
+                return Err(Source("构建大小不符".into()));
+            }
+            (end, expected_size)
+        }
+        code => return Err(Source(format!("HTTP {}", code.as_u16()))),
+    };
+    Ok(DailyStream {
+        response,
+        final_url,
+        prefix: Vec::new(),
+        end: stream_end,
+        total_size,
+    })
+}
+
+async fn open_stream(
+    client: &reqwest::Client,
+    url: &str,
+    asset: &InstallerAsset,
+    allow_parallel: bool,
+) -> Result<DailyStream, Failure> {
+    use Failure::Source;
+    let end = if allow_parallel && asset.size >= PARALLEL_THRESHOLD {
+        asset.size / 4
+    } else {
+        asset.size
+    };
+    let mut stream = request_range(client, url, 0, end, asset.size).await?;
+    let probe_target = PROBE_BYTES.min(stream.end);
+    while (stream.prefix.len() as u64) < probe_target {
+        let Some(bytes) = stream
+            .response
+            .chunk()
+            .await
+            .map_err(|_| Source("下载中断".into()))?
+        else {
+            return Err(Source("下载不完整".into()));
+        };
+        stream.prefix.extend_from_slice(&bytes);
+        if stream.prefix.len() as u64 > stream.end {
+            return Err(Source("构建大小不符".into()));
+        }
+        if stream.prefix.len() >= 2 && !stream.prefix.starts_with(b"PK") {
+            return Err(Source("Daily 构建格式错误".into()));
+        }
+    }
+    Ok(stream)
+}
+
+async fn choose_route(
+    client: &reqwest::Client,
+    urls: &[Route; 2],
+    asset: &InstallerAsset,
+    grace: Duration,
+) -> (usize, Result<DailyStream, Failure>) {
+    let first = open_stream(client, &urls[0].1, asset, true);
+    tokio::pin!(first);
+    if let Ok(result) = tokio::time::timeout(grace, &mut first).await {
+        return (0, result);
+    }
+    tokio::select! {
+        result = first => (0, result),
+        Ok(stream) = open_stream(client, &urls[1].1, asset, true) => (1, Ok(stream)),
+    }
+}
+
+struct DailyTransfer<'a> {
+    client: &'a reqwest::Client,
+    url: &'a str,
+    size: u64,
+    file: &'a File,
+    downloaded: &'a Cell<u64>,
+    percent: &'a Cell<u8>,
+}
+
+impl DailyTransfer<'_> {
+    fn write(&self, offset: &mut u64, end: u64, bytes: &[u8]) -> Result<(), Failure> {
+        let len = bytes.len() as u64;
+        if *offset + len > end {
+            return Err(Failure::Source("构建大小不符".into()));
+        }
+        let mut file = self.file;
+        file.seek(SeekFrom::Start(*offset)).map_err(Failure::Disk)?;
+        file.write_all(bytes).map_err(Failure::Disk)?;
+        *offset += len;
+        let next = self.downloaded.get() + len;
+        self.downloaded.set(next);
+        self.percent.set(((next * 95) / self.size).min(95) as u8);
+        Ok(())
+    }
+
+    async fn part(
+        &self,
+        mut offset: u64,
+        end: u64,
+        first: Option<DailyStream>,
+    ) -> Result<(), Failure> {
+        let mut attempts = 0;
+        let mut pending = first;
+        loop {
+            let stream = match pending.take() {
+                Some(stream) => stream,
+                None => request_range(self.client, self.url, offset, end, self.size).await?,
+            };
+            if stream.end != end {
+                return Err(Failure::Source("构建分段不符".into()));
+            }
+            let mut response = stream.response;
+            if !stream.prefix.is_empty() {
+                self.write(&mut offset, end, &stream.prefix)?;
+            }
+            let error = loop {
+                match response.chunk().await {
+                    Ok(Some(bytes)) => self.write(&mut offset, end, &bytes)?,
+                    Ok(None) if offset == end => return Ok(()),
+                    Ok(None) => break "下载不完整".into(),
+                    Err(_) => break "下载中断".into(),
+                }
+            };
+            if offset == 0 || offset >= end || attempts >= 2 {
+                return Err(Failure::Source(error));
+            }
+            attempts += 1;
+        }
+    }
+}
+
+async fn receive_stream(
+    client: &reqwest::Client,
+    stream: DailyStream,
+    asset: &InstallerAsset,
+    dir: &Path,
+    percent: &Cell<u8>,
+) -> Result<VerifiedArchive, Failure> {
+    use Failure::Disk;
+    let size = stream.total_size;
+    let first_end = stream.end;
+    let part_url = stream.final_url.clone();
+    // Each route gets a new anonymous file. Never mix bytes from different
+    // services, or reopen a ZIP by path after checking its digest.
+    let archive = tempfile::tempfile_in(dir).map_err(Disk)?;
+    archive.set_len(size).map_err(Disk)?;
+    let downloaded = Cell::new(0);
+    let job = DailyTransfer {
+        client,
+        url: &part_url,
+        size,
+        file: &archive,
+        downloaded: &downloaded,
+        percent,
+    };
+    if first_end == size {
+        job.part(0, size, Some(stream)).await?;
+    } else {
+        tokio::try_join!(
+            job.part(0, first_end, Some(stream)),
+            job.part(first_end, 2 * first_end, None),
+            job.part(2 * first_end, 3 * first_end, None),
+            job.part(3 * first_end, size, None)
+        )?;
+    }
+    verify_archive(archive, asset)
+}
+
 async fn fetch(
     client: &reqwest::Client,
     urls: &[Route; 2],
     asset: &InstallerAsset,
     dir: &Path,
+    grace: Duration,
     progress: &mut impl FnMut(u8) -> Result<(), String>,
 ) -> Result<VerifiedArchive, String> {
-    let mut errors = Vec::new();
-    for (label, url) in urls {
-        // Cancellation and local I/O failures must not start another transfer.
-        progress(0)?;
-        let percent = Cell::new(0);
-        let task = receive(client, url, asset, dir, &percent);
-        tokio::pin!(task);
-        let result = loop {
-            tokio::select! {
-                result = &mut task => break result,
-                _ = tokio::time::sleep(Duration::from_millis(150)) => progress(percent.get())?,
-            }
+    progress(0)?;
+    let percent = Cell::new(0);
+    let first_attempt = async {
+        let (winner, stream) = choose_route(client, urls, asset, grace).await;
+        let started = stream.is_ok();
+        let result = match stream {
+            Ok(s) => receive_stream(client, s, asset, dir, &percent).await,
+            Err(e) => Err(e),
         };
-        match result {
-            Ok(file) => return Ok(file),
-            Err(Failure::Disk(e)) => return Err(crate::io_error(e)),
-            Err(Failure::Source(e)) => errors.push(format!("{label}：{e}")),
+        (winner, started, result)
+    };
+    tokio::pin!(first_attempt);
+    let (winner, started, first_result) = loop {
+        tokio::select! {
+            result = &mut first_attempt => break result,
+            _ = tokio::time::sleep(Duration::from_millis(150)) => progress(percent.get())?,
         }
-    }
-    Err(format!("Daily 下载失败（{}）", errors.join("；")))
-}
+    };
+    let first_error = match first_result {
+        Ok(file) => return Ok(file),
+        Err(Failure::Disk(e)) => return Err(crate::io_error(e)),
+        Err(Failure::Source(e)) => format!("{}：{e}", urls[winner].0),
+    };
 
-async fn receive(
-    client: &reqwest::Client,
-    url: &str,
-    asset: &InstallerAsset,
-    dir: &Path,
-    percent: &Cell<u8>,
-) -> Result<VerifiedArchive, Failure> {
-    use Failure::{Disk, Source};
-    let mut response = client
-        .get(url)
-        .header("Accept-Encoding", "identity")
-        .send()
-        .await
-        .map_err(|e| Source(e.without_url().to_string()))?;
-    if response.status() != reqwest::StatusCode::OK {
-        return Err(Source(format!("HTTP {}", response.status().as_u16())));
-    }
-    // A mirror may use chunked transfer. In that case only GitHub's exact
-    // API size is acceptable; the HTML fallback reports a rounded size.
-    let size = response.content_length().unwrap_or(asset.size);
-    if !(1024..=MAX_INSTALLER_BYTES).contains(&size) || (asset.size != 0 && size != asset.size) {
-        return Err(Source("构建大小不符".into()));
-    }
-    // Each route gets a new anonymous file. Never mix bytes from different
-    // services, or reopen a ZIP by path after checking its digest.
-    let mut archive = tempfile::tempfile_in(dir).map_err(Disk)?;
-    let mut total = 0;
-    while let Some(bytes) = response
-        .chunk()
-        .await
-        .map_err(|_| Source("下载中断".into()))?
-    {
-        total += bytes.len() as u64;
-        if total > size {
-            return Err(Source("构建大小不符".into()));
+    // Fallback to the other route. If the first route failed after starting,
+    // use compatibility single-stream mode on the backup.
+    let backup = 1 - winner;
+    percent.set(0);
+    progress(0)?;
+    let second_attempt = async {
+        let stream = open_stream(client, &urls[backup].1, asset, !started).await?;
+        receive_stream(client, stream, asset, dir, &percent).await
+    };
+    tokio::pin!(second_attempt);
+    let second_result = loop {
+        tokio::select! {
+            result = &mut second_attempt => break result,
+            _ = tokio::time::sleep(Duration::from_millis(150)) => progress(percent.get())?,
         }
-        archive.write_all(&bytes).map_err(Disk)?;
-        percent.set((total * 95 / size) as u8);
+    };
+    match second_result {
+        Ok(file) => Ok(file),
+        Err(Failure::Disk(e)) => Err(crate::io_error(e)),
+        Err(Failure::Source(e)) => Err(format!(
+            "Daily 下载失败（{first_error}；{}：{e}）",
+            urls[backup].0
+        )),
     }
-    if total != size {
-        return Err(Source("下载不完整".into()));
-    }
-    verify_archive(archive, asset)
 }
 
 fn verify_archive(mut file: File, asset: &InstallerAsset) -> Result<VerifiedArchive, Failure> {

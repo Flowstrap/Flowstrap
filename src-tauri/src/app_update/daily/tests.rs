@@ -201,9 +201,16 @@ async fn daily_restarts_on_the_other_route_after_500_interruption_or_corruption(
             full(c, &good);
         });
         let routes = [("nightly.link", first), ("GH Proxy", second)];
-        let file = fetch(&client, &routes, &asset, dir.path(), &mut |_| Ok(()))
-            .await
-            .unwrap();
+        let file = fetch(
+            &client,
+            &routes,
+            &asset,
+            dir.path(),
+            Duration::from_secs(2),
+            &mut |_| Ok(()),
+        )
+        .await
+        .unwrap();
         let (tmp, _) = extract(file, &asset, dir.path()).unwrap();
         assert_eq!(std::fs::read(tmp.path()).unwrap(), setup);
         a.join().unwrap();
@@ -225,15 +232,27 @@ async fn failed_routes_report_both_statuses_and_cancellation_does_not_retry() {
         .unwrap();
     });
     let urls = [("GH Proxy", a.clone()), ("nightly.link", a)];
-    let error = fetch(&client, &urls, &asset, dir.path(), &mut |_| Ok(()))
-        .await
-        .unwrap_err();
+    let error = fetch(
+        &client,
+        &urls,
+        &asset,
+        dir.path(),
+        Duration::from_secs(2),
+        &mut |_| Ok(()),
+    )
+    .await
+    .unwrap_err();
     assert!(error.contains("GH Proxy：HTTP 502") && error.contains("nightly.link：HTTP 500"));
     assert!(!error.contains("http://"));
     task.join().unwrap();
-    let error = fetch(&client, &urls, &asset, dir.path(), &mut |_| {
-        Err("取消".into())
-    })
+    let error = fetch(
+        &client,
+        &urls,
+        &asset,
+        dir.path(),
+        Duration::from_secs(2),
+        &mut |_| Err("取消".into()),
+    )
     .await
     .unwrap_err();
     assert_eq!(error, "取消");
@@ -283,4 +302,91 @@ fn only_a_single_verified_exactly_named_setup_is_extracted() {
     }
     let (file, asset) = package(&["setup.exe"], &[0; 4096]);
     assert!(unpack(file, &asset).is_err());
+}
+
+#[tokio::test]
+async fn daily_uses_parallel_range_downloads_and_races_slow_primary() {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
+
+    let mut zip = ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    zip.start_file(
+        "setup.exe",
+        SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+    )
+    .unwrap();
+    let mut setup = vec![0x42u8; (PARALLEL_THRESHOLD as usize) + 8192];
+    setup[..2].copy_from_slice(b"MZ");
+    zip.write_all(&setup).unwrap();
+    let bytes = zip.finish().unwrap().into_inner();
+    let asset = archive_asset(&bytes);
+    let client = local_client();
+
+    // Case 1: 4-way parallel Range download on a >= 4 MiB Daily archive.
+    let range_hits = Arc::new(AtomicUsize::new(0));
+    let hits = range_hits.clone();
+    let payload = bytes.clone();
+    let (fast_url, fast_server) = server(4, move |_, headers, c| {
+        let range = headers
+            .lines()
+            .find_map(|l| l.strip_prefix("range: bytes="))
+            .expect("expected Range header for >= 4 MiB Daily archive");
+        let (s, e) = range.split_once('-').unwrap();
+        let start: usize = s.parse().unwrap();
+        let end_inc: usize = e.parse().unwrap();
+        hits.fetch_add(1, Ordering::Relaxed);
+        let slice = &payload[start..=end_inc];
+        let total = payload.len();
+        write!(
+            c,
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{end_inc}/{total}\r\nContent-Length: {}\r\n\r\n",
+            slice.len()
+        )
+        .unwrap();
+        c.write_all(slice).unwrap();
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let routes = [("nightly.link", fast_url), ("GH Proxy", "http://127.0.0.1:1".into())];
+    let file = fetch(
+        &client,
+        &routes,
+        &asset,
+        dir.path(),
+        Duration::from_secs(2),
+        &mut |_| Ok(()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(range_hits.load(Ordering::Relaxed), 4);
+    let (tmp, _) = extract(file, &asset, dir.path()).unwrap();
+    assert_eq!(std::fs::read(tmp.path()).unwrap().len(), setup.len());
+    fast_server.join().unwrap();
+
+    // Case 2: Slow primary route is bypassed by fast backup after grace period.
+    let (slow_url, slow_server) = server(1, move |_, _, _c| {
+        std::thread::sleep(Duration::from_millis(600));
+    });
+    let backup_payload = bytes.clone();
+    let (backup_url, backup_server) = server(1, move |_, _, c| {
+        full(c, &backup_payload);
+    });
+    let dir2 = tempfile::tempdir().unwrap();
+    let routes2 = [("nightly.link", slow_url), ("GH Proxy", backup_url)];
+    let file2 = fetch(
+        &client,
+        &routes2,
+        &asset,
+        dir2.path(),
+        Duration::from_millis(80),
+        &mut |_| Ok(()),
+    )
+    .await
+    .unwrap();
+    let (tmp2, _) = extract(file2, &asset, dir2.path()).unwrap();
+    assert_eq!(std::fs::read(tmp2.path()).unwrap().len(), setup.len());
+    backup_server.join().unwrap();
+    slow_server.join().unwrap();
 }
