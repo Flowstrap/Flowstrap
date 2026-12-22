@@ -1,10 +1,17 @@
 const builtins = new Map([
   ['selvoxel/corestrap', 'Corestrap'],
-  ['purplesstrat/skyboxes', 'Skyboxes']
+  ['purplesstrat/skyboxes', 'Skyboxes'],
+  ['gamebanana/roblox', 'GameBanana']
 ]);
 const $ = id => document.getElementById(id);
 const label = source => builtins.get(source) || source.replace(/^https:\/\//, '').split('?')[0];
-const version = item => builtins.has(item.source) ? item.version.slice(0, 8) : item.version;
+const version = item => {
+  if (item.source === 'gamebanana/roblox') {
+    const ts = Number(String(item.version || '').replace(/^gb-/, ''));
+    return Number.isFinite(ts) && ts > 0 ? new Date(ts * 1000).toLocaleDateString('zh-CN') : item.version;
+  }
+  return builtins.has(item.source) ? item.version.slice(0, 8) : item.version;
+};
 const key = item => JSON.stringify([item.source, item.id]);
 const message = error => String(error?.message || error);
 const size = bytes => !bytes ? 'ZIP' : bytes < 1048576 ? `${Math.ceil(bytes / 1024)} KiB` : `${(bytes / 1048576).toFixed(1)} MiB`;
@@ -98,10 +105,16 @@ export function createModCatalog({ getState, call, isTauri, mergeMods, renderMod
     $('modDetailTitle').textContent = item.name;
     $('modDescription').textContent = item.description || '暂无描述';
     const current = installed(item)?.community;
-    const facts = [['分类', item.category], ['作者', item.author || '未注明'], ['来源', item.source],
-      ['版本', version(item)], ['下载', builtins.has(item.source) ? `${size(item.size)} · Git 文件校验` : 'ZIP · SHA-256 校验']];
+    const downloadMode = item.source === 'gamebanana/roblox'
+      ? 'GameBanana · ZIP + MD5 校验'
+      : builtins.has(item.source)
+        ? `${size(item.size)} · Git 文件校验`
+        : 'ZIP · SHA-256 校验';
+    const facts = [['分类', item.category], ['作者', item.author || '未注明'], ['来源', label(item.source)],
+      ['版本', version(item)], ['下载', downloadMode]];
     if (item.payload?.paths) facts.push(['覆盖路径', item.payload.paths.join('\n')]);
-    if (item.payload?.host) facts.push(['下载域名', item.payload.host], ['SHA-256', item.payload.sha256]);
+    if (item.payload?.profileUrl) facts.push(['GameBanana 页面', item.payload.profileUrl]);
+    if (item.payload?.host && !item.payload?.profileUrl) facts.push(['下载域名', item.payload.host], ['SHA-256', item.payload.sha256]);
     if (current) facts.push(['本地版本', version(current)]);
     $('modFacts').innerHTML = facts.map(([k,v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
     $('modDetailAction').textContent = action(item);

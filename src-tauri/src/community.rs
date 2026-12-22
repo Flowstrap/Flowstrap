@@ -10,6 +10,8 @@ use std::{
 
 const BLOX: &str = "selvoxel/corestrap";
 const SKY: &str = "purplesstrat/skyboxes";
+const GAMEBANANA: &str = "gamebanana/roblox";
+const GAMEBANANA_GAME_ID: u64 = 2879;
 const MAX_DOWNLOAD: u64 = 64 << 20;
 const MAX_FILE: u64 = 32 << 20;
 const MAX_TOTAL: u64 = 256 << 20;
@@ -42,6 +44,7 @@ pub struct Package {
 enum Payload {
     Github(BTreeMap<String, String>), // fixed Player path -> Git blob id
     Zip { url: Url, sha256: String },
+    GameBanana { mod_id: u64, profile_url: String },
 }
 
 // Expose the review information, not a client-editable installation plan.
@@ -50,6 +53,9 @@ impl Serialize for Payload {
         match self {
             Self::Github(blobs) => json!({"paths": blobs.keys().collect::<Vec<_>>() }),
             Self::Zip { url, sha256 } => json!({"host":url.host_str(), "sha256":sha256}),
+            Self::GameBanana { mod_id, profile_url } => {
+                json!({"host": "gamebanana.com", "modId": mod_id, "profileUrl": profile_url})
+            }
         }
         .serialize(serializer)
     }
@@ -379,6 +385,265 @@ fn repo_id(source: &str) -> u64 {
         1320240172
     }
 }
+fn is_gamebanana_host(host: &str) -> bool {
+    let host = host.trim_end_matches('.');
+    host.eq_ignore_ascii_case("gamebanana.com")
+        || host.to_ascii_lowercase().ends_with(".gamebanana.com")
+}
+
+fn download_gamebanana(initial_url: &Url, limit: u64) -> Result<Vec<u8>, String> {
+    let client = Client::builder()
+        .https_only(true)
+        .user_agent(concat!("Flowstrap/", env!("CARGO_PKG_VERSION")))
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(if limit <= 4 << 20 { 15 } else { 60 }))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let mut current = initial_url.clone();
+    for _ in 0..=3 {
+        let host = current.host_str().ok_or("地址缺少域名")?;
+        if !is_gamebanana_host(host) {
+            return Err("拒绝跳转到非 GameBanana 域名".into());
+        }
+        let response = client
+            .get(current.clone())
+            .header("Accept", "*/*")
+            .send()
+            .map_err(|e| format!("{host} 请求失败：{}", e.without_url()))?;
+        if response.status().is_redirection() {
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .ok_or("GameBanana 重定向缺少目标地址")?;
+            let next = current
+                .join(location)
+                .map_err(|_| "GameBanana 重定向地址无效")?;
+            current = checked_url(next.as_str())?;
+            continue;
+        }
+        if response.status() != reqwest::StatusCode::OK {
+            return Err(format!("{host}：HTTP {}", response.status()));
+        }
+        if response.content_length().is_some_and(|n| n > limit) {
+            return Err("下载内容超出大小限制".into());
+        }
+        return bounded(response, limit);
+    }
+    Err("GameBanana 重定向次数过多".into())
+}
+
+fn gamebanana_category(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "textures" => "材质".into(),
+        "guis" | "ui" => "界面".into(),
+        "sounds" | "audio" => "音效".into(),
+        "skyboxes" => "天空盒".into(),
+        "game files" => "游戏资源".into(),
+        "other/misc" | "misc" | "" => "其他".into(),
+        _ => raw.trim().chars().take(40).collect(),
+    }
+}
+
+#[derive(Deserialize)]
+struct GbSubfeed {
+    #[serde(rename = "_aRecords", default)]
+    records: Vec<GbRecord>,
+}
+
+#[derive(Deserialize)]
+struct GbRecord {
+    #[serde(rename = "_idRow")]
+    id: u64,
+    #[serde(rename = "_sName", default)]
+    name: String,
+    #[serde(rename = "_sModelName", default)]
+    model_name: String,
+    #[serde(rename = "_sProfileUrl", default)]
+    profile_url: String,
+    #[serde(rename = "_tsDateAdded", default)]
+    date_added: Option<u64>,
+    #[serde(rename = "_tsDateUpdated", default)]
+    date_updated: Option<u64>,
+    #[serde(rename = "_aSubmitter", default)]
+    submitter: Option<GbNamed>,
+    #[serde(rename = "_aRootCategory", default)]
+    root_category: Option<GbNamed>,
+}
+
+#[derive(Deserialize)]
+struct GbNamed {
+    #[serde(rename = "_sName", default)]
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct GbProfile {
+    #[serde(rename = "_aFiles", default)]
+    files: Vec<GbFile>,
+}
+
+#[derive(Deserialize)]
+struct GbFile {
+    #[serde(rename = "_sFile", default)]
+    file_name: String,
+    #[serde(rename = "_nFilesize", default)]
+    file_size: u64,
+    #[serde(rename = "_sDownloadUrl", default)]
+    download_url: String,
+    #[serde(rename = "_sMd5Checksum", default)]
+    md5: String,
+}
+
+fn parse_gamebanana_subfeed(bytes: &[u8]) -> Result<Vec<Package>, String> {
+    let feed: GbSubfeed =
+        serde_json::from_slice(bytes).map_err(|_| "无法解析 GameBanana 资源列表")?;
+    let mut packages = Vec::new();
+    for rec in feed.records {
+        if rec.id == 0
+            || (!rec.model_name.is_empty() && !rec.model_name.eq_ignore_ascii_case("Mod"))
+        {
+            continue;
+        }
+        let name = rec.name.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let author = rec
+            .submitter
+            .map(|s| s.name.trim().to_string())
+            .unwrap_or_default();
+        let cat_raw = rec
+            .root_category
+            .map(|c| c.name)
+            .unwrap_or_default();
+        let category = gamebanana_category(&cat_raw);
+        let stamp = rec.date_updated.or(rec.date_added).unwrap_or(0);
+        let profile_url = if rec.profile_url.starts_with("https://gamebanana.com/") {
+            rec.profile_url
+        } else {
+            format!("https://gamebanana.com/mods/{}", rec.id)
+        };
+        packages.push(Package {
+            source: GAMEBANANA.into(),
+            id: format!("gb-{}", rec.id),
+            name: name.chars().take(180).collect(),
+            description: format!("来自 GameBanana（{category}）· 点击「安装」自动下载并校验 ZIP 资源包"),
+            author: author.chars().take(120).collect(),
+            category,
+            version: format!("gb-{stamp}"),
+            size: None,
+            payload: Payload::GameBanana {
+                mod_id: rec.id,
+                profile_url,
+            },
+            update: false,
+        });
+    }
+    Ok(packages)
+}
+
+fn pick_gamebanana_zip(bytes: &[u8]) -> Result<(Url, Option<String>), String> {
+    let profile: GbProfile =
+        serde_json::from_slice(bytes).map_err(|_| "无法解析 GameBanana 资源详情")?;
+    let file = profile
+        .files
+        .into_iter()
+        .find(|f| {
+            f.file_name.to_ascii_lowercase().ends_with(".zip")
+                && !f.download_url.is_empty()
+                && (f.file_size == 0 || f.file_size <= MAX_DOWNLOAD)
+        })
+        .ok_or("该 GameBanana 资源没有可用的 ZIP 压缩包（如仅提供 RAR/7z，请手动下载解压后导入）")?;
+    let url = checked_url(&file.download_url)?;
+    if !is_gamebanana_host(url.host_str().unwrap_or_default()) {
+        return Err("GameBanana 下载地址域名无效".into());
+    }
+    let md5 = valid_hex(&file.md5, 32).then(|| file.md5.to_ascii_lowercase());
+    Ok((url, md5))
+}
+
+fn md5_hex(bytes: &[u8]) -> String {
+    use md5::{Digest, Md5};
+    Md5::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn extract_gamebanana(stage: &Path, bytes: &[u8], expected_md5: Option<&str>) -> Result<(), String> {
+    if let Some(expected) = expected_md5 {
+        if md5_hex(bytes) != expected {
+            return Err("GameBanana 压缩包 MD5 校验不符".into());
+        }
+    }
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("无效 ZIP：{e}"))?;
+    if zip.is_empty() || zip.len() > MAX_FILES {
+        return Err("压缩包为空或条目过多".into());
+    }
+    let mut seen = HashSet::new();
+    let mut total = 0u64;
+    for i in 0..zip.len() {
+        let entry = zip.by_index(i).map_err(|e| e.to_string())?;
+        if entry.is_dir() {
+            continue;
+        }
+        let kind = entry.unix_mode().unwrap_or(0) & 0o170000;
+        if entry.encrypted() || entry.is_symlink() || !matches!(kind, 0 | 0o100000) {
+            return Err("ZIP 含加密或链接条目，已拒绝安装".into());
+        }
+        let raw_norm = entry.name().replace('\\', "/");
+        if raw_norm.len() > 260
+            || raw_norm.contains(['<', '>', '"', '|', '?', '*', '~'])
+            || raw_norm.chars().any(char::is_control)
+        {
+            return Err("ZIP 含不安全文件名".into());
+        }
+        let segments: Vec<&str> = raw_norm.split('/').filter(|s| !s.is_empty()).collect();
+        if segments.iter().any(|s| *s == "." || *s == "..") {
+            return Err("ZIP 含路径穿越条目，已拒绝安装".into());
+        }
+        let Some(root_idx) = segments
+            .iter()
+            .position(|s| s.eq_ignore_ascii_case("content") || s.eq_ignore_ascii_case("shaders"))
+        else {
+            // Skip wrapper README / preview files outside content/ or shaders/.
+            continue;
+        };
+        let mut rel_parts = Vec::with_capacity(segments.len() - root_idx);
+        rel_parts.push(segments[root_idx].to_ascii_lowercase());
+        for seg in &segments[root_idx + 1..] {
+            rel_parts.push((*seg).to_string());
+        }
+        let rel_str = rel_parts.join("/");
+        let rel_path = Path::new(&rel_str);
+        if !normal_path(rel_path) || rel_parts.len() > 24 || !resources::allowed(rel_path) {
+            continue;
+        }
+        if !seen.insert(rel_str.to_lowercase()) {
+            return Err("ZIP 存在重复资源路径".into());
+        }
+        let size = entry.size();
+        if size == 0 || size > MAX_FILE || total + size > MAX_TOTAL {
+            return Err(format!("资源为空或超出大小限制：{rel_str}"));
+        }
+        let dest = stage.join(rel_path);
+        guard_path(&dest)?;
+        let data = bounded(entry, size)?;
+        if data.len() as u64 != size {
+            return Err("ZIP 文件长度不符".into());
+        }
+        write_bytes(&dest, &data)?;
+        total += size;
+    }
+    if total == 0 {
+        return Err("压缩包内未找到可直接覆盖的 content/ 或 shaders/ 资源（若是独立字体 .ttf/.otf，请在「已安装 → 游戏字体」导入）".into());
+    }
+    Ok(())
+}
+
 fn discover(source: &str) -> Result<Vec<Package>, String> {
     if matches!(source, BLOX | SKY) {
         let url = checked_url(&format!(
@@ -386,6 +651,32 @@ fn discover(source: &str) -> Result<Vec<Package>, String> {
             repo_id(source)
         ))?;
         github(source, &download(&url, 4 << 20)?)
+    } else if source == GAMEBANANA {
+        let mut all = Vec::new();
+        let mut seen = HashSet::new();
+        for page in 1..=3 {
+            let url = checked_url(&format!(
+                "https://gamebanana.com/apiv11/Game/{GAMEBANANA_GAME_ID}/Subfeed?_nPage={page}&_csvModelInclusions=Mod"
+            ))?;
+            let bytes = match download_gamebanana(&url, 2 << 20) {
+                Ok(b) => b,
+                Err(err) if page == 1 => return Err(err),
+                Err(_) => break,
+            };
+            let batch = parse_gamebanana_subfeed(&bytes)?;
+            if batch.is_empty() {
+                break;
+            }
+            for item in batch {
+                if seen.insert(item.id.clone()) {
+                    all.push(item);
+                }
+            }
+        }
+        if all.is_empty() {
+            return Err("GameBanana 暂未返回可用资源包".into());
+        }
+        Ok(all)
     } else {
         let url = checked_url(source)?;
         manifest(url.as_str(), &download(&url, 1 << 20)?)
@@ -395,7 +686,7 @@ fn discover(source: &str) -> Result<Vec<Package>, String> {
 impl Package {
     fn newer_than(&self, old: &Receipt) -> bool {
         match &self.payload {
-            Payload::Github(_) => self.version != old.version,
+            Payload::Github(_) | Payload::GameBanana { .. } => self.version != old.version,
             Payload::Zip { .. } => semver::Version::parse(&old.version).is_ok_and(|prior| {
                 semver::Version::parse(&self.version)
                     .is_ok_and(|next| next.cmp_precedence(&prior).is_gt())
@@ -424,6 +715,15 @@ impl Package {
             Payload::Zip { url, sha256 } => {
                 let bytes = download(url, MAX_DOWNLOAD)?;
                 extract(stage, &bytes, sha256)?;
+            }
+            Payload::GameBanana { mod_id, .. } => {
+                let profile_api = checked_url(&format!(
+                    "https://gamebanana.com/apiv11/Mod/{mod_id}/ProfilePage"
+                ))?;
+                let profile_bytes = download_gamebanana(&profile_api, 2 << 20)?;
+                let (zip_url, expected_md5) = pick_gamebanana_zip(&profile_bytes)?;
+                let zip_bytes = download_gamebanana(&zip_url, MAX_DOWNLOAD)?;
+                extract_gamebanana(stage, &zip_bytes, expected_md5.as_deref())?;
             }
         }
         self.record(stage)
@@ -575,7 +875,7 @@ fn publish(root: &Path, stage: &Path, p: &Package) -> Result<(), String> {
 #[tauri::command]
 pub async fn fetch_mod_catalog(app: AppHandle, source: String) -> Result<Vec<Package>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let source = if matches!(source.as_str(), BLOX | SKY) {
+        let source = if matches!(source.as_str(), BLOX | SKY | GAMEBANANA) {
             source
         } else {
             checked_url(&source)?.to_string()
@@ -847,5 +1147,81 @@ mod tests {
         assert_ne!(parse(&entries).unwrap()[0].version, pkg.version);
         entries[0]["mode"] = json!("120000");
         assert!(parse(&entries).is_err());
+    }
+    #[test]
+    fn gamebanana_subfeed_profile_and_wrapped_zip_extraction() {
+        let feed_json = json!({
+            "_aRecords": [
+                {
+                    "_idRow": 760164,
+                    "_sName": "DDLC Skyboxes",
+                    "_sModelName": "Mod",
+                    "_sProfileUrl": "https://gamebanana.com/mods/760164",
+                    "_tsDateAdded": 1797773041,
+                    "_tsDateUpdated": 1797779999,
+                    "_aSubmitter": { "_sName": "Rayd0n0" },
+                    "_aRootCategory": { "_sName": "Textures" }
+                },
+                {
+                    "_idRow": 999,
+                    "_sName": "Question post",
+                    "_sModelName": "Question"
+                }
+            ]
+        });
+        let items = parse_gamebanana_subfeed(&serde_json::to_vec(&feed_json).unwrap()).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].source, GAMEBANANA);
+        assert_eq!(items[0].id, "gb-760164");
+        assert_eq!(items[0].category, "材质");
+        assert_eq!(items[0].version, "gb-1797779999");
+
+        let profile_json = json!({
+            "_aFiles": [
+                {
+                    "_sFile": "pack.rar",
+                    "_nFilesize": 1000,
+                    "_sDownloadUrl": "https://gamebanana.com/dl/1",
+                    "_sMd5Checksum": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                },
+                {
+                    "_sFile": "pack.zip",
+                    "_nFilesize": 2048,
+                    "_sDownloadUrl": "https://gamebanana.com/dl/2",
+                    "_sMd5Checksum": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                }
+            ]
+        });
+        let (url, md5) = pick_gamebanana_zip(&serde_json::to_vec(&profile_json).unwrap()).unwrap();
+        assert_eq!(url.as_str(), "https://gamebanana.com/dl/2");
+        assert_eq!(md5.as_deref(), Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"));
+
+        // Non-ZIP only profile is rejected cleanly
+        let rar_only = json!({
+            "_aFiles": [{ "_sFile": "only.7z", "_nFilesize": 100, "_sDownloadUrl": "https://gamebanana.com/dl/3" }]
+        });
+        assert!(pick_gamebanana_zip(&serde_json::to_vec(&rar_only).unwrap()).is_err());
+
+        // Wrapped ZIP (`MyMod/content/...` + `README.txt`) extracts cleanly with MD5 check
+        let wrapped = archive(&["MyMod/README.txt", "MyMod/Content/sky/sky512_bk.tex"], b"sky");
+        let dir = tempfile::tempdir().unwrap();
+        let digest = md5_hex(&wrapped);
+        extract_gamebanana(dir.path(), &wrapped, Some(&digest)).unwrap();
+        assert!(dir.path().join("content/sky/sky512_bk.tex").is_file());
+        assert!(!dir.path().join("MyMod/README.txt").exists());
+
+        // MD5 mismatch is rejected
+        let dir2 = tempfile::tempdir().unwrap();
+        assert!(extract_gamebanana(dir2.path(), &wrapped, Some(&"0".repeat(32))).is_err());
+
+        // Traversal inside ZIP is rejected
+        let evil = archive(&["MyMod/../content/a.png"], b"bad");
+        let dir3 = tempfile::tempdir().unwrap();
+        assert!(extract_gamebanana(dir3.path(), &evil, None).is_err());
+
+        // Standalone font-only ZIP without content/ or shaders/ returns helpful error
+        let font_only = archive(&["R&Sfont/STIMPY__.TTF"], b"font");
+        let dir4 = tempfile::tempdir().unwrap();
+        assert!(extract_gamebanana(dir4.path(), &font_only, None).is_err());
     }
 }
