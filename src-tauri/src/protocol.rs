@@ -116,7 +116,7 @@ fn validate_and_rebuild_query(query: &str, require_place_id: bool) -> Result<Str
     Ok(rebuilt.join("&"))
 }
 
-fn parse(raw: &str) -> Result<String, String> {
+pub(super) fn parse(raw: &str) -> Result<String, String> {
     if raw.len() > 2048
         || !raw.is_ascii()
         || raw.contains(['"', '\'', '\\', '#', '<', '>', '|', '`'])
@@ -188,8 +188,10 @@ fn parse(raw: &str) -> Result<String, String> {
     }
 }
 
-pub(super) fn startup() -> Result<Option<String>, String> {
-    let mut args = std::env::args_os().skip(1);
+pub(super) fn from_args<I>(mut args: I) -> Result<Option<String>, String>
+where
+    I: Iterator<Item = std::ffi::OsString>,
+{
     if args.next().as_deref() != Some(std::ffi::OsStr::new("--roblox-url")) {
         return Ok(None);
     }
@@ -198,6 +200,10 @@ pub(super) fn startup() -> Result<Option<String>, String> {
         return Err(INVALID.into());
     }
     parse(raw.to_str().ok_or(INVALID)?).map(Some)
+}
+
+pub(super) fn startup() -> Result<Option<String>, String> {
+    from_args(std::env::args_os().skip(1))
 }
 
 #[cfg(test)]

@@ -12,6 +12,7 @@ mod overlay;
 mod protocol;
 mod relay;
 mod resources;
+mod single_instance;
 mod tray;
 use chrono::Utc;
 use deployment::{normalize_channel, check_update_internal, storage, Target};
@@ -61,6 +62,7 @@ pub struct RuntimeState {
     files: Mutex<()>,
     keep_in_background: AtomicBool,
     exiting: AtomicBool,
+    pub(crate) pending_protocol: Mutex<Option<Result<String, String>>>,
 }
 
 #[derive(Default, PartialEq, Debug, Clone, Copy)]
@@ -284,7 +286,18 @@ async fn load_backend_state(app: AppHandle, legacy_config: Option<Value>) -> Res
         let (player_allowed_flags, player_allowlist_updated_at)=load_cached_allowlist(&app);
         activity::configure(&app,&config);
         refresh_player_allowlist_background(app.clone());
-        let capabilities=json!({"protocolLaunch":protocol::startup().map(|link|link.is_some()),"platform":std::env::consts::OS,"playerFastFlags":"pass-through", "installations":deployment::installations(&app)?,
+        let protocol_launch: Result<bool, String> = {
+            let mut pending = lock(&state.pending_protocol);
+            match pending.as_ref() {
+                Some(Ok(_)) => Ok(true),
+                Some(Err(_)) => match pending.take() {
+                    Some(Err(msg)) => Err(msg),
+                    _ => Ok(false),
+                },
+                None => Ok(false),
+            }
+        };
+        let capabilities=json!({"protocolLaunch":protocol_launch,"platform":std::env::consts::OS,"playerFastFlags":"pass-through", "installations":deployment::installations(&app)?,
             "activityTracking":cfg!(windows),"serverLocation":cfg!(windows),"discord":cfg!(windows),"discordJoin":cfg!(windows),"multiInstance":cfg!(windows)});
         Ok(BackendState{config,recent_games,mods,cache_items,fast_flags,capabilities,player_allowed_flags,player_allowlist_updated_at})
     }).await.map_err(|e|e.to_string())?
@@ -340,8 +353,18 @@ fn clear_history(app:AppHandle)->Result<(),String> {
 #[tauri::command]
 fn launch(app:AppHandle,mut request:LaunchRequest)->Result<(),String>{
     launch_argument(&request.mode,request.game_id.as_deref())?;
-    if request.from_protocol && (request.mode != "player" || request.game_id.is_some() || request.rejoin_job.is_some() || protocol::startup()?.is_none()) {
-        return Err("无效的协议启动请求".into());
+    if request.from_protocol {
+        let has_pending = matches!(
+            lock(&app.state::<RuntimeState>().pending_protocol).as_ref(),
+            Some(Ok(_))
+        );
+        if request.mode != "player"
+            || request.game_id.is_some()
+            || request.rejoin_job.is_some()
+            || !has_pending
+        {
+            return Err("无效的协议启动请求".into());
+        }
     }
     if request.rematch && request.rejoin_job.is_none() { return Err("重新匹配需要当前公开房间".into()); }
     if request.rejoin_job.is_some() && (request.mode!="player" || request.game_id.is_some()) { return Err("重连仅适用于当前 Player".into()); }
@@ -643,6 +666,13 @@ pub fn run() {
         Some("--flowstrap-uninstall") => return installer::run(context, true),
         _ => {}
     }
+    let Some(_instance_guard) = single_instance::acquire_or_forward() else {
+        return;
+    };
+    let runtime_state = RuntimeState {
+        pending_protocol: Mutex::new(protocol::startup().transpose()),
+        ..RuntimeState::default()
+    };
     let handlers: Box<tauri::ipc::InvokeHandler<tauri::Wry>> = Box::new(
         tauri::generate_handler![
             linker::rb_linker_get_config,
@@ -697,13 +727,14 @@ pub fn run() {
     );
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(RuntimeState::default())
+        .manage(runtime_state)
         .manage(community::Catalog::default())
         .manage(overlay::Overlay::default())
         .manage(linker::Linker::default())
         .setup(|app| {
             overlay::setup(app)?;
             tray::setup(app.handle());
+            single_instance::start_listener(app.handle().clone());
             let handle=app.handle().clone();
             thread::spawn(move ||watch_clients(handle));
             Ok(())
@@ -790,7 +821,11 @@ fn launch_worker(app:&AppHandle,request:LaunchRequest)->Result<LaunchResult,Stri
     let pinned_opt = (!pinned.is_empty()).then_some(pinned.as_str());
     let arg=match request.rejoin_job.as_deref() {
         Some(job)=>Some(overlay::reconnect(app,job,request.rematch)?),
-        None if request.from_protocol => protocol::startup()?,
+        None if request.from_protocol => match lock(&state.pending_protocol).take() {
+            Some(Ok(uri)) => Some(uri),
+            Some(Err(err)) => return Err(err),
+            None => return Err("无效的协议启动请求".into()),
+        },
         None=>launch_argument(&request.mode,request.game_id.as_deref())?,
     };
     let mut warnings=Vec::new();

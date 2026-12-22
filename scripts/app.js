@@ -241,6 +241,11 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
         const payload = event.payload || {};
         showSnackbar(payload.text || '已完成', payload.icon || 'checkCircle');
       });
+      await listen('flowstrap:protocol-launch', event => {
+        const link = event.payload;
+        if (link?.Err) showSnackbar(link.Err, 'alert');
+        else if (link?.Ok) void triggerLaunch('player', { fromProtocol: true });
+      });
       await listen('flowstrap:launch-result', event => finishLaunch(event.payload || {}));
       await listen('flowstrap:update-result', event => finishPlayerUpdate(event.payload, true));
       await listen('flowstrap:update-error', event => finishPlayerUpdate(event.payload, false));

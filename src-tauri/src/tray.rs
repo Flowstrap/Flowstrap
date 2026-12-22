@@ -9,7 +9,7 @@ use tauri::{
 
 const ID: &str = "main";
 
-fn show(app: &AppHandle) {
+pub(crate) fn show(app: &AppHandle) {
     if let Some(main) = app.get_webview_window("main") {
         let _ = main.show();
         let _ = main.unminimize();
