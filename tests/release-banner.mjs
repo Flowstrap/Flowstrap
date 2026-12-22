@@ -52,6 +52,7 @@ for (const [channel, version] of Object.entries(versions)) {
       for (const p of [palette, alternate, high, bannerPalette(Hct, channel, { scheme, variant: 'monochrome' })]) {
         for (const hex of Object.values(p)) assert.match(hex, /^#[a-f0-9]{6}$/i);
         assert.ok(contrast(p.leftCard, p.text) >= 4.5);
+        assert.ok(contrast(p.leftCard, p.arrow) >= 4.5);
         assert.ok(contrast(p.ribbonBg, p.ribbonText) >= 4.5);
       }
       for (const [ratio, size] of Object.entries(BANNER_RATIOS)) {
@@ -68,6 +69,25 @@ for (const [channel, version] of Object.entries(versions)) {
     });
   }
 }
+
+test('themed banners follow the launcher Monet hue while standalone exports keep channel colours', () => {
+  const hueOf = hex => Hct.fromInt(parseInt('ff' + hex.slice(1), 16)).hue;
+  const arc = (a, b) => Math.abs((a - b + 540) % 360 - 180);
+  const seed = '#B66D46';
+  const themeHue = hueOf(seed);
+  const dailyHue = hueOf(CHANNEL_PRESETS.daily.seed);
+
+  for (const scheme of ['dark', 'light']) {
+    const themed = bannerPalette(Hct, 'daily', { scheme, color: seed });
+    for (const role of ['base', 'ribbonBg', 'sealOuter', 'logoRibbonA']) {
+      assert.ok(arc(hueOf(themed[role]), themeHue) < 8, `${role} should follow theme hue (${scheme})`);
+    }
+
+    const standalone = bannerPalette(Hct, 'daily', { scheme });
+    assert.ok(arc(hueOf(standalone.base), dailyHue) < 6, `standalone export should keep channel hue (${scheme})`);
+    assert.ok(arc(hueOf(standalone.sealOuter), dailyHue) < 6, `standalone seal should keep channel hue (${scheme})`);
+  }
+});
 
 test('external version labels are text, never SVG or HTML', () => {
   const input = '"><script>1</script>&';

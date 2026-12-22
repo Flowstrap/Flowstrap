@@ -35,29 +35,47 @@ export const CHANNEL_PRESETS = {
 };
 
 // HCT gives both the desktop view and the exported art the same tonal steps.
-// Shift the hue on the shortest arc, retaining the stamp's channel identity
-// even when the launcher seed and the channel seed are complementary.
+// When a launcher theme seed is supplied, keep the entire banner inside the
+// launcher's Monet hue family (low-chroma tonal surface + rich primary seal)
+// so it blends natively into the shell; standalone exports without a seed
+// keep each channel's signature preset colour.
 export function bannerPalette(Hct, channel, { color, scheme, variant, contrast } = {}) {
   const hct = hex => Hct.fromInt(parseInt('ff' + hex.slice(1), 16));
+  const toHex = (h, c, t) => '#' + Hct.from(h, c, t).toInt().toString(16).slice(-6);
   const base = hct(CHANNEL_PRESETS[channel].seed);
-  const theme = /^#[a-f\d]{6}$/i.test(color) ? hct(color) : base;
-  const delta = (theme.hue - base.hue + 540) % 360 - 180;
-  const hue = base.hue + Math.max(-15, Math.min(15, delta * .26)) * Math.min(1, theme.chroma / 12);
+  const hasTheme = /^#[a-f\d]{6}$/i.test(color);
+  const theme = hasTheme ? hct(color) : base;
   const intensity = variant === 'monochrome' ? 0 : variant === 'vibrant' ? 1.22 : variant === 'tonal-spot' ? .8 : 1;
-  const chroma = (.76 * base.chroma + .24 * theme.chroma) * intensity;
   const extra = contrast === 'high' ? 10 : contrast === 'medium' ? 5 : 0;
-  const tone = n => '#' + Hct.from(hue, chroma, n).toInt().toString(16).slice(-6);
   const light = scheme === 'light';
-  const mid = light ? 86 : channel === 'daily' ? 30 : 37;
+
+  const hue = hasTheme ? theme.hue : base.hue;
+  const surfaceChroma = hasTheme
+    ? Math.min(26, theme.chroma * 0.52) * intensity
+    : base.chroma * intensity;
+  const accentChroma = hasTheme
+    ? Math.min(54, Math.max(theme.chroma * 1.05, Math.min(theme.chroma, 18))) * intensity
+    : base.chroma * intensity;
+
+  const surface = n => toHex(hue, surfaceChroma, n);
+  const accent = n => toHex(hue, accentChroma, n);
+  const mid = light ? (hasTheme ? 89 : 86) : (hasTheme ? 19 : channel === 'daily' ? 30 : 37);
+
   return {
-    base: tone(mid), tileBright: tone(mid + 6), tileMid: tone(mid + 3),
-    tileDeep: tone(mid - 4), tileDarker: tone(mid - 7),
-    leftCard: tone(light ? 95 + extra/2 : mid + 5 - extra),
-    text: tone(light ? 12 - extra : 99), arrow: tone(light ? 32 - extra : 94),
-    ribbonBg: tone(light ? 76 + extra : mid - 12 - extra),
-    ribbonText: tone(light ? 22 - extra : 80 + extra),
-    sealOuter: tone(light ? 69 : mid - 15), sealInner: tone(light ? 84 : mid - 7),
-    logoRibbonA: tone(light ? 34 - extra : 80 + extra), logoRibbonB: tone(light ? 20 - extra : 94),
+    base: surface(mid),
+    tileBright: surface(mid + (light ? 5 : 5)),
+    tileMid: surface(mid + (light ? 2 : 3)),
+    tileDeep: surface(mid - (light ? 4 : 3)),
+    tileDarker: surface(mid - (light ? 7 : 5)),
+    leftCard: surface(light ? 96 + extra / 3 : hasTheme ? mid + 6 - extra * 0.6 : mid + 5 - extra),
+    text: surface(light ? 12 - extra : 99),
+    arrow: accent(light ? 34 - extra : hasTheme ? 82 + extra * 0.8 : 94),
+    ribbonBg: surface(light ? 81 + extra * 0.4 : mid - 7 - extra * 0.5),
+    ribbonText: surface(light ? 22 - extra : 82 + extra),
+    sealOuter: accent(light ? 75 : hasTheme ? 30 : mid - 15),
+    sealInner: accent(light ? 87 : hasTheme ? 20 : mid - 7),
+    logoRibbonA: accent(light ? 34 - extra : 80 + extra),
+    logoRibbonB: accent(light ? 20 - extra : 93),
   };
 }
 
