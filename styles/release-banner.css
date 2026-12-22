@@ -1,13 +1,110 @@
 .fs-banner-stage {
+  position: relative;
   overflow: hidden;
   width: 100%;
   min-width: 0;
   aspect-ratio: 16 / 7;
   border-radius: var(--shape-lg-inc, 20px);
   background: var(--sys-surface-container);
+  transition:
+    border-radius 0.34s var(--m3e-spring-spatial, cubic-bezier(0.38, 1.21, 0.22, 1)),
+    transform 0.34s var(--m3e-spring-spatial, cubic-bezier(0.38, 1.21, 0.22, 1)),
+    box-shadow 0.28s var(--m3e-spring-effects, cubic-bezier(0.31, 0.94, 0.34, 1));
 }
-.fs-banner-stage svg { display: block; width: 100%; height: auto; }
+.fs-banner-stage svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
 .fs-banner-stage svg text { font-family: var(--font-sans); }
+
+.fs-banner-stage .fs-banner-seal {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 0.42s var(--m3e-spring-spatial, cubic-bezier(0.38, 1.21, 0.22, 1));
+}
+.fs-banner-stage:hover .fs-banner-seal {
+  transform: rotate(10deg) scale(1.035);
+}
+
+/* M3E Expressive state-driven motions */
+.fs-banner-stage[data-morph="true"] svg {
+  animation: fsBannerMorph 0.42s var(--m3e-spring-spatial, cubic-bezier(0.38, 1.21, 0.22, 1)) both;
+}
+
+.fs-banner-stage[data-update-state="checking"] .fs-banner-seal {
+  animation: fsSealBreathe 2.2s var(--m3e-spring-effects, cubic-bezier(0.31, 0.94, 0.34, 1)) infinite;
+}
+
+.fs-banner-stage[data-update-state="downloading"] {
+  border-radius: var(--shape-xl, 28px);
+}
+.fs-banner-stage[data-update-state="downloading"]::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 4px;
+  background: linear-gradient(90deg, var(--sys-primary), var(--sys-tertiary, var(--sys-primary)));
+  transform-origin: left center;
+  transform: scaleX(var(--update-progress, 0));
+  transition: transform 0.36s var(--m3e-spring-spatial, cubic-bezier(0.38, 1.21, 0.22, 1));
+  pointer-events: none;
+}
+.fs-banner-stage[data-update-state="downloading"] .fs-banner-seal {
+  animation: fsSealSpin 20s linear infinite;
+}
+.fs-banner-stage[data-update-state="downloading"] .fs-banner-ribbon-top {
+  animation: fsRibbonGlideTop 16s linear infinite;
+}
+.fs-banner-stage[data-update-state="downloading"] .fs-banner-ribbon-bottom {
+  animation: fsRibbonGlideBottom 18s linear infinite;
+}
+
+.fs-banner-stage[data-update-state="verifying"] .fs-banner-seal {
+  animation: fsSealPulseFast 1.3s var(--m3e-spring-spatial, cubic-bezier(0.38, 1.21, 0.22, 1)) infinite;
+}
+
+.fs-banner-stage[data-update-state="ready"] svg {
+  animation: fsBannerReadyPop 0.48s var(--m3e-spring-fast, cubic-bezier(0.42, 1.67, 0.21, 0.9)) both;
+}
+
+@keyframes fsBannerMorph {
+  0% { opacity: 0.45; transform: scale(0.965); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes fsBannerReadyPop {
+  0% { transform: scale(0.96); }
+  60% { transform: scale(1.015); }
+  100% { transform: scale(1); }
+}
+@keyframes fsSealBreathe {
+  0%, 100% { transform: scale(1) rotate(0deg); }
+  50% { transform: scale(1.045) rotate(6deg); }
+}
+@keyframes fsSealSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes fsSealPulseFast {
+  0%, 100% { transform: scale(1) rotate(0deg); }
+  45% { transform: scale(1.07) rotate(-8deg); }
+}
+@keyframes fsRibbonGlideTop {
+  from { transform: translateX(0); }
+  to { transform: translateX(-280px); }
+}
+@keyframes fsRibbonGlideBottom {
+  from { transform: translateX(0); }
+  to { transform: translateX(280px); }
+}
+
+html[data-motion="standard"] .fs-banner-stage svg,
+html[data-motion="standard"] .fs-banner-stage .fs-banner-seal,
+html[data-motion="standard"] .fs-banner-stage .fs-banner-ribbon {
+  animation: none !important;
+  transition-duration: 0.14s !important;
+}
+
 @media (forced-colors: active) {
   .fs-banner-stage svg rect { fill: Canvas; }
   .fs-banner-stage svg text, .fs-banner-stage svg path { fill: CanvasText; }

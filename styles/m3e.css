@@ -601,17 +601,43 @@ m3e-theme {
   align-items: center;
 }
 #page-deployment [hidden] { display: none; }
-#appUpdateProgress { margin-block-start: 10px; }
-#appUpdateSettings, .home-update {
+#appUpdateProgress {
+  margin-block-start: 12px;
+  animation: pageSlide 0.28s var(--m3e-spring-spatial);
+}
+#appUpdateSettings {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+  padding: 12px;
+  border-radius: var(--shape-xl, 28px);
+  background: var(--sys-surface-container);
+  transition:
+    background 0.28s var(--m3e-spring-effects),
+    border-radius 0.34s var(--m3e-spring-spatial),
+    box-shadow 0.28s var(--m3e-spring-effects);
+}
+#appUpdateSettings[data-update-state="downloading"],
+#appUpdateSettings[data-update-state="verifying"] {
+  background: var(--sys-surface-container-high);
+}
+#appUpdateSettings[data-update-state="ready"] {
+  background: var(--sys-surface-container-high);
+}
+.home-update {
   display: grid;
   grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr);
   gap: 12px;
   align-items: center;
 }
-#appUpdateSettings:has(#updateReleaseBanner:not([hidden])) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-#updateReleaseBanner:not([hidden]) + .app-update-summary { grid-column: 1 / -1; }
-#updateReleaseBanner:not([hidden]) + .app-update-summary :is(.item-title, #appVersionPill) { display: inline; margin-inline-end: 6px; }
-.app-update-summary, .home-update-copy {
+.app-update-summary {
+  padding: 10px 14px 10px 4px;
+  align-self: stretch;
+  align-content: center;
+  min-width: 0;
+}
+.home-update-copy {
   padding: 18px 22px;
   border-radius: var(--shape-lg-inc);
   background: var(--sys-surface-container);
@@ -629,7 +655,8 @@ m3e-theme {
 #gameStorage .m3e-list-item { flex-wrap: wrap; gap: 14px; }
 .app-update-options .item-copy { flex-basis: 260px; }
 @media (max-width: 650px) {
-  #appUpdateSettings, #appUpdateSettings:has(#updateReleaseBanner:not([hidden])), .home-update { grid-template-columns: minmax(0, 1fr); }
+  #appUpdateSettings, .home-update { grid-template-columns: minmax(0, 1fr); }
+  .app-update-summary { padding: 4px 8px 8px; }
 }
 #gameStorage .item-copy { flex-basis: 320px; }
 #gameFolderPath { overflow-wrap: anywhere; user-select: text; }

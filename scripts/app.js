@@ -271,6 +271,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
         bar.hidden = false;
         appStatus.setAttribute('aria-busy', 'true');
         bar.value = percent;
+        setAppUpdateVisualState(percent >= 100 ? 'verifying' : 'downloading', percent);
         document.getElementById('appUpdateStatusLine').textContent = percent >= 100
           ? `正在校验 v${version} 安装包` : `正在下载 v${version} · ${percent}%`;
       });
@@ -1601,24 +1602,54 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
   const homeUpdateTitle = document.getElementById('homeUpdateTitle');
   let installedVersion = appVersion;
   let availableUpdate = null;
+  let lastBannerSignature = '';
+
+  function setAppUpdateVisualState(mode, progressPct = 0) {
+    const clamped = Math.max(0, Math.min(100, Number(progressPct) || 0)) / 100;
+    const card = document.getElementById('appUpdateSettings');
+    const stage = document.getElementById('currentVersionBanner');
+    const homeStage = document.getElementById('homeUpdateBanner');
+    for (const el of [card, stage, homeStage]) {
+      if (!el) continue;
+      el.dataset.updateState = mode;
+      el.style.setProperty('--update-progress', clamped.toFixed(4));
+    }
+  }
 
   function renderAppBanners() {
     const theme = { ...state.theme, color: activeThemeColor(), contrast: state.contrast };
     // Installed build identity is independent of the selected update feed.
     const channel = detectChannelFromVersion(installedVersion);
-    document.getElementById('installedChannel').textContent = `当前版本 · ${channel[0].toUpperCase() + channel.slice(1)}`;
-    appPill.textContent = `v${installedVersion}`;
-    mountBanner(document.getElementById('currentVersionBanner'), { channel, version: installedVersion }, theme);
-    const update = document.getElementById('updateReleaseBanner');
+    const channelLabel = channel[0].toUpperCase() + channel.slice(1);
+    document.getElementById('installedChannel').textContent = availableUpdate
+      ? `启动器更新 · ${channelLabel}`
+      : `当前版本 · ${channelLabel}`;
+    appPill.textContent = availableUpdate
+      ? `v${installedVersion} → v${availableUpdate.toVersion}`
+      : `v${installedVersion}`;
+
+    const stage = document.getElementById('currentVersionBanner');
     const home = document.getElementById('homeUpdateBanner');
-    update.hidden = document.getElementById('homeAppUpdate').hidden = !availableUpdate;
+    const spec = availableUpdate || { channel, version: installedVersion };
+    const nextSig = availableUpdate
+      ? `update:${availableUpdate.channel}:${availableUpdate.fromVersion}:${availableUpdate.toVersion}`
+      : `current:${channel}:${installedVersion}`;
+    const shouldMorph = Boolean(lastBannerSignature && lastBannerSignature !== nextSig);
+    lastBannerSignature = nextSig;
+
+    mountBanner(stage, spec, theme);
+    if (shouldMorph) {
+      stage.removeAttribute('data-morph');
+      void stage.offsetWidth;
+      stage.setAttribute('data-morph', 'true');
+    }
+
+    document.getElementById('homeAppUpdate').hidden = !availableUpdate;
     if (!availableUpdate) {
-      update.replaceChildren();
       home.replaceChildren();
       return;
     }
-    mountBanner(update, availableUpdate, theme);
-    home.replaceChildren(update.firstElementChild.cloneNode(true));
+    home.replaceChildren(stage.firstElementChild.cloneNode(true));
     document.getElementById('homeUpdateVersion').textContent = `v${availableUpdate.toVersion}`;
   }
 
@@ -1653,6 +1684,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     appStatus.removeAttribute('aria-busy');
     appStatus.textContent = '打开时自动检查并下载，退出时安装。';
     document.getElementById('appUpdateProgress').hidden = true;
+    setAppUpdateVisualState('idle', 0);
     renderAppChannel();
     void checkAppUpdate(true);
   }
@@ -1686,6 +1718,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     clearTimeout(retryTimer);
     const requestId = ++updateTicket;
     appUpdateBusy = appCheck.disabled = true;
+    setAppUpdateVisualState('checking', 0);
     appStatus.textContent = '正在检查启动器更新…';
     try {
       // Rust selects the release and keeps the verified installer until exit.
@@ -1700,24 +1733,30 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
         appStatus.textContent = `v${release.latestVersion} 已就绪，退出 Flowstrap 时自动安装。`;
         appCheck.hidden = true;
         appRestart.hidden = false;
+        setAppUpdateVisualState('ready', 100);
         if (!launching) showSnackbar(appStatus.textContent, 'checkCircle');
       } else if (!release.published) {
+        setAppUpdateVisualState('idle', 0);
         appStatus.textContent = APP_CHANNELS[release.channel].empty;
         if (!silent) showSnackbar(appStatus.textContent);
         retryDelay = 60_000;
       } else if (!release.updateAvailable) {
+        setAppUpdateVisualState('idle', 0);
         appStatus.textContent = release.currentVersion === release.latestVersion
           ? '已是最新版本。下次打开时自动检查。' : `频道最新版本为 v${release.latestVersion}，保留当前版本。`;
         if (!silent) showSnackbar(appStatus.textContent, 'checkCircle');
         retryDelay = 60_000;
       } else if (!managed) {
+        setAppUpdateVisualState('idle', 0);
         appStatus.textContent = `发现 v${release.latestVersion}。当前副本未登记安装，不会自动替换。`;
       } else {
+        setAppUpdateVisualState('idle', 0);
         appStatus.textContent = `v${release.latestVersion} 安装包尚未就绪，稍后自动重试。`;
         retryAppUpdate();
       }
     } catch (error) {
       if (requestId !== updateTicket) return;
+      setAppUpdateVisualState('idle', 0);
       if (availableUpdate) homeUpdateTitle.textContent = '更新失败，稍后重试';
       appStatus.textContent = `启动器更新失败，稍后自动重试：${error?.message || error}`;
       if (!silent) showSnackbar(appStatus.textContent, 'alert');

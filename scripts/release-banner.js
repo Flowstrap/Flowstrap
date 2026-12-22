@@ -211,8 +211,8 @@ export function renderBannerSvg({ channel, version, fromVersion = '', toVersion,
   const left = 96;
   const line = versionLine({ current, from: fromVersion, to, palette, x: left, y: midY+58, available: w*.57 - left - 65 });
   const plateW = Math.max(540, Math.ceil(left + line.width + 65));
-  const ribbon = (x, y) => `<rect y="${y}" width="${w}" height="${ribbonH}" fill="${palette.ribbonBg}"/>
-    <text x="${x}" y="${y+Math.round(ribbonH*.67)}" fill="${palette.ribbonText}" font-size="22" font-weight="700" letter-spacing="0.06em" xml:space="preserve">${ticker}</text>`;
+  const ribbon = (x, y, cls) => `<rect y="${y}" width="${w}" height="${ribbonH}" fill="${palette.ribbonBg}"/>
+    <text class="fs-banner-ribbon ${cls}" x="${x}" y="${y+Math.round(ribbonH*.67)}" fill="${palette.ribbonText}" font-size="22" font-weight="700" letter-spacing="0.06em" xml:space="preserve">${ticker}</text>`;
 
   // Standalone paths instead of document-global defs: multiple banners may
   // coexist, and the same SVG can be opened in an external editor.
@@ -221,11 +221,11 @@ export function renderBannerSvg({ channel, version, fromVersion = '', toVersion,
   <g aria-hidden="true">
     <rect width="${w}" height="${h}" fill="${palette.base}"/>
     ${buildM3eTonalPattern(w, h, palette, channel)}
-    <rect x="${-plateH/2}" y="${midY-plateH/2}" width="${plateW+plateH/2}" height="${plateH}" rx="${plateH/2}" fill="${palette.leftCard}"/>
+    <rect class="fs-banner-plate" x="${-plateH/2}" y="${midY-plateH/2}" width="${plateW+plateH/2}" height="${plateH}" rx="${plateH/2}" fill="${palette.leftCard}"/>
     <text x="${left}" y="${midY-14}" fill="${palette.text}" font-size="60" font-weight="800" letter-spacing="0.01em">${title}</text>
     ${line.svg}
-    <path d="${seal}" fill="${palette.sealOuter}"/>
-    <g transform="translate(${sealCx} ${markY}) scale(${markScale.toFixed(5)}) rotate(15)">
+    <path class="fs-banner-seal" d="${seal}" fill="${palette.sealOuter}"/>
+    <g class="fs-banner-mark" transform="translate(${sealCx} ${markY}) scale(${markScale.toFixed(5)}) rotate(15)">
       <g fill="${palette.sealInner}">
         <rect x="-176" y="-176" width="352" height="352" rx="96"/>
         <rect x="-176" y="-176" width="352" height="352" rx="96" transform="rotate(45)"/>
@@ -233,8 +233,8 @@ export function renderBannerSvg({ channel, version, fromVersion = '', toVersion,
       <path d="${FLOW_BAND_PATH}" fill="${palette.logoRibbonA}"/>
       <path d="${FLOW_BAND_PATH}" transform="rotate(180)" fill="${palette.logoRibbonB}"/>
     </g>${wordmark ? `<text x="${sealCx}" y="${midY+Math.round(sealR*.56)}" text-anchor="middle" fill="${palette.text}" font-size="28" font-weight="800">Flowstrap</text>` : ''}
-    ${ribbon(-32, 0)}
-    ${ribbon(-136, h-ribbonH)}
+    ${ribbon(-32, 0, 'fs-banner-ribbon-top')}
+    ${ribbon(-136, h-ribbonH, 'fs-banner-ribbon-bottom')}
   </g>
 </svg>`;
 }
