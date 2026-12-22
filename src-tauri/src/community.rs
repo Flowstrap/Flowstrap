@@ -210,9 +210,18 @@ fn download_accelerated<T>(
     limit: u64,
     parse: impl Fn(Vec<u8>) -> Result<T, String>,
 ) -> Result<T, String> {
+    download_accelerated_progress(url, limit, &mut |_, _| {}, parse)
+}
+
+fn download_accelerated_progress<T>(
+    url: &Url,
+    limit: u64,
+    on_bytes: &mut dyn FnMut(u64, Option<u64>),
+    parse: impl Fn(Vec<u8>) -> Result<T, String>,
+) -> Result<T, String> {
     let mut last_err = None;
     for candidate in github_mirror_candidates(url) {
-        match download(&candidate, limit).and_then(&parse) {
+        match download_progress(&candidate, limit, on_bytes).and_then(&parse) {
             Ok(value) => return Ok(value),
             Err(err) => last_err = Some(err),
         }
@@ -222,7 +231,11 @@ fn download_accelerated<T>(
 
 // Resolve once and pin the addresses for untrusted hosts. Do not follow redirects
 // (including HTTP downgrades), use ambient credentials, or resolve again via a proxy.
-fn download(url: &Url, limit: u64) -> Result<Vec<u8>, String> {
+fn download_progress(
+    url: &Url,
+    limit: u64,
+    on_bytes: &mut dyn FnMut(u64, Option<u64>),
+) -> Result<Vec<u8>, String> {
     let host = url.host_str().ok_or("地址缺少域名")?;
     let addrs: Vec<_> = (host, 443)
         .to_socket_addrs()
@@ -258,20 +271,44 @@ fn download(url: &Url, limit: u64) -> Result<Vec<u8>, String> {
     if response.status() != reqwest::StatusCode::OK {
         return Err(format!("{host}：HTTP {}", response.status()));
     }
-    if response.content_length().is_some_and(|n| n > limit) {
+    let total = response.content_length();
+    if total.is_some_and(|n| n > limit) {
         return Err("下载内容超出大小限制".into());
     }
-    bounded(response, limit)
+    bounded_progress(response, limit, total, on_bytes)
 }
 fn bounded(reader: impl Read, limit: u64) -> Result<Vec<u8>, String> {
+    bounded_progress(reader, limit, None, &mut |_, _| {})
+}
+fn bounded_progress(
+    mut reader: impl Read,
+    limit: u64,
+    total: Option<u64>,
+    on_bytes: &mut dyn FnMut(u64, Option<u64>),
+) -> Result<Vec<u8>, String> {
     let mut data = Vec::new();
-    reader
-        .take(limit + 1)
-        .read_to_end(&mut data)
-        .map_err(io_error)?;
-    if data.is_empty() || data.len() as u64 > limit {
+    let mut buf = [0u8; 32768];
+    let mut last_emit = 0u64;
+    on_bytes(0, total);
+    loop {
+        let n = reader.read(&mut buf).map_err(io_error)?;
+        if n == 0 {
+            break;
+        }
+        if (data.len() as u64) + (n as u64) > limit {
+            return Err("资源为空或超出大小限制".into());
+        }
+        data.extend_from_slice(&buf[..n]);
+        let loaded = data.len() as u64;
+        if loaded - last_emit >= 65536 {
+            last_emit = loaded;
+            on_bytes(loaded, total);
+        }
+    }
+    if data.is_empty() {
         return Err("资源为空或超出大小限制".into());
     }
+    on_bytes(data.len() as u64, total.or(Some(data.len() as u64)));
     Ok(data)
 }
 
@@ -473,6 +510,14 @@ fn is_gamebanana_host(host: &str) -> bool {
 }
 
 fn download_gamebanana(initial_url: &Url, limit: u64) -> Result<Vec<u8>, String> {
+    download_gamebanana_progress(initial_url, limit, &mut |_, _| {})
+}
+
+fn download_gamebanana_progress(
+    initial_url: &Url,
+    limit: u64,
+    on_bytes: &mut dyn FnMut(u64, Option<u64>),
+) -> Result<Vec<u8>, String> {
     let client = Client::builder()
         .https_only(true)
         .user_agent(concat!("Flowstrap/", env!("CARGO_PKG_VERSION")))
@@ -508,10 +553,11 @@ fn download_gamebanana(initial_url: &Url, limit: u64) -> Result<Vec<u8>, String>
         if response.status() != reqwest::StatusCode::OK {
             return Err(format!("{host}：HTTP {}", response.status()));
         }
-        if response.content_length().is_some_and(|n| n > limit) {
+        let total = response.content_length();
+        if total.is_some_and(|n| n > limit) {
             return Err("下载内容超出大小限制".into());
         }
-        return bounded(response, limit);
+        return bounded_progress(response, limit, total, on_bytes);
     }
     Err("GameBanana 重定向次数过多".into())
 }
@@ -775,42 +821,75 @@ impl Package {
         }
     }
     fn unpack(&self, stage: &Path) -> Result<(), String> {
+        self.unpack_with_progress(stage, &mut |_, _, _| {})
+    }
+    fn unpack_with_progress(
+        &self,
+        stage: &Path,
+        emit: &mut dyn FnMut(&str, u64, Option<u64>),
+    ) -> Result<(), String> {
         match &self.payload {
             Payload::Github(blobs) => {
+                let total_expected = self.size;
+                let mut completed = 0u64;
+                emit("downloading", 0, total_expected);
                 for (dest, sha) in blobs {
                     let url = checked_url(&format!(
                         "https://api.github.com/repositories/{}/git/blobs/{sha}",
                         repo_id(&self.source)
                     ))?;
-                    let bytes = download_accelerated(&url, MAX_FILE, |bytes| {
-                        use sha1::{Digest, Sha1};
-                        let mut git = Sha1::new();
-                        git.update(format!("blob {}\0", bytes.len()));
-                        git.update(&bytes);
-                        if format!("{:x}", git.finalize()) != *sha {
-                            return Err("GitHub 文件校验失败".into());
-                        }
-                        Ok(bytes)
-                    })?;
+                    let base = completed;
+                    let bytes = download_accelerated_progress(
+                        &url,
+                        MAX_FILE,
+                        &mut |loaded, _| emit("downloading", base + loaded, total_expected),
+                        |bytes| {
+                            use sha1::{Digest, Sha1};
+                            let mut git = Sha1::new();
+                            git.update(format!("blob {}\0", bytes.len()));
+                            git.update(&bytes);
+                            if format!("{:x}", git.finalize()) != *sha {
+                                return Err("GitHub 文件校验失败".into());
+                            }
+                            Ok(bytes)
+                        },
+                    )?;
+                    completed += bytes.len() as u64;
+                    emit("downloading", completed, total_expected);
                     write_bytes(&stage.join(dest), &bytes)?;
                 }
+                emit("installing", completed, total_expected.or(Some(completed)));
             }
             Payload::Zip { url, sha256 } => {
-                let bytes = download_accelerated(url, MAX_DOWNLOAD, |bytes| {
-                    if hash(&bytes) != *sha256 {
-                        return Err("ZIP 的 SHA-256 与清单不符".into());
-                    }
-                    Ok(bytes)
-                })?;
+                emit("downloading", 0, self.size);
+                let bytes = download_accelerated_progress(
+                    url,
+                    MAX_DOWNLOAD,
+                    &mut |loaded, total| emit("downloading", loaded, total.or(self.size)),
+                    |bytes| {
+                        if hash(&bytes) != *sha256 {
+                            return Err("ZIP 的 SHA-256 与清单不符".into());
+                        }
+                        Ok(bytes)
+                    },
+                )?;
+                emit("extracting", bytes.len() as u64, Some(bytes.len() as u64));
                 extract(stage, &bytes, sha256)?;
             }
             Payload::GameBanana { mod_id, .. } => {
+                emit("fetching", 0, None);
                 let profile_api = checked_url(&format!(
                     "https://gamebanana.com/apiv11/Mod/{mod_id}/ProfilePage"
                 ))?;
                 let profile_bytes = download_gamebanana(&profile_api, 2 << 20)?;
                 let (zip_url, expected_md5) = pick_gamebanana_zip(&profile_bytes)?;
-                let zip_bytes = download_gamebanana(&zip_url, MAX_DOWNLOAD)?;
+                emit("downloading", 0, None);
+                let zip_bytes = download_gamebanana_progress(
+                    &zip_url,
+                    MAX_DOWNLOAD,
+                    &mut |loaded, total| emit("downloading", loaded, total),
+                )?;
+                emit("extracting", zip_bytes.len() as u64, Some(zip_bytes.len() as u64));
                 extract_gamebanana(stage, &zip_bytes, expected_md5.as_deref())?;
             }
         }
@@ -1005,7 +1084,23 @@ pub async fn install_community_mod(
             .prefix(".import-community-")
             .tempdir_in(&root)
             .map_err(io_error)?;
-        package.unpack(stage.path())?;
+        let emit_source = package.source.clone();
+        let emit_id = package.id.clone();
+        let emit_app = app.clone();
+        package.unpack_with_progress(stage.path(), &mut |phase, loaded, total| {
+            let percent = total.filter(|t| *t > 0).map(|t| ((loaded.min(t) * 100) / t) as u8);
+            let _ = emit_app.emit(
+                "flowstrap:mod-progress",
+                json!({
+                    "source": emit_source,
+                    "id": emit_id,
+                    "stage": phase,
+                    "loaded": loaded,
+                    "total": total,
+                    "percent": percent,
+                }),
+            );
+        })?;
         let state = app.state::<RuntimeState>();
         let _files = state
             .files

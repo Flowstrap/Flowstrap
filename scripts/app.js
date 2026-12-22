@@ -227,6 +227,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
       if (!isTauri) return;
       await overlay.events();
       await listen('flowstrap:storage-progress', event => storage.progress(event.payload));
+      await listen('flowstrap:mod-progress', event => catalog.progress(event.payload));
       await listen('flowstrap:launch-progress', event => setLaunchProgress(event.payload || {}));
       await listen('flowstrap:client-state', event => {
         const before = selectedInstallation();

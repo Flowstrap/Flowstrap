@@ -1359,6 +1359,47 @@ m3e-theme {
 .catalog-actions > span { margin-inline-end: auto; font-weight: 500; }
 .catalog-actions m3e-button { flex: none; }
 .catalog-summary { margin: 0; min-height: 2.9em; }
+.community-card.is-installing {
+  background: var(--sys-surface-container-high);
+  box-shadow: inset 0 0 0 1.5px var(--sys-primary);
+}
+.mod-progress {
+  display: grid;
+  gap: 6px;
+}
+.mod-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--sys-primary);
+}
+.mod-progress-head strong {
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+.mod-progress-track {
+  position: relative;
+  height: 6px;
+  border-radius: var(--shape-full);
+  background: var(--sys-surface-container-highest);
+  overflow: hidden;
+}
+.mod-progress-fill {
+  height: 100%;
+  border-radius: var(--shape-full);
+  background: var(--sys-primary);
+  transition: width 140ms var(--m3e-spring-effects);
+}
+.mod-progress-track.is-indeterminate .mod-progress-fill {
+  width: 38%;
+  animation: modProgressSweep 1.15s ease-in-out infinite;
+}
+@keyframes modProgressSweep {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(300%); }
+}
 #modSourceList { display: grid; gap: 4px; }
 #modSourceList > div { padding: 6px 14px; min-height: 45px; border-radius: var(--shape-md); background: var(--sys-surface-container); }
 #modSourceList small { color: var(--sys-primary); font-size: 13px; }

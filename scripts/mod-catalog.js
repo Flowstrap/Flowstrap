@@ -34,10 +34,44 @@ export function createModCatalog({ getState, call, isTauri, mergeMods, renderMod
   const details = $('modDetails');
   const sourceDialog = $('modSources');
   let installing = null;
+  let installProgress = null;
   let selected = null;
   let visible = [];
   const batch = 36;
   let limit = batch;
+
+  const sameItem = (a, b) => a && b && a.source === b.source && a.id === b.id;
+  function progressText(prog) {
+    if (!prog) return '准备下载…';
+    if (prog.stage === 'fetching') return '正在获取下载地址…';
+    if (prog.stage === 'extracting' || prog.stage === 'installing') return '正在校验并解压安装…';
+    if (prog.stage === 'verifying') return '正在校验完整性…';
+    const bytes = prog.total
+      ? `${size(prog.loaded)} / ${size(prog.total)}`
+      : prog.loaded ? size(prog.loaded) : '';
+    const pct = Number.isFinite(prog.percent) ? `${prog.percent}%` : '';
+    return ['正在下载', bytes, pct].filter(Boolean).join(' · ');
+  }
+  function progressBarMarkup(prog) {
+    const pct = prog?.stage === 'downloading' && Number.isFinite(prog.percent) ? prog.percent : null;
+    return `<div class="mod-progress" data-mod-progress="1">
+      <div class="mod-progress-head"><span>${esc(progressText(prog))}</span>${pct !== null ? `<strong>${pct}%</strong>` : ''}</div>
+      <div class="mod-progress-track${pct === null ? ' is-indeterminate' : ''}"><div class="mod-progress-fill" style="width:${pct ?? 38}%"></div></div>
+    </div>`;
+  }
+  function progress(payload) {
+    if (!payload || !installing || !sameItem(installing, payload)) return;
+    installProgress = payload;
+    const card = $('catalogGrid')?.querySelector('.community-card.is-installing');
+    if (card) {
+      const box = card.querySelector('[data-mod-progress]');
+      if (box) box.outerHTML = progressBarMarkup(installProgress);
+      const btn = card.querySelector('[data-install]');
+      if (btn) btn.textContent = action(installing);
+    }
+    const libBtn = $('modsGrid')?.querySelector('[data-updating="1"]');
+    if (libBtn) libBtn.textContent = action(installing);
+  }
 
   function changeView(showLibrary) {
     selectSegment('modViews', segment => segment.value === (showLibrary ? 'library' : 'browse'));
@@ -55,7 +89,12 @@ export function createModCatalog({ getState, call, isTauri, mergeMods, renderMod
     options(sourceFilter, '全部来源', sources(), label);
   }
   function action(item) {
-    if (installing === item) return '下载校验中';
+    if (sameItem(installing, item)) {
+      if (installProgress?.stage === 'fetching') return '获取信息…';
+      if (installProgress?.stage === 'extracting' || installProgress?.stage === 'installing') return '解压安装中';
+      if (Number.isFinite(installProgress?.percent)) return `下载中 ${installProgress.percent}%`;
+      return '下载中…';
+    }
     if (!installed(item)) return '安装';
     return canUpdate(item) ? '更新' : '已安装';
   }
@@ -80,12 +119,14 @@ export function createModCatalog({ getState, call, isTauri, mergeMods, renderMod
     $('catalogGrid').innerHTML = visible.length ? visible.slice(0, limit).map((item, index) => {
       const icon = ({ '天空盒': 'cloud', '光标': 'cursor', '音效': 'volume' })[item.category];
       const status = action(item);
-      return `<article class="mod-card community-card">
+      const isInstalling = sameItem(installing, item);
+      return `<article class="mod-card community-card${isInstalling ? ' is-installing' : ''}">
         <div class="catalog-title"><span class="catalog-icon ico" aria-hidden="true">${svgIcon(typeof icon === 'string' ? icon : 'puzzle')}</span>
           <div class="item-copy"><div class="item-title">${esc(item.name)}</div>
           <div class="item-desc">${esc(item.category)} · ${esc(label(item.source))}</div></div>
         </div>
         <div class="catalog-summary item-desc">${esc(item.description || item.author || item.id)}</div>
+        ${isInstalling ? progressBarMarkup(installProgress) : ''}
         <div class="catalog-actions"><span>${size(item.size)}</span>
           <m3e-button variant="text" data-details="${index}">详情</m3e-button>
           <m3e-button variant="${canUpdate(item) ? 'filled' : 'tonal'}" data-install="${index}" ${installing || status === '已安装' ? 'disabled' : ''}>${status}</m3e-button>
@@ -97,8 +138,9 @@ export function createModCatalog({ getState, call, isTauri, mergeMods, renderMod
     const r = mod.community;
     if (!r) return '';
     const item = results.get(r.source)?.find(m => m.id === r.id);
+    const isUpdatingThis = item && sameItem(installing, item);
     return `<div class="catalog-actions"><span>${esc(label(r.source))} · ${esc(version(r))}</span>
-      ${item && canUpdate(item) ? `<m3e-button variant="filled" data-update="${esc(mod.id)}" ${installing ? 'disabled' : ''}>${action(item)}</m3e-button>` : ''}</div>`;
+      ${item && canUpdate(item) ? `<m3e-button variant="filled" data-update="${esc(mod.id)}" ${isUpdatingThis ? 'data-updating="1"' : ''} ${installing ? 'disabled' : ''}>${action(item)}</m3e-button>` : ''}</div>`;
   }
   function showDetails(item) {
     selected = item;
@@ -126,6 +168,7 @@ export function createModCatalog({ getState, call, isTauri, mergeMods, renderMod
     const updating = !!installed(item);
     const {source, id, version} = item;
     installing = item;
+    installProgress = { source, id, stage: 'downloading', loaded: 0, total: item.size || null, percent: item.size ? 0 : null };
     details.close();
     renderMods();
     try {
@@ -136,6 +179,7 @@ export function createModCatalog({ getState, call, isTauri, mergeMods, renderMod
       showSnackbar(message(error), 'alert');
     } finally {
       installing = null;
+      installProgress = null;
       renderMods();
     }
   }
@@ -250,5 +294,5 @@ export function createModCatalog({ getState, call, isTauri, mergeMods, renderMod
     const r = id && getState().mods.find(m => m.id === id)?.community;
     if (r) void install(results.get(r.source)?.find(item => item.id === r.id));
   };
-  return { sync, render, libraryRow, enter, startup };
+  return { sync, render, libraryRow, enter, startup, progress };
 }
