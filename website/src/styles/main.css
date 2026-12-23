@@ -165,7 +165,7 @@ m3e-shape>.ico { position:absolute; inset:0; margin:auto }
 .nav-wrap:not(.compact-nav) #navigation:not([popover]) { display:flex; align-items:center; gap:.18rem }
 #navigation a { min-height:2.8rem; padding:0 1.05rem; gap:.22rem; font-weight:560 }
 #navigation a .ico { width:1em; height:1em; stroke-width:2.2 }
-#navigation a[aria-current] { text-decoration: underline; text-underline-offset:.24em }
+#navigation a[aria-current] { background:var(--primary-low); color:var(--primary); font-weight:680 }
 .tool { min-width:2.8rem; min-height:2.8rem; padding:0 .5rem; gap:.35rem; font-size:.92rem }
 .tool .ico { width:1.35rem; height:1.35rem }
 .nav-tools { border-left:1px solid var(--line); padding-left:1.25rem }
@@ -256,6 +256,6 @@ footer nav .ico { width:1em; height:1em }
   :root { --ink:CanvasText!important; --primary:LinkText!important; --on-primary:Canvas!important; --body:Canvas!important; --line:CanvasText!important }
   .button, .tool, .segments button, .window, details, .colors label span { border:1px solid ButtonText }
   .colors label span { forced-color-adjust:none; background:var(--sample) }
-  .colors label:has(input:checked), .segments [aria-pressed=true], .device-tabs [aria-selected=true], .friend-modes [aria-pressed=true] { outline:2px solid Highlight }
+  .colors label:has(input:checked), .segments [aria-pressed=true], .device-tabs [aria-selected=true], .friend-modes [aria-pressed=true], #navigation a[aria-current] { outline:2px solid Highlight }
   .tide, .section-title svg, .intro h1 svg { visibility:hidden }
 }
