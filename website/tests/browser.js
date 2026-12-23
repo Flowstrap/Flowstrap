@@ -12,7 +12,8 @@ await mkdir(output,{recursive:true});
 let browser;
 const errors = [];
 const changelogPaths = ['/changelog/', '/en/changelog/'];
-const paths = ['/','/en/','/download/','/en/download/',...changelogPaths];
+const mobilePaths = ['/mobile/', '/en/mobile/'];
+const paths = ['/','/en/',...mobilePaths,'/download/','/en/download/',...changelogPaths];
 const entryId = ({version,run}) => run ? `daily-${version.split('#').at(-1)}` : `v${version}`;
 const fixtures = {
   unpublished: {status:'unpublished'},
@@ -25,7 +26,33 @@ const fixtures = {
 const alpha = {status:'ready', tag:'v0.1.1-alpha',page:'https://github.com/Flowstrap/Flowstrap/releases/tag/v0.1.1-alpha',
   published:'2026-12-18T23:04:04Z',bytes:66623339,sha256:'ae'.repeat(32),
   url:'https://github.com/Flowstrap/Flowstrap/releases/download/v0.1.1-alpha/Flowstrap_0.1.1-alpha_x64-setup.exe'};
-async function create(width, height, colorScheme='light', reducedMotion='reduce', state='unpublished', preview) {
+const mobileDaily = {
+  status:'ready', tag:'v0.1.0-alpha.1+daily.23.1.2026-12-24',
+  name:'flowstrap-android-v0.1.0-alpha.1+daily.23.1.2026-12-24.zip',
+  published:'2026-12-23T21:53:50Z', bytes:13534779, sha256:'d4'.repeat(32),
+  url:'https://nightly.link/Flowstrap/Flowstrap-Mobile/actions/artifacts/17709807891.zip',
+  page:'https://github.com/Flowstrap/Flowstrap-Mobile/actions/runs/51445959834', archive:true,
+};
+const mobilePreview = {
+  status:'ready', tag:'v0.2.0-alpha.1', name:'flowstrap-universal-v0.2.0-alpha.1.apk',
+  published:'2026-12-22T12:00:00Z', bytes:19456789, sha256:'e5'.repeat(32),
+  url:'https://github.com/Flowstrap/Flowstrap-Mobile/releases/download/v0.2.0-alpha.1/flowstrap-universal-v0.2.0-alpha.1.apk',
+  page:'https://github.com/Flowstrap/Flowstrap-Mobile/releases/tag/v0.2.0-alpha.1',
+};
+const mobileStable = {
+  status:'ready', tag:'v1.0.0', name:'flowstrap-universal-v1.0.0.apk',
+  published:'2026-12-23T08:00:00Z', bytes:18999888, sha256:'f6'.repeat(32),
+  url:'https://github.com/Flowstrap/Flowstrap-Mobile/releases/download/v1.0.0/flowstrap-universal-v1.0.0.apk',
+  page:'https://github.com/Flowstrap/Flowstrap-Mobile/releases/tag/v1.0.0',
+};
+const mobileFixtures = {
+  dailyOnly: { status:'unpublished', daily:mobileDaily },
+  all: { ...mobileStable, preview:mobilePreview, daily:mobileDaily },
+  unpublished: { status:'unpublished' },
+  error: { status:'error' },
+  ready: mobileStable,
+};
+async function create(width, height, colorScheme='light', reducedMotion='reduce', state='unpublished', preview, mobileState='dailyOnly') {
   const page=await browser.newPage({viewport:{width,height},colorScheme,reducedMotion});
   page.setDefaultTimeout(5500);
   page.on('pageerror',e=>errors.push(e.message));
@@ -34,6 +61,11 @@ async function create(width, height, colorScheme='light', reducedMotion='reduce'
     const response=fixtures[state];
     if(state==='error')state='ready';
     return route.fulfill({json:{...response,preview},status:response.status==='error'?502:200});
+  });
+  await page.route('**/api/mobile-release',route=>{
+    const response=mobileFixtures[mobileState];
+    if(mobileState==='error')mobileState='ready';
+    return route.fulfill({json:response,status:response.status==='error'?502:200});
   });
   return page;
 }
@@ -142,6 +174,11 @@ try {
       assert.equal(await page.locator('html').getAttribute('lang'),path.startsWith('/en/')?'en':'zh-CN');
       assert.equal(await page.locator('h1').count(),1);
       if(changelogPaths.includes(path)) await checkChangelog(page,path,mode);
+      if(mobilePaths.includes(path)) {
+        assert.equal(await page.locator(`#navigation a[href="${path}"]`).getAttribute('aria-current'),'page');
+        assert.equal(await page.locator('html').getAttribute('data-mode'),mode);
+        await checkTheme(page,seeds[0],mode,{requireShots:false});
+      }
       await checkLayout(page);
       if(w===1440||w===360) await audit(page);
       if([1440,1280,390].includes(w) && !path.includes('en/')) {
@@ -318,6 +355,97 @@ try {
     assert.equal(await page.locator('.proxy-asset[href]').count(),0);
     await page.close();
   }
+  {
+    const page=await create(1440,940,'light','reduce');
+    await open(page,'/mobile/');
+    await page.locator('#tab-tablet').click();
+    assert.equal(await page.locator('#tab-tablet').getAttribute('aria-selected'),'true');
+    assert.equal(await page.locator('[data-panel="tablet"]').getAttribute('hidden'),null);
+    assert.equal(await page.locator('[data-panel="phone"]').getAttribute('hidden'),'until-found');
+    await screenshot(page,'mobile-tablet-1440');
+    await page.keyboard.press('ArrowLeft');
+    assert.equal(await page.locator('#tab-phone').getAttribute('aria-selected'),'true');
+    assert.equal(await page.evaluate(()=>document.activeElement?.id),'tab-phone');
+    await page.keyboard.press('End');
+    assert.equal(await page.locator('#tab-tablet').getAttribute('aria-selected'),'true');
+    await page.keyboard.press('Home');
+    assert.equal(await page.locator('#tab-phone').getAttribute('aria-selected'),'true');
+
+    const colors=new Set(), buttons=new Set();
+    for (const mode of ['dark','light']) {
+      await page.emulateMedia({colorScheme:mode});
+      await page.waitForFunction(mode=>document.documentElement.dataset.mode===mode,mode);
+      for (const radio of await page.locator('input[name=seed]').all()) {
+        await radio.check();
+        const rendered=await checkTheme(page,await radio.inputValue(),mode,{requireShots:false});
+        colors.add(rendered.launch);
+        buttons.add(rendered.primary);
+        await audit(page);
+      }
+    }
+    assert.equal(colors.size,16,'every seed and scheme must change mobile launch control');
+    assert.equal(buttons.size,16,'every seed and scheme must change mobile site buttons');
+
+    await page.click('[data-mode-choice="auto"]');
+    assert.equal(await page.isVisible('[data-friend-state="auto"]'),true);
+    assert.equal(await page.isVisible('[data-friend-state="manual"]'),false);
+    assert.equal(await page.locator('[data-friend-shape]').getAttribute('name'),'sunny');
+    await page.click('[data-mode-choice="manual"]');
+    assert.equal(await page.isVisible('[data-friend-state="manual"]'),true);
+    assert.equal(await page.locator('[data-friend-shape]').getAttribute('name'),'8-leaf-clover');
+
+    await page.locator('#permissions').scrollIntoViewIfNeeded();
+    await screenshot(page,'mobile-permissions-1440');
+    await page.locator('#mobile-download').scrollIntoViewIfNeeded();
+    await screenshot(page,'mobile-download-1440');
+
+    await page.goto(origin+'/mobile/#permissions');
+    await page.waitForSelector('.theme-toggle');
+    await page.click('#language');
+    await page.waitForURL(origin+'/en/mobile/#permissions');
+    assert.equal(await page.locator('#navigation a[href="/en/mobile/"]').getAttribute('aria-current'),'page');
+    await page.close();
+
+    const motionPage=await create(1440,940,'light','no-preference');
+    await open(motionPage,'/mobile/');
+    await motionPage.click('[data-mobile-demo]');
+    assert.ok(await motionPage.locator('.mobile-island').evaluate(el=>el.getAnimations().length>0));
+    await motionPage.close();
+    console.log('Mobile tabs, keyboard, 16 palettes, demos and language anchors OK');
+  }
+  for (const state of ['dailyOnly','all','unpublished','error']) {
+    const page=await create(390,844,'light','reduce','unpublished',undefined,state);
+    await open(page,'/mobile/');
+    const expectedStatus=state==='dailyOnly'?'daily':state==='all'?'ready':state;
+    await page.waitForSelector(`#mobile-release-panel[data-status=${expectedStatus}]`);
+    await checkLayout(page);
+    if (state==='dailyOnly') {
+      assert.equal(await page.isVisible('#mobile-stable-release'),false);
+      assert.equal(await page.isVisible('#mobile-daily-release'),true);
+      assert.equal(await page.locator('#mobile-daily-asset').getAttribute('href'),mobileDaily.url);
+      assert.equal(await page.locator('#mobile-release-panel .proxy-asset:visible').count(),0);
+      await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async v=>window.testDigest=v}}));
+      await page.click('#mobile-daily-release .hash button');
+      assert.equal(await page.evaluate(()=>window.testDigest),mobileDaily.sha256);
+    } else if (state==='all') {
+      assert.equal(await page.isVisible('#mobile-stable-release'),true);
+      assert.equal(await page.isVisible('#mobile-preview-release'),true);
+      assert.equal(await page.isVisible('#mobile-daily-release'),true);
+      assert.equal(await page.locator('#mobile-stable-release .proxy-asset').getAttribute('href'),`https://gh-proxy.org/${mobileStable.url}`);
+      assert.equal(await page.locator('#mobile-preview-release .proxy-asset').getAttribute('href'),`https://gh-proxy.org/${mobilePreview.url}`);
+      assert.equal(await page.locator('#mobile-preview-release .proxy-asset').getAttribute('referrerpolicy'),'no-referrer');
+      assert.equal(await page.locator('#mobile-daily-release .proxy-asset').count(),0);
+    } else if (state==='unpublished') {
+      assert.equal(await page.isVisible('#mobile-build-guide'),true);
+      assert.equal(await page.isVisible('#mobile-asset'),false);
+    } else if (state==='error') {
+      await page.click('#mobile-retry');
+      await page.waitForSelector('#mobile-release-panel[data-status=ready]');
+      assert.equal(await page.locator('#mobile-asset').getAttribute('href'),mobileStable.url);
+    }
+    await page.close();
+  }
+  console.log('Mobile download states (daily, all, unpublished, error+retry) OK');
   assert.deepEqual(errors,[]);
   console.log('No JS/console errors or axe WCAG A/AA violations in audited views.');
 } finally {

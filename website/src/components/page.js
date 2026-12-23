@@ -1,9 +1,11 @@
 import { seeds } from '../seeds.js';
 import { changelogPage } from './changelog.js';
+import { mobilePage } from './mobile.js';
 import { icon } from './icons.js';
 import { logo, preview, recentGame, tide } from './preview.js';
 import { zh } from '../locales/zh.js';
 import { en } from '../locales/en.js';
+import { mobileCopy } from '../locales/mobile.js';
 
 const repo = 'https://github.com/Flowstrap/Flowstrap';
 const releases = `${repo}/releases`;
@@ -14,6 +16,7 @@ const pulls = `${repo}/pulls`;
 const hrefs = { zh: '/', en: '/en/' };
 const link = (url, label, cls = '') => `<a href="${url}" class="${cls}">${label}${icon('external')}</a>`;
 const currentPage = (page, target) => page === target ? ' aria-current="page"' : '';
+const mobileNavLink = (home, t, page) => `<a href="${home}mobile/"${currentPage(page, 'mobile')}>${t.mobileNav}</a>`;
 const changelogNavLink = (home, t, page) => `<a href="${home}changelog/"${currentPage(page, 'changelog')}>${t.changelog}</a>`;
 const downloadLink = (home, t) => `<a class="button primary" href="${home}download/">${icon('windows')}${t.get}</a>`;
 const brand = home => `<a class="wordmark" href="${home}">${logo()}Flowstrap</a>`;
@@ -37,7 +40,7 @@ function header(t, home, alternate, page) {
       <nav aria-label="${t.navigation}">
         <button class="tool menu-trigger" type="button" popovertarget="navigation" aria-controls="navigation" aria-label="${t.menu}">${icon('menu')}</button>
         <ul id="navigation" popover="auto">
-          <li><a href="${home}#features">${t.features}</a></li><li><a href="${home}#faq">${t.faq}</a></li>
+          <li><a href="${home}#features">${t.features}</a></li><li>${mobileNavLink(home,t,page)}</li><li><a href="${home}#faq">${t.faq}</a></li>
           <li>${changelogNavLink(home,t,page)}</li>
           <li>${link(guide,t.guide)}</li><li>${link(repo,'GitHub')}</li>
           <li class="mobile-download"><a href="${home}download/"${currentPage(page, 'download')}>${t.download}${icon('download')}</a></li>
@@ -53,7 +56,7 @@ function header(t, home, alternate, page) {
 function footer(t, home, page) {
   return `<footer><div class="wrap">
     <div class="foot-row">${brand(home)}<nav aria-label="${t.footer}">
-      ${link(repo,'GitHub')}${link(guide,t.guide)}${link(discussions,t.discussionsLabel)}${link(issues,t.report)}
+      ${link(repo,'GitHub')}${mobileNavLink(home,t,page)}${link(guide,t.guide)}${link(discussions,t.discussionsLabel)}${link(issues,t.report)}
       ${changelogNavLink(home,t,page)}${link(releases,t.versions)}${link(`${repo}#许可`,t.license)}
     </nav></div>
     <div class="smallprint"><span>© ${new Date().getUTCFullYear()} Flowstrap</span><span>${t.disclaimer}</span></div>
@@ -95,7 +98,7 @@ function landing(t, home) {
     <h1 id="content" tabindex="-1">Flowstrap<svg aria-hidden="true" viewBox="0 0 232 26" fill="none"><path d="M4 20C28 10 70 11 99 15C144 22 177 18 228 5" stroke="currentColor" stroke-width="8" stroke-linecap="round"/></svg></h1>
     <p>${t.intro.map(line=>`<span>${line}</span>`).join('')}</p>
     <div class="actions">${downloadLink(home,t)}<a class="button tonal" href="${repo}">${icon('github')}GitHub</a></div>
-    <div class="platform">${t.platform}</div>
+    <div class="platform">${t.platform} · <a class="platform-link" href="${home}mobile/">${t.alsoAndroid}</a></div>
     </div>${preview(t)}</section>
     ${features(t,home)}
     <section class="faq wrap" id="faq" aria-labelledby="questions"><div><h2 id="questions">${t.faq}</h2>${link(issues,t.report,'text-link')}</div>
@@ -148,7 +151,10 @@ function downloadPage(t, home) {
         ${releaseBlock(d,true)}
       </div>
       <noscript><style>#release-panel{display:none}</style><a class="text-link" href="${releases}">${d.offline}</a></noscript>
-      <a class="text-link" href="${home}changelog/">${t.changelog}</a>
+      <div class="download-alt-links">
+        <a class="text-link" href="${home}changelog/">${t.changelog}</a>
+        <a class="text-link" href="${home}mobile/#mobile-download">${t.mobileDownloadLink}</a>
+      </div>
     </div>
     <div class="setup-illustration">${tide()}${shot('installer',d.installerAlt)}</div></section>
     <section class="install wrap"><h2>${d.instructions}</h2>
@@ -163,6 +169,7 @@ export function renderPage(language, page, origin) {
   const slug = page === 'home' ? '' : `${page}/`;
   const { title, description, render } = {
     home: { title: t.homeTitle, description: t.description, render: () => landing(t, home) },
+    mobile: { title: t.mobileTitle, description: t.mobileDescription, render: () => mobilePage(language) },
     download: { title: t.downloadTitle, description: t.downloadDescription, render: () => downloadPage(t, home) },
     changelog: { title: t.changelogTitle, description: t.changelogDescription, render: () => changelogPage(language) },
   }[page];
@@ -201,6 +208,7 @@ export function renderPage(language, page, origin) {
   <link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
   ${language==='zh'?'<link rel="preload" href="/fonts/notosanssc.woff2" as="font" type="font/woff2" crossorigin>':''}
   <link rel="stylesheet" href="/src/styles/main.css">
+  ${page === 'mobile' ? '<link rel="stylesheet" href="/src/styles/mobile.css">' : ''}
   ${page === 'changelog' ? '<link rel="stylesheet" href="/src/styles/changelog.css">' : ''}
   <script type="module" src="/src/scripts/site.js"></script>
 </head>
@@ -209,5 +217,6 @@ export function renderPage(language, page, origin) {
   <main>${render()}</main>
   ${footer(t,home,page)}
   ${page === 'download' ? `<script type="application/json" id="messages">${JSON.stringify(t.downloads)}</script>` : ''}
+  ${page === 'mobile' ? `<script type="application/json" id="mobile-messages">${JSON.stringify(mobileCopy[language].downloads)}</script>` : ''}
 </body></html>`;
 }

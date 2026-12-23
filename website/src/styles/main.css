@@ -115,7 +115,7 @@
   --spark:var(--primary);
 }
 * , *::before, *::after { box-sizing: border-box }
-[hidden] { display: none !important }
+[hidden]:not([hidden="until-found"]) { display: none !important }
 body, h1, h2, h3, p, ul, ol, fieldset { padding: 0; margin: 0 }
 body { min-inline-size: 0; line-height: 1.55 }
 button, input { color:inherit; font:inherit; border:0; background:none; margin:0; padding:0 }
@@ -186,7 +186,10 @@ m3e-shape>.ico { position:absolute; inset:0; margin:auto }
 .intro p { margin-block:clamp(2rem,2.85vw,2.7rem) clamp(1.85rem,2.45vw,2.6rem); color:var(--dim); font-size:clamp(1.1rem,1.5vw,1.43rem); font-weight:465; line-height:1.78; letter-spacing:.005em; text-wrap:balance }
 .intro p span { display:block }
 :lang(en) .intro p { font-weight:465; letter-spacing:-.023em; line-height:1.62; font-size:clamp(1.09rem,1.48vw,1.4rem) }
-.platform { display:flex; align-items:center; font-size:.91rem; margin-top:1.08rem; color:var(--muted); font-weight:490; letter-spacing:.01em }
+.platform { display:flex; align-items:center; flex-wrap:wrap; gap:.25rem .45rem; font-size:.91rem; margin-top:1.08rem; color:var(--muted); font-weight:490; letter-spacing:.01em }
+.platform-link { color:var(--primary); font-weight:620; text-decoration:underline; text-underline-offset:.22em }
+.platform-link:hover { color:var(--ink) }
+.download-alt-links { display:flex; align-items:center; flex-wrap:wrap; gap:.35rem 1.5rem; margin-top:.8rem }
 
 h2 { font-size:clamp(2.1rem,3.25vw,3.15rem); font-weight:765; letter-spacing:-.027em; line-height:1.22 }
 footer { padding:2.4rem 0 1.8rem; margin-top:5rem; border-top:1px solid var(--line) }
@@ -253,6 +256,6 @@ footer nav .ico { width:1em; height:1em }
   :root { --ink:CanvasText!important; --primary:LinkText!important; --on-primary:Canvas!important; --body:Canvas!important; --line:CanvasText!important }
   .button, .tool, .segments button, .window, details, .colors label span { border:1px solid ButtonText }
   .colors label span { forced-color-adjust:none; background:var(--sample) }
-  .colors label:has(input:checked), .segments [aria-pressed=true] { outline:2px solid Highlight }
+  .colors label:has(input:checked), .segments [aria-pressed=true], .device-tabs [aria-selected=true], .friend-modes [aria-pressed=true] { outline:2px solid Highlight }
   .tide, .section-title svg, .intro h1 svg { visibility:hidden }
 }

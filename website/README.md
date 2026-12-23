@@ -1,10 +1,11 @@
 # Flowstrap 官网
 
-Vite 构建时为以下六个入口预生成完整的静态 HTML，网页端只负责主题、交互和版本查询。官网不加载 Tauri、访问本机的启动器配置或分发本地测试包。
+Vite 构建时为以下八个入口预生成完整的静态 HTML，网页端只负责主题、交互和版本查询。官网不加载 Tauri、访问本机的启动器配置或分发本地测试包。
 
 | 页面 | 简体中文 | English |
 | --- | --- | --- |
 | 首页 | `/` | `/en/` |
+| 移动端 | `/mobile/` | `/en/mobile/` |
 | 下载 | `/download/` | `/en/download/` |
 | 更新日志 | `/changelog/` | `/en/changelog/` |
 
@@ -20,14 +21,14 @@ npm run build
 npm run preview
 ```
 
-开发和预览均使用与线上相同的 `/api/release` 处理器。请通过 HTTP 打开，不要双击 HTML 文件。各入口文件中的标记交给 `vite.config.js` 处理，正文模板在 `src/components/`，中英文文案在 `src/locales/`。
+开发和预览均使用与线上相同的 `/api/release` 和 `/api/mobile-release` 处理器。请通过 HTTP 打开，不要双击 HTML 文件。各入口文件中的标记交给 `vite.config.js` 处理，正文模板在 `src/components/`，中英文文案在 `src/locales/`。
 
 ## Vercel
 
 1. 将包含本目录的 Git 仓库导入 Vercel，设置 **Root Directory** 为 `website`。不要选用仓库根目录的桌面端构建。
 2. Framework 选 **Vite**，Install Command 为 `npm ci`，Build Command 为 `npm run build`，Output Directory 为 `dist`。使用 Node.js 24；普通构建无需安装 Chrome、Rust、桌面端依赖或读取父目录。
 3. 如已确定正式域名，将 `SITE_URL` 设置为带 `https://` 的站点根地址，并重新构建。未设置时，使用 `VERCEL_PROJECT_PRODUCTION_URL` 生成 canonical、双语替代链接和分享图地址。两者皆无时本地使用相对站点路径且不输出 canonical。
-4. 先检查 Preview 的六个页面、语言切换和 `/api/release`，再按需发布。`api/release.js` 作为 Vercel Function 与静态页面一起部署；只上传 `dist` 不会部署版本接口。无需 SPA 重写或 GitHub 密钥。
+4. 先检查 Preview 的八个页面、语言切换、`/api/release` 和 `/api/mobile-release`，再按需发布。`api/release.js` 与 `api/mobile-release.js` 作为 Vercel Function 与静态页面一起部署；只上传 `dist` 不会部署版本接口。无需 SPA 重写或 GitHub 密钥。
 
 ## 维护更新日志
 
@@ -40,6 +41,8 @@ npm run preview
 `/api/release` 顶层字段仍表示正式版，可下载的测试版放在可选的 `preview` 中。两者都可用时正式版排在前面，分别展示安装包、日期、大小、更新说明及可用的 SHA-256。只有测试版时直接显示「下载测试版」和稳定性提醒。两者都不可用时显示构建指引、版本记录或重试入口。正常响应配置 300 秒 Vercel CDN 缓存，错误和部分失败不缓存。
 
 下载页保留 GitHub 直连。有 GitHub SHA-256 且文件名与标签一致时，正式版和测试版还会显示「GH Proxy 加速」。只有点击该链接才会访问 `gh-proxy.org`，不会将版本查询或校验值来源切换到第三方。
+
+移动端页（`/mobile/`、`/en/mobile/`）通过 `/api/mobile-release` 并行查询 `Flowstrap/Flowstrap-Mobile` 的正式 Release、最新公开预发布 APK 以及 `main` 分支最新未过期的每日构建 Actions 产物（经由 `nightly.link` 提供 ZIP 下载）。GH Proxy 加速仅对带有 GitHub SHA-256 校验值的正式/测试 APK 启用。
 
 ## 主题与素材维护
 

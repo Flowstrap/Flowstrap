@@ -1,10 +1,13 @@
 import { defineConfig, loadEnv } from 'vite';
 import release from './api/release.js';
+import mobileRelease from './api/mobile-release.js';
 import { renderPage } from './src/components/page.js';
 
 function localRelease(server) {
   server.middlewares.use((req, res, next) => {
-    if (req.url.split('?')[0] === '/api/release') return release(req, res);
+    const pathname = req.url.split('?')[0];
+    if (pathname === '/api/release') return release(req, res);
+    if (pathname === '/api/mobile-release') return mobileRelease(req, res);
     next();
   });
 }
@@ -21,7 +24,7 @@ export default defineConfig(({ mode }) => {
       transformIndexHtml: {
         order: 'pre',
         handler(html) {
-          const entry = html.match(/<!-- page:(zh|en):(home|download|changelog) -->/);
+          const entry = html.match(/<!-- page:(zh|en):(home|mobile|download|changelog) -->/);
           return entry ? renderPage(entry[1], entry[2], origin ? new URL(origin).origin : '') : html;
         },
       },
@@ -30,8 +33,8 @@ export default defineConfig(({ mode }) => {
       target: 'es2022',
       rollupOptions: {
         input: [
-          'index.html', 'download/index.html', 'changelog/index.html',
-          'en/index.html', 'en/download/index.html', 'en/changelog/index.html',
+          'index.html', 'mobile/index.html', 'download/index.html', 'changelog/index.html',
+          'en/index.html', 'en/mobile/index.html', 'en/download/index.html', 'en/changelog/index.html',
         ],
       },
     },

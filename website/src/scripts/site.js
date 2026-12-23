@@ -3,6 +3,7 @@ import '@m3e/web/shape';
 import '@m3e/web/core';
 import { seeds } from '../seeds.js';
 import { checkRelease } from './release.js';
+import { checkMobileRelease } from './mobile-release.js';
 
 const $ = selector => document.querySelector(selector);
 const preview = $('#preview-theme');
@@ -128,29 +129,104 @@ if (preview) {
     applyTheme(input.value, root.dataset.scheme);
     remember(seedKey, input.value === seeds[0] ? null : input.value);
     if (!motion.matches) {
-      $('.compact .logo').animate([{transform:'rotate(-16deg) scale(.83)'},{transform:'rotate(4deg) scale(1.08)',offset:.6},{transform:'none'}],{duration:380,easing:'ease-out'});
+      $('.compact .logo')?.animate([{transform:'rotate(-16deg) scale(.83)'},{transform:'rotate(4deg) scale(1.08)',offset:.6},{transform:'none'}],{duration:380,easing:'ease-out'});
     }
   });
-  const segments = $('.segments');
-  segments.hidden = false;
-  segments.addEventListener('click', e => {
-    const button = e.target.closest('button');
-    if (!button) return;
-    for (const other of segments.querySelectorAll('button')) other.setAttribute('aria-pressed',String(button === other));
-    for (const frame of document.querySelectorAll('[data-window]')) frame.hidden = frame.dataset.window !== button.dataset.style;
-  });
-  const demo = $('.demo');
-  demo.hidden = false;
-  demo.addEventListener('click',()=>{
-    const island = $('.island');
-    island.getAnimations().forEach(a=>a.cancel());
-    if (motion.matches) island.animate([{opacity:.42},{opacity:1}],{duration:230});
-    else island.animate([
-      {transform:'translateY(-140%) scale(.76)',clipPath:'inset(0 40% round 32px)'},
-      {transform:'translateY(5%) scale(1.02)',clipPath:'inset(0 38% round 32px)',offset:.35},
-      {transform:'translateY(0) scale(1)',clipPath:'inset(0 0 round 32px)'},
-    ],{duration:650,easing:'cubic-bezier(.22,.75,.27,1)'});
-  });
+  const segments = $('.segments:not([data-friend-mode])');
+  if (segments) {
+    segments.hidden = false;
+    segments.addEventListener('click', e => {
+      const button = e.target.closest('button');
+      if (!button) return;
+      for (const other of segments.querySelectorAll('button')) other.setAttribute('aria-pressed',String(button === other));
+      for (const frame of document.querySelectorAll('[data-window]')) frame.hidden = frame.dataset.window !== button.dataset.style;
+    });
+  }
+  const deviceTabs = $('[data-device-tabs]');
+  if (deviceTabs) {
+    const tabs = [...deviceTabs.querySelectorAll('[role="tab"]')];
+    const panels = [...document.querySelectorAll('[data-panel]')];
+    const selectDevice = (selected, moveFocus = false) => {
+      for (const tab of tabs) {
+        const active = tab === selected;
+        tab.setAttribute('aria-selected', String(active));
+        tab.tabIndex = active ? 0 : -1;
+      }
+      for (const item of panels) {
+        item.hidden = item.dataset.panel === selected.dataset.device ? false : 'until-found';
+      }
+      if (moveFocus) selected.focus();
+    };
+    deviceTabs.addEventListener('click', e => {
+      const tab = e.target.closest('[role="tab"]');
+      if (tab) selectDevice(tab);
+    });
+    deviceTabs.addEventListener('keydown', e => {
+      const idx = tabs.indexOf(e.target.closest('[role="tab"]'));
+      if (idx < 0) return;
+      let next = null;
+      if (e.key === 'ArrowRight') next = (idx + 1) % tabs.length;
+      else if (e.key === 'ArrowLeft') next = (idx - 1 + tabs.length) % tabs.length;
+      else if (e.key === 'Home') next = 0;
+      else if (e.key === 'End') next = tabs.length - 1;
+      if (next !== null) {
+        e.preventDefault();
+        selectDevice(tabs[next], true);
+      }
+    });
+    for (const item of panels) {
+      item.addEventListener('beforematch', () => {
+        const tab = tabs.find(t => t.dataset.device === item.dataset.panel);
+        if (tab) selectDevice(tab);
+      });
+    }
+  }
+  const demo = $('.demo:not([data-mobile-demo])');
+  if (demo) {
+    demo.hidden = false;
+    demo.addEventListener('click',()=>{
+      const island = $('.island');
+      island.getAnimations().forEach(a=>a.cancel());
+      if (motion.matches) island.animate([{opacity:.42},{opacity:1}],{duration:230});
+      else island.animate([
+        {transform:'translateY(-140%) scale(.76)',clipPath:'inset(0 40% round 32px)'},
+        {transform:'translateY(5%) scale(1.02)',clipPath:'inset(0 38% round 32px)',offset:.35},
+        {transform:'translateY(0) scale(1)',clipPath:'inset(0 0 round 32px)'},
+      ],{duration:650,easing:'cubic-bezier(.22,.75,.27,1)'});
+    });
+  }
+  const mobileDemo = $('[data-mobile-demo]');
+  if (mobileDemo) {
+    mobileDemo.hidden = false;
+    mobileDemo.addEventListener('click', () => {
+      const island = $('.mobile-island');
+      island.getAnimations().forEach(a => a.cancel());
+      if (motion.matches) island.animate([{opacity:.42},{opacity:1}],{duration:230});
+      else island.animate([
+        {transform:'translateY(-150%) scale(.78)',clipPath:'inset(0 38% round 32px)'},
+        {transform:'translateY(6%) scale(1.02)',clipPath:'inset(0 32% round 32px)',offset:.38},
+        {transform:'translateY(0) scale(1)',clipPath:'inset(0 0 round 32px)'},
+      ],{duration:640,easing:'cubic-bezier(.22,.75,.27,1)'});
+    });
+  }
+  const friendModes = $('[data-friend-mode]');
+  if (friendModes) {
+    const friendShell = $('.m-friend-shell');
+    const friendShape = $('[data-friend-shape]');
+    friendModes.addEventListener('click', e => {
+      const button = e.target.closest('button');
+      if (!button) return;
+      const mode = button.dataset.modeChoice;
+      for (const other of friendModes.querySelectorAll('button')) {
+        other.setAttribute('aria-pressed', String(button === other));
+      }
+      for (const card of document.querySelectorAll('[data-friend-state]')) {
+        card.hidden = card.dataset.friendState !== mode;
+      }
+      friendShell?.classList.toggle('is-auto', mode === 'auto');
+      friendShape?.setAttribute('name', mode === 'auto' ? 'sunny' : '8-leaf-clover');
+    });
+  }
   if ('IntersectionObserver' in window && !motion.matches) {
     const reveals = new IntersectionObserver(entries=>{
       for (const entry of entries) {
@@ -163,7 +239,7 @@ if (preview) {
   }
 }
 
-for (const control of document.querySelectorAll('.button, .tool, .segments button')) {
+for (const control of document.querySelectorAll('.button, .tool, .segments button, .device-tabs [role="tab"]')) {
   const ripple = document.createElement('m3e-ripple');
   ripple.ariaHidden = 'true';
   control.append(ripple);
@@ -173,4 +249,5 @@ for (const control of document.querySelectorAll('.button, .tool, .segments butto
 motion.addEventListener('change',()=>{
   for (const ripple of document.querySelectorAll('m3e-ripple')) ripple.disabled = motion.matches;
 });
-checkRelease();
+if ($('#mobile-release-panel')) checkMobileRelease();
+else checkRelease();
