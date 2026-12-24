@@ -24,6 +24,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 
   const PAGE_TITLES = {
     home: '概览',
+    accounts: '启动账号',
     integrations: '集成',
     engine: '引擎',
     fastflags: 'FastFlags',
@@ -672,10 +673,15 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     if (pageId !== state.activePage) document.querySelector('.scroll-area').scrollTop = 0;
     state.activePage = pageId;
     if (pageId === 'mods') catalog.enter();
+    if (pageId === 'accounts') accounts.enter();
     document.getElementById('topBarTitle').textContent = PAGE_TITLES[pageId];
     document.querySelectorAll('.page-view').forEach(v => v.classList.toggle('active', v.id === 'page-' + pageId));
-    document.querySelectorAll('#desktopNav .rail-item').forEach(b => b.classList.toggle('active', b.dataset.page === pageId));
-    document.querySelectorAll('#mobileNav .mobile-btn').forEach(b => b.classList.toggle('active', b.dataset.page === pageId));
+    document.querySelectorAll('#desktopNav .rail-item, #mobileNav .mobile-btn').forEach(b => {
+      const active = b.dataset.page === pageId;
+      b.classList.toggle('active', active);
+      if (active) b.setAttribute('aria-current', 'page');
+      else b.removeAttribute('aria-current');
+    });
     if (pageId === 'deployment' && state.desktopReady) void storage.refresh();
   }
 
@@ -1810,7 +1816,10 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
   function bindEvents() {
     bindWindowChrome();
     overlay.bind();
-    linkerReady = bindLinker(isTauri, { getLaunchAccounts: () => accounts.getAccounts() });
+    linkerReady = bindLinker(isTauri, {
+      getLaunchAccounts: () => accounts.getAccounts(),
+      onLinkChange: id => accounts.setLinkedAccountId(id)
+    });
     document.querySelectorAll('#desktopNav .rail-item, #mobileNav .mobile-btn').forEach(btn => {
       btn.addEventListener('click', () => switchPage(btn.dataset.page));
     });
@@ -2385,7 +2394,9 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     svgIcon,
     onChange: () => {
       if (linkerReady) void linkerReady.then(api => api?.refreshAccounts?.());
-    }
+    },
+    onNavigate: page => switchPage(page),
+    onLaunch: () => { void triggerLaunch('player'); }
   });
   const catalog = createModCatalog({
     getState: () => state, call: tauri.call.bind(tauri), isTauri, mergeMods,

@@ -1,4 +1,4 @@
-// End-to-end checks and visual screenshots for Home launch account switcher, dialogs, and RB-Linker account linking.
+// End-to-end checks and visual screenshots for dedicated Accounts page, Home quick switcher, and RB-Linker linking.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -160,30 +160,42 @@ try {
 
   await page.goto(origin);
   await page.waitForFunction(() => document.querySelector('#heroAccountBtn .hero-account-name')?.textContent?.trim() === 'Alice');
+  assert.equal(await page.locator('#badgeAccounts').textContent(), '2');
 
-  if (screenshotDir) {
-    await fs.mkdir(screenshotDir, { recursive: true });
-    await page.screenshot({ path: path.join(screenshotDir, 'accounts-home-dark.png') });
-  }
-
-  // Open Hero account menu -> open Manage Accounts dialog
+  // Open Hero account menu -> navigate to dedicated Accounts page
   await page.locator('#heroAccountBtn').click();
   await page.waitForSelector('#heroAccountMenu [data-manage-accounts]');
   await page.locator('#heroAccountMenu [data-manage-accounts]').click();
-  await page.waitForSelector('#accountsDialog[open]');
+  await page.waitForSelector('#page-accounts.active');
+  assert.equal(await page.locator('#topBarTitle').textContent(), '启动账号');
+  assert.equal(await page.locator('#desktopNav [data-page="accounts"]').getAttribute('aria-current'), 'page');
+  assert.equal(await page.locator('#accountsStatTotal').textContent(), '2');
+  assert.equal(await page.locator('#accountsStatStatus').textContent(), '1/2');
+  assert.equal(await page.locator('#accountsStatLinker').textContent(), '独立凭据');
   assert.equal(await page.locator('#accountsList .account-card').count(), 2);
+  assert.equal(await page.locator('#accountsDialog').count(), 0, 'legacy accountsDialog should be removed');
 
   if (screenshotDir) {
-    await page.screenshot({ path: path.join(screenshotDir, 'accounts-dialog-dark.png') });
+    await fs.mkdir(screenshotDir, { recursive: true });
+    await page.screenshot({ path: path.join(screenshotDir, 'accounts-page-dark.png') });
   }
+
+  // Test search & filter chips
+  await page.locator('#accountsSearch').fill('bob');
+  await page.waitForFunction(() => document.querySelectorAll('#accountsList .account-card').length === 1);
+  await page.locator('#accountsSearch').fill('does-not-exist');
+  await page.waitForSelector('#accountsClearFiltersBtn');
+  await page.locator('#accountsClearFiltersBtn').click();
+  await page.waitForFunction(() => document.querySelectorAll('#accountsList .account-card').length === 2);
+
+  await page.locator('#accountsFilterChips m3e-filter-chip[data-filter="group:测试"]').click();
+  await page.waitForFunction(() => document.querySelectorAll('#accountsList .account-card').length === 1);
+  await page.locator('#accountsFilterChips m3e-filter-chip[data-filter="all"]').click();
+  await page.waitForFunction(() => document.querySelectorAll('#accountsList .account-card').length === 2);
 
   // Open Add Account dialog -> test official login trigger + manual cookie clears input
   await page.locator('#accountsOpenAddBtn').click();
   await page.waitForSelector('#addAccountDialog[open]');
-  if (screenshotDir) {
-    await page.screenshot({ path: path.join(screenshotDir, 'accounts-add-dialog-dark.png') });
-  }
-
   await page.locator('#openOfficialLoginBtn').click();
   await page.waitForFunction(() => window.__loginOpened === 1);
 
@@ -195,13 +207,11 @@ try {
   await page.waitForFunction(() => !document.getElementById('addAccountDialog')?.open);
   assert.equal(await page.locator('#addAccountCookie').inputValue(), '');
   assert.equal(await page.locator('#accountsList .account-card').count(), 3);
+  assert.equal(await page.locator('#badgeAccounts').textContent(), '3');
 
-  // Close accounts dialog
-  await page.keyboard.press('Escape');
-  await page.waitForFunction(() => !document.getElementById('accountsDialog')?.open);
-
-  // Verify RB-Linker linked account option works independently and hides independent cookie row
-  await page.locator('#desktopNav [data-page="integrations"]').click();
+  // Verify RB-Linker linked account updates Accounts page live
+  await page.locator('#accountsJumpLinker').click();
+  await page.waitForSelector('#page-integrations.active');
   await page.locator('#rbEdit').click();
   await page.waitForSelector('#rbLinkedAccountRow');
   const optionCount = await page.locator('#rbLinkedAccount m3e-option').count();
@@ -212,39 +222,55 @@ try {
     sel.dispatchEvent(new Event('change', { bubbles: true }));
   });
   await page.waitForFunction(() => document.getElementById('rbAccountRow')?.hidden === true);
-  if (screenshotDir) {
-    await page.locator('#rbLinkedAccountRow').scrollIntoViewIfNeeded();
-    await page.waitForTimeout(100);
-    await page.screenshot({ path: path.join(screenshotDir, 'accounts-linker-dark.png') });
-  }
   await page.locator('#rbSave').click();
   await page.waitForFunction(() => window.__linkerSaves.length === 1);
   const saveArg = await page.evaluate(() => window.__linkerSaves[0]);
   assert.equal(saveArg.linkedAccountId, 'acc-2002');
   assert.equal(saveArg.account, null);
 
-  // Capture light mode home screenshot & 960x680 narrow home BEFORE clicking Launch
-  await page.locator('#desktopNav [data-page="home"]').click();
-  await page.evaluate(() => {
-    document.querySelector('m3e-theme')?.setAttribute('scheme', 'light');
-  });
-  await page.waitForTimeout(180);
+  await page.locator('#desktopNav [data-page="accounts"]').click();
+  await page.waitForSelector('#page-accounts.active');
+  assert.equal(await page.locator('#accountsStatLinker').textContent(), 'BobAlt');
+  assert.ok(await page.locator('#accountsList .account-tag.is-linker').count() === 1, 'linked account badge should show');
+  assert.equal(await page.locator('#accountsHeroAddBtn').count(), 0, 'hero card should not duplicate add button');
+
   if (screenshotDir) {
-    await page.screenshot({ path: path.join(screenshotDir, 'accounts-home-light.png') });
+    await page.screenshot({ path: path.join(screenshotDir, 'accounts-page-linked-dark.png') });
+    await page.locator('#accountsLinkerExplain').scrollIntoViewIfNeeded();
+    await page.waitForTimeout(100);
+    await page.screenshot({ path: path.join(screenshotDir, 'accounts-page-bottom-dark.png') });
+    await page.evaluate(() => { document.querySelector('.scroll-area').scrollTop = 0; });
+    await page.evaluate(() => {
+      document.querySelector('m3e-theme')?.setAttribute('scheme', 'light');
+    });
+    await page.waitForTimeout(180);
+    await page.screenshot({ path: path.join(screenshotDir, 'accounts-page-light.png') });
+
     await page.setViewportSize({ width: 960, height: 680 });
     await page.waitForTimeout(150);
-    await page.screenshot({ path: path.join(screenshotDir, 'accounts-home-light-960.png') });
+    const overflow960 = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    assert.equal(overflow960, false, 'unexpected horizontal overflow at 960x680');
+    await page.screenshot({ path: path.join(screenshotDir, 'accounts-page-light-960.png') });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(150);
+    const overflow390 = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    assert.equal(overflow390, false, 'unexpected horizontal overflow at 390x844');
+    await page.screenshot({ path: path.join(screenshotDir, 'accounts-page-mobile-390.png') });
+
+    await page.setViewportSize({ width: 1280, height: 820 });
+    await page.waitForTimeout(100);
   }
 
-  // Verify Launch only sends accountId inside request, never cookie or ticket
-  await page.locator('#heroLaunchBtn').click();
+  // Verify launching from an account card only sends accountId inside request, never cookie
+  await page.locator('[data-acc-launch="acc-1001"]').click();
   await page.waitForFunction(() => window.__launches.length === 1);
   const launchCall = await page.evaluate(() => window.__launches[0]);
   assert.equal(launchCall.request?.accountId, 'acc-1001');
   assert.ok(!JSON.stringify(launchCall).includes('dummy-cookie'));
 
   assert.equal(errors.length, 0, `Unexpected page errors: ${errors.join('; ')}`);
-  console.log('accounts e2e checks passed');
+  console.log('accounts page e2e checks passed');
 } finally {
   if (browser) await browser.close();
   await new Promise(resolve => server.httpServer.close(resolve));

@@ -22,7 +22,7 @@ const labels = {
   friend_request_failed: '好友申请发送失败',
 };
 
-export async function bindLinker(desktop, { getLaunchAccounts = () => [] } = {}) {
+export async function bindLinker(desktop, { getLaunchAccounts = () => [], onLinkChange = () => {} } = {}) {
   let saved, running = false, busy = false, revision = 0;
   const enabled = $('Enabled');
   const account = $('Account');
@@ -112,6 +112,7 @@ export async function bindLinker(desktop, { getLaunchAccounts = () => [] } = {})
     }
     syncRelayUi();
     controls();
+    onLinkChange(result.linkedAccountId || '');
   }
   function resetQr() {
     $('Login').hidden = true;
@@ -231,7 +232,7 @@ export async function bindLinker(desktop, { getLaunchAccounts = () => [] } = {})
   controls();
   if (!desktop) {
     hint(unavailable);
-    return { refreshAccounts: () => refreshAccountOptions() };
+    return { refreshAccounts: () => refreshAccountOptions(), getLinkedAccountId: () => '' };
   }
   enabled.addEventListener('change', () => {
     const start = enabled.checked;
@@ -264,5 +265,8 @@ export async function bindLinker(desktop, { getLaunchAccounts = () => [] } = {})
     renderConfig(await invoke('rb_linker_get_config'));
     await refresh();
   } catch (error) { failure(error); }
-  return { refreshAccounts: () => refreshAccountOptions(saved?.linkedAccountId || '') };
+  return {
+    refreshAccounts: () => refreshAccountOptions(saved?.linkedAccountId || ''),
+    getLinkedAccountId: () => saved?.linkedAccountId || ''
+  };
 }
