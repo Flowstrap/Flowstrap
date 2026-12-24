@@ -232,6 +232,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
       await listen('flowstrap:storage-progress', event => storage.progress(event.payload));
       await listen('flowstrap:mod-progress', event => catalog.progress(event.payload));
       await listen('flowstrap:accounts-changed', () => { void accounts.refreshFromBackend(); });
+      await listen('flowstrap:account-login-status', event => accounts.setLoginStatus(event.payload));
       await listen('flowstrap:launch-progress', event => setLaunchProgress(event.payload || {}));
       await listen('flowstrap:client-state', event => {
         const before = selectedInstallation();

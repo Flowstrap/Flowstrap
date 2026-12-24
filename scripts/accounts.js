@@ -34,6 +34,7 @@ export function createAccountsManager({
   let linkedAccountId = '';
   let searchQuery = '';
   let activeFilter = 'all'; // 'all' | 'valid' | 'issue' | 'group:<name>'
+  let loginStatus = null; // { state: 'waiting' | 'verifying' | 'error' | 'saved', message: string }
   let busy = false;
   let editingId = null;
 
@@ -64,6 +65,18 @@ export function createAccountsManager({
     if (next === linkedAccountId) return;
     linkedAccountId = next;
     renderPage();
+  }
+
+  function setLoginStatus(payload) {
+    if (!payload || typeof payload.message !== 'string') return;
+    loginStatus = { state: String(payload.state || ''), message: payload.message };
+    const hint = $('addAccountHint');
+    if (hint) hint.textContent = loginStatus.message;
+    if (loginStatus.state === 'saved') {
+      if (addDialog?.open) addDialog.close();
+      loginStatus = null;
+    }
+    renderAccountsList();
   }
 
   function avatarMarkup(acc, sizeClass = '') {
@@ -249,8 +262,10 @@ export function createAccountsManager({
 
     if (countEl) {
       if (!isTauri) countEl.textContent = '请在 Flowstrap 桌面版中添加和管理启动账号';
+      else if (loginStatus && (loginStatus.state === 'verifying' || loginStatus.state === 'error')) countEl.textContent = loginStatus.message;
       else if (isFiltering) countEl.textContent = `显示 ${visible.length} / ${accounts.length} 个账号`;
       else countEl.textContent = `共 ${accounts.length} 个账号`;
+      countEl.classList.toggle('is-error', loginStatus?.state === 'error');
     }
     if (refreshBtn) refreshBtn.disabled = busy || !isTauri || !accounts.length;
     if (addBtn) addBtn.disabled = busy || !isTauri;
@@ -633,6 +648,7 @@ export function createAccountsManager({
     getAccounts,
     getLaunchAccountId,
     setLinkedAccountId,
+    setLoginStatus,
     openAddDialog,
     refreshFromBackend: () => load({ preserveSelection: true })
   };

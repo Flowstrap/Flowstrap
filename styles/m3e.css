@@ -1003,6 +1003,9 @@ m3e-theme {
   font-weight: 500;
   color: var(--sys-on-surface-variant);
 }
+.heading-hint.is-error {
+  color: var(--sys-error);
+}
 .heading-actions {
   display: flex;
   flex-wrap: wrap;

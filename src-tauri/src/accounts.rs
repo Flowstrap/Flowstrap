@@ -29,7 +29,7 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager};
 
 const MAX_ACCOUNTS: usize = 20;
-const MAX_COOKIE_LEN: usize = 8192;
+const MAX_COOKIE_LEN: usize = 16384;
 const MAX_NOTE_CHARS: usize = 40;
 const MAX_GROUP_CHARS: usize = 24;
 const MAX_AVATAR_BYTES: u64 = 192 * 1024;
@@ -205,7 +205,12 @@ fn sanitize_label(raw: &str, max_chars: usize) -> String {
 
 pub(crate) fn validate_cookie(raw: &str) -> Result<String, String> {
     let value = raw.trim();
-    let value = value.strip_prefix(".ROBLOSECURITY=").unwrap_or(value);
+    let value = value.strip_prefix(".ROBLOSECURITY=").unwrap_or(value).trim();
+    let value = value
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .unwrap_or(value)
+        .trim();
     if value.is_empty()
         || value.len() > MAX_COOKIE_LEN
         || value.bytes().any(|b| !b.is_ascii_graphic() || b == b';')
@@ -228,25 +233,190 @@ fn validate_ticket(raw: &str) -> Result<String, String> {
     Ok(value.to_string())
 }
 
-fn build_http_client(timeout_secs: u64) -> Result<Client, String> {
-    Client::builder()
+fn normalize_proxy_url(raw: &str, default_scheme: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.bytes().any(|b| b.is_ascii_control() || b.is_ascii_whitespace()) {
+        return None;
+    }
+    let candidate = if trimmed.contains("://") {
+        trimmed.to_string()
+    } else {
+        format!("{default_scheme}://{trimmed}")
+    };
+    let parsed = Url::parse(&candidate).ok()?;
+    match parsed.scheme() {
+        "http" | "https" => {
+            parsed.host_str()?;
+            Some(parsed.to_string())
+        }
+        _ => None,
+    }
+}
+
+fn parse_windows_proxy_server(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if !trimmed.contains('=') {
+        return normalize_proxy_url(trimmed, "http");
+    }
+    let mut http_entry = None;
+    for part in trimmed.split(';') {
+        let Some((k, v)) = part.split_once('=') else {
+            continue;
+        };
+        let key = k.trim().to_ascii_lowercase();
+        let val = v.trim();
+        if key == "https" {
+            if let Some(url) = normalize_proxy_url(val, "http") {
+                return Some(url);
+            }
+        } else if key == "http" && http_entry.is_none() {
+            http_entry = normalize_proxy_url(val, "http");
+        }
+    }
+    http_entry
+}
+
+#[cfg(windows)]
+fn windows_system_proxy() -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let reg = crate::system_program("reg.exe").ok()?;
+    let output = Command::new(reg)
+        .args([
+            "query",
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut enabled = false;
+    let mut server = None;
+    for line in text.lines() {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() >= 3 && cols[0].eq_ignore_ascii_case("ProxyEnable") {
+            let val = cols[2].trim();
+            enabled = val == "1" || val.eq_ignore_ascii_case("0x1");
+        } else if cols.len() >= 3 && cols[0].eq_ignore_ascii_case("ProxyServer") {
+            server = Some(cols[2..].join(" "));
+        }
+    }
+    if enabled {
+        parse_windows_proxy_server(server.as_deref()?)
+    } else {
+        None
+    }
+}
+
+#[cfg(not(windows))]
+fn windows_system_proxy() -> Option<String> {
+    None
+}
+
+fn detect_proxy_url() -> Option<String> {
+    for key in [
+        "HTTPS_PROXY",
+        "https_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+    ] {
+        if let Ok(val) = std::env::var(key) {
+            if let Some(url) = normalize_proxy_url(&val, "http") {
+                return Some(url);
+            }
+        }
+    }
+    windows_system_proxy()
+}
+
+fn http_error_reason(err: &reqwest::Error) -> &'static str {
+    if err.is_timeout() {
+        "请求超时"
+    } else if err.is_connect() {
+        "无法连接服务器"
+    } else if err.is_decode() {
+        "响应解析失败"
+    } else {
+        "网络请求异常"
+    }
+}
+
+fn build_http_client(timeout_secs: u64, proxy_url: Option<&str>) -> Result<Client, String> {
+    let mut builder = Client::builder()
         .https_only(true)
         .user_agent(USER_AGENT)
         .redirect(Policy::none())
         .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(timeout_secs))
+        .timeout(Duration::from_secs(timeout_secs));
+    if let Some(proxy_raw) = proxy_url {
+        let proxy = reqwest::Proxy::all(proxy_raw).map_err(|_| "系统代理地址无效".to_string())?;
+        builder = builder.proxy(proxy);
+    } else {
+        builder = builder.no_proxy();
+    }
+    builder
         .build()
         .map_err(|_| "初始化 Roblox 网络客户端失败".into())
 }
 
+fn send_with_proxy_fallback<F>(
+    timeout_secs: u64,
+    build_req: F,
+) -> Result<reqwest::blocking::Response, String>
+where
+    F: Fn(&Client) -> reqwest::blocking::RequestBuilder,
+{
+    let proxy = detect_proxy_url();
+    let mut candidates: Vec<Option<&str>> = Vec::with_capacity(2);
+    if let Some(ref p) = proxy {
+        candidates.push(Some(p.as_str()));
+    }
+    candidates.push(None);
+
+    let mut last_reason = "网络请求异常";
+    for candidate in candidates {
+        let client = match build_http_client(timeout_secs, candidate) {
+            Ok(client) => client,
+            Err(err) => {
+                if candidate.is_some() {
+                    continue;
+                }
+                return Err(err);
+            }
+        };
+        match build_req(&client).send() {
+            Ok(resp) => return Ok(resp),
+            Err(err) => {
+                last_reason = http_error_reason(&err);
+            }
+        }
+    }
+    let route = if proxy.is_some() {
+        "已尝试系统代理和直连"
+    } else {
+        "直连"
+    };
+    Err(format!("连接 Roblox 接口失败（{last_reason}，{route}）"))
+}
+
 fn verify_cookie(cookie: &str) -> Result<VerifiedProfile, VerifyError> {
-    let client = build_http_client(12).map_err(VerifyError::Transient)?;
-    let resp = client
-        .get("https://users.roblox.com/v1/users/authenticated")
-        .header(COOKIE, format!(".ROBLOSECURITY={cookie}"))
-        .header(ACCEPT, "application/json")
-        .send()
-        .map_err(|_| VerifyError::Transient("连接 Roblox 验证接口失败，请检查网络或代理".into()))?;
+    let cookie_header = format!(".ROBLOSECURITY={cookie}");
+    let resp = send_with_proxy_fallback(12, |client| {
+        client
+            .get("https://users.roblox.com/v1/users/authenticated")
+            .header(COOKIE, &cookie_header)
+            .header(ACCEPT, "application/json")
+    })
+    .map_err(VerifyError::Transient)?;
     let status = resp.status();
     if status == StatusCode::UNAUTHORIZED {
         return Err(VerifyError::Expired("登录已失效，请重新登录或更新凭据"));
@@ -314,21 +484,22 @@ fn encode_png_data_url(bytes: &[u8]) -> Option<String> {
 }
 
 fn fetch_avatar_data_url(user_id: u64) -> Option<String> {
-    let client = build_http_client(10).ok()?;
     let api = format!(
         "https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds={user_id}&size=150x150&format=Png&isCircular=false"
     );
-    let payload: Value = client
-        .get(api)
-        .header(ACCEPT, "application/json")
-        .send()
+    let payload: Value = send_with_proxy_fallback(10, |client| {
+        client.get(&api).header(ACCEPT, "application/json")
+    })
+    .ok()?
+    .error_for_status()
+    .ok()?
+    .json()
+    .ok()?;
+    let img_url = parse_avatar_url(&payload, user_id)?;
+    let resp = send_with_proxy_fallback(10, |client| client.get(&img_url))
         .ok()?
         .error_for_status()
-        .ok()?
-        .json()
         .ok()?;
-    let img_url = parse_avatar_url(&payload, user_id)?;
-    let resp = client.get(img_url).send().ok()?.error_for_status().ok()?;
     if resp.content_length().is_some_and(|n| n > MAX_AVATAR_BYTES) {
         return None;
     }
@@ -589,22 +760,24 @@ fn build_launch_uri(
 }
 
 fn fetch_auth_ticket(cookie: &str) -> Result<String, VerifyError> {
-    let client = build_http_client(12).map_err(VerifyError::Transient)?;
+    let cookie_header = format!(".ROBLOSECURITY={cookie}");
     let mut csrf: Option<String> = None;
     for attempt in 0..2 {
-        let mut req = client
-            .post("https://auth.roblox.com/v1/authentication-ticket")
-            .header(COOKIE, format!(".ROBLOSECURITY={cookie}"))
-            .header(REFERER, "https://www.roblox.com/")
-            .header(ORIGIN, "https://www.roblox.com")
-            .header(CONTENT_LENGTH, "0")
-            .header(ACCEPT, "application/json");
-        if let Some(ref token) = csrf {
-            req = req.header("x-csrf-token", token);
-        }
-        let resp = req.send().map_err(|_| {
-            VerifyError::Transient("连接 Roblox 票据接口失败，请检查网络或代理".into())
-        })?;
+        let csrf_clone = csrf.clone();
+        let resp = send_with_proxy_fallback(12, |client| {
+            let mut req = client
+                .post("https://auth.roblox.com/v1/authentication-ticket")
+                .header(COOKIE, &cookie_header)
+                .header(REFERER, "https://www.roblox.com/")
+                .header(ORIGIN, "https://www.roblox.com")
+                .header(CONTENT_LENGTH, "0")
+                .header(ACCEPT, "application/json");
+            if let Some(ref token) = csrf_clone {
+                req = req.header("x-csrf-token", token);
+            }
+            req
+        })
+        .map_err(VerifyError::Transient)?;
         let status = resp.status();
         let next_csrf = resp
             .headers()
@@ -902,11 +1075,26 @@ mod tests {
             validate_cookie("  .ROBLOSECURITY=token.val  ").unwrap(),
             "token.val"
         );
+        assert_eq!(validate_cookie(" \"quoted_token\" ").unwrap(), "quoted_token");
         assert!(validate_cookie("").is_err());
         assert!(validate_cookie("a; b=c").is_err());
         assert!(validate_cookie("has space").is_err());
         assert!(validate_cookie("非ASCII").is_err());
         assert!(validate_cookie(&"x".repeat(MAX_COOKIE_LEN + 1)).is_err());
+    }
+
+    #[test]
+    fn proxy_parser_handles_common_windows_formats() {
+        assert_eq!(
+            parse_windows_proxy_server("127.0.0.1:7890").as_deref(),
+            Some("http://127.0.0.1:7890/")
+        );
+        assert_eq!(
+            parse_windows_proxy_server("http=127.0.0.1:7890;https=127.0.0.1:7891").as_deref(),
+            Some("http://127.0.0.1:7891/")
+        );
+        assert_eq!(parse_windows_proxy_server("socks=127.0.0.1:1080"), None);
+        assert_eq!(parse_windows_proxy_server("bad value\n123"), None);
     }
 
     #[test]
