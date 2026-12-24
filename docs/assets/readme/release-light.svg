@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="104" viewBox="0 0 840 104" fill="none">
+  <!-- Left Release & Update Channels Block -->
+  <path d="M 26 0 L 446 0 A 16 16 0 0 1 462 16 L 462 88 A 16 16 0 0 1 446 104 L 26 104 A 26 26 0 0 1 0 78 L 0 26 A 26 26 0 0 1 26 0 Z" fill="#BCEEFF" />
+  <rect x="22" y="34" width="36" height="36" rx="12" fill="#9BE2FA"/>
+  <g transform="translate(31 43) scale(0.7500)" fill="none" stroke="#001F26" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" color="#001F26"><path d="M12 2H2v10l9.29 9.29a1 1 0 0 0 1.42 0l7.58-7.58a1 1 0 0 0 0-1.42L12 2Z"/><circle cx="7.5" cy="7.5" r="1.4" fill="currentColor" stroke="none"/></g>
+  <text x="70" y="45" fill="#0E4A59" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="12" font-weight="600">最新版本</text>
+  <text x="70" y="70" fill="#001F26" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18.5" font-weight="700">v0.1.8-alpha</text>
+
+  <text x="242" y="37" fill="#0E4A59" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="12" font-weight="600">更新频道</text>
+  <path d="M 256 48 L 299 48 A 5 5 0 0 1 304 53 L 304 77 A 5 5 0 0 1 299 82 L 256 82 A 16 16 0 0 1 240 66 L 240 64 A 16 16 0 0 1 256 48 Z" fill="#9BE2FA" /><text x="272.0" y="69.5" text-anchor="middle" fill="#001F26" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="12.5" font-weight="700">Daily</text><path d="M 312 48 L 366 48 A 5 5 0 0 1 371 53 L 371 77 A 5 5 0 0 1 366 82 L 312 82 A 5 5 0 0 1 307 77 L 307 53 A 5 5 0 0 1 312 48 Z" fill="#00687B" /><text x="339.0" y="69.5" text-anchor="middle" fill="#FFFFFF" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="12.5" font-weight="700">Alpha</text><path d="M 379 48 L 422 48 A 16 16 0 0 1 438 64 L 438 66 A 16 16 0 0 1 422 82 L 379 82 A 5 5 0 0 1 374 77 L 374 53 A 5 5 0 0 1 379 48 Z" fill="#9BE2FA" /><text x="406.0" y="69.5" text-anchor="middle" fill="#001F26" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="12.5" font-weight="700">Stable</text>
+
+  <!-- Right Live Repo Metrics Block -->
+  <path d="M 492 0 L 814 0 A 26 26 0 0 1 840 26 L 840 78 A 26 26 0 0 1 814 104 L 492 104 A 16 16 0 0 1 476 88 L 476 16 A 16 16 0 0 1 492 0 Z" fill="#EDF4F6" />
+
+  <!-- Stat 1: Stars -->
+  <rect x="492" y="15" width="106" height="74" rx="16" fill="#DFECEF"/>
+  <g transform="translate(506 27) scale(0.6250)" fill="none" stroke="#00687B" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" color="#00687B"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></g>
+  <text x="528" y="39" fill="#5E6E73" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="12" font-weight="600">Star</text>
+  <text x="506" y="73" fill="#141D1F" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="23" font-weight="700">0</text>
+
+  <!-- Stat 2: Forks -->
+  <rect x="605" y="15" width="106" height="74" rx="16" fill="#DFECEF"/>
+  <g transform="translate(619 27) scale(0.6250)" fill="none" stroke="#52567E" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" color="#52567E"><circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v2a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V9M12 12v3"/></g>
+  <text x="641" y="39" fill="#5E6E73" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="12" font-weight="600">Fork</text>
+  <text x="619" y="73" fill="#141D1F" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="23" font-weight="700">0</text>
+
+  <!-- Stat 3: Installer -->
+  <rect x="718" y="15" width="106" height="74" rx="16" fill="#CFE5EC"/>
+  <g transform="translate(732 27) scale(0.6250)" fill="none" stroke="#0A2229" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" color="#0A2229"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></g>
+  <text x="754" y="39" fill="#345058" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="12" font-weight="600">安装包</text>
+  <text x="732" y="72" fill="#0A2229" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" font-weight="700">NSIS</text>
+</svg>

@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="296" viewBox="0 0 840 296" fill="none">
+  <defs>
+    <path id="flow-band-h-dark" d="M -140 -8 L -140 -106 A 34 34 0 0 1 -106 -140 L 106 -140 A 34 34 0 0 1 140 -106 L 140 -38 Q 140 -26 128 -26 C 92 -26 86 12 56 12 Q 45 12 45 0 L 45 -35 A 10 10 0 0 0 35 -45 L -35 -45 A 10 10 0 0 0 -45 -35 Q -45 -34 -56 -34 C -86 -34 -92 4 -128 4 Q -140 4 -140 -8 Z"/>
+    <path id="flow-crest-h-dark" d="M -148 -68 C -104 -68 -86 -108 -34 -108 C 26 -108 62 -76 148 -78 L 148 -148 L -148 -148 Z"/>
+    <clipPath id="upper-clip-h-dark"><use href="#flow-band-h-dark"/></clipPath>
+    <clipPath id="lower-clip-h-dark"><use href="#flow-band-h-dark" transform="rotate(180)"/></clipPath>
+    <clipPath id="left-hero-clip-h-dark">
+      <path d="M 28 0 L 488 0 A 16 16 0 0 1 504 16 L 504 280 A 16 16 0 0 1 488 296 L 28 296 A 28 28 0 0 1 0 268 L 0 28 A 28 28 0 0 1 28 0 Z"/>
+    </clipPath>
+  </defs>
+
+  <!-- Left Editorial Panel -->
+  <path d="M 28 0 L 488 0 A 16 16 0 0 1 504 16 L 504 280 A 16 16 0 0 1 488 296 L 28 296 A 28 28 0 0 1 0 268 L 0 28 A 28 28 0 0 1 28 0 Z" fill="#161E21" />
+  <g clip-path="url(#left-hero-clip-h-dark)">
+    <g transform="translate(466 36) rotate(18)" fill="#202A2E"><rect x="-70.84" y="-70.84" width="141.68" height="141.68" rx="38.54"/><rect x="-70.84" y="-70.84" width="141.68" height="141.68" rx="38.54" transform="rotate(45)"/></g>
+  </g>
+
+  <!-- Brand Mark + Version / License Pills -->
+  <g transform="translate(25.00 25.00) scale(0.12109)">
+      <g transform="translate(256 256) rotate(14)" fill="#003640">
+        <rect x="-198" y="-198" width="396" height="396" rx="108"/>
+        <rect x="-198" y="-198" width="396" height="396" rx="108" transform="rotate(45)"/>
+      </g>
+      <g transform="translate(256 256) rotate(14)" fill="#004957">
+        <rect x="-166" y="-166" width="332" height="332" rx="90"/>
+        <rect x="-166" y="-166" width="332" height="332" rx="90" transform="rotate(45)"/>
+      </g>
+      <g transform="translate(256 256) rotate(14) scale(0.96)">
+        <g clip-path="url(#upper-clip-h-dark)">
+          <rect x="-150" y="-150" width="300" height="300" fill="#5CD5EE"/>
+          <use href="#flow-crest-h-dark" fill="#32C1DF"/>
+        </g>
+        <g clip-path="url(#lower-clip-h-dark)">
+          <rect x="-150" y="-150" width="300" height="300" fill="#B5EBFF"/>
+          <use href="#flow-crest-h-dark" transform="rotate(180)" fill="#8CE2FA"/>
+        </g>
+      </g>
+    </g>
+  <rect x="98" y="42" width="122" height="28" rx="14" fill="#004D5C"/>
+  <text x="159.0" y="60.5" text-anchor="middle" fill="#B8EEFF" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="600">v0.1.8-alpha</text>
+  <rect x="228" y="42" width="86" height="28" rx="14" fill="#202A2E"/>
+  <text x="271" y="60.5" text-anchor="middle" fill="#B8C4C8" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="600">GPL-3.0</text>
+
+  <!-- Display Title -->
+  <text x="28" y="146" fill="#E1E5E7" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="44" font-weight="800" letter-spacing="-0.8">Flowstrap</text>
+  <text x="28" y="182" fill="#B8C4C8" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="17" font-weight="500">Windows 桌面端 Roblox 启动器</text>
+
+  <!-- M3E Connected Button Group (Asymmetric Segment Corners) -->
+  <path d="M 49 224 L 178 224 A 6 6 0 0 1 184 230 L 184 260 A 6 6 0 0 1 178 266 L 49 266 A 21 21 0 0 1 28 245 L 28 245 A 21 21 0 0 1 49 224 Z" fill="#004D5C" />
+  <g transform="translate(43 237) scale(0.6667)" fill="none" stroke="#B8EEFF" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" color="#B8EEFF"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M8 21h8M12 17v4"/></g>
+  <text x="66" y="250" fill="#B8EEFF" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="13" font-weight="600">Windows 10 / 11</text>
+
+  <path d="M 193 224 L 313 224 A 6 6 0 0 1 319 230 L 319 260 A 6 6 0 0 1 313 266 L 193 266 A 6 6 0 0 1 187 260 L 187 230 A 6 6 0 0 1 193 224 Z" fill="#383C5E" />
+  <g transform="translate(201 237) scale(0.6667)" fill="none" stroke="#E3E4FF" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" color="#E3E4FF"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></g>
+  <text x="223" y="250" fill="#E3E4FF" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="13" font-weight="600">Tauri 2 · Rust</text>
+
+  <path d="M 328 224 L 455 224 A 21 21 0 0 1 476 245 L 476 245 A 21 21 0 0 1 455 266 L 328 266 A 6 6 0 0 1 322 260 L 322 230 A 6 6 0 0 1 328 224 Z" fill="#283F46" />
+  <g transform="translate(336 237) scale(0.6667)" fill="none" stroke="#D2EAF1" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" color="#D2EAF1"><circle cx="13.5" cy="6.5" r=".8" fill="currentColor" stroke="none"/><circle cx="17.5" cy="10.5" r=".8" fill="currentColor" stroke="none"/><circle cx="8.5" cy="7.5" r=".8" fill="currentColor" stroke="none"/><circle cx="6.5" cy="12.5" r=".8" fill="currentColor" stroke="none"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.12-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.56-2.5 5.56-5.55C21.97 6.01 17.46 2 12 2z"/></g>
+  <text x="358" y="250" fill="#D2EAF1" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="13" font-weight="600">M3E 莫奈动态色</text>
+
+  <!-- Right Desktop UI Stage Panel -->
+  <path d="M 534 0 L 812 0 A 28 28 0 0 1 840 28 L 840 268 A 28 28 0 0 1 812 296 L 534 296 A 16 16 0 0 1 518 280 L 518 16 A 16 16 0 0 1 534 0 Z" fill="#004D5C" />
+
+  <!-- Stylized Desktop App Window Mockup -->
+  <rect x="536" y="20" width="286" height="202" rx="18" fill="#0F1517"/>
+
+  <!-- Mini Window Top Chrome -->
+  <g transform="translate(549.00 29.00) scale(0.03516)">
+      <g transform="translate(256 256) rotate(14)" fill="#003640">
+        <rect x="-198" y="-198" width="396" height="396" rx="108"/>
+        <rect x="-198" y="-198" width="396" height="396" rx="108" transform="rotate(45)"/>
+      </g>
+      <g transform="translate(256 256) rotate(14)" fill="#004957">
+        <rect x="-166" y="-166" width="332" height="332" rx="90"/>
+        <rect x="-166" y="-166" width="332" height="332" rx="90" transform="rotate(45)"/>
+      </g>
+      <g transform="translate(256 256) rotate(14) scale(0.96)">
+        <g clip-path="url(#upper-clip-h-dark)">
+          <rect x="-150" y="-150" width="300" height="300" fill="#5CD5EE"/>
+          <use href="#flow-crest-h-dark" fill="#32C1DF"/>
+        </g>
+        <g clip-path="url(#lower-clip-h-dark)">
+          <rect x="-150" y="-150" width="300" height="300" fill="#B5EBFF"/>
+          <use href="#flow-crest-h-dark" transform="rotate(180)" fill="#8CE2FA"/>
+        </g>
+      </g>
+    </g>
+  <text x="573" y="42" fill="#E1E5E7" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="11" font-weight="700">Flowstrap</text>
+  <rect x="716" y="29" width="56" height="18" rx="9" fill="#202A2E"/>
+  <circle cx="727" cy="38" r="3.2" fill="#6EE0A8"/>
+  <text x="736" y="41.5" fill="#B8C4C8" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5" font-weight="600">LIVE</text>
+  <circle cx="786" cy="38" r="4" fill="#2B373C"/>
+  <circle cx="800" cy="38" r="4" fill="#2B373C"/>
+
+  <!-- Mini Left Navigation Rail -->
+  <rect x="546" y="56" width="52" height="156" rx="12" fill="#161E21"/>
+  <rect x="553" y="64" width="38" height="22" rx="11" fill="#004D5C"/>
+  <rect x="564" y="72" width="16" height="6" rx="3" fill="#B8EEFF"/>
+  <rect x="559" y="96" width="26" height="6" rx="3" fill="#2B373C"/>
+  <rect x="559" y="114" width="26" height="6" rx="3" fill="#2B373C"/>
+  <rect x="559" y="132" width="26" height="6" rx="3" fill="#2B373C"/>
+  <rect x="559" y="150" width="26" height="6" rx="3" fill="#2B373C"/>
+  <circle cx="572" cy="194" r="7" fill="#202A2E"/>
+
+  <!-- Mini Main Bento Workspace -->
+  <rect x="606" y="56" width="206" height="54" rx="13" fill="#161E21"/>
+  <circle cx="628" cy="83" r="13" fill="#383C5E"/>
+  <circle cx="628" cy="80" r="4.5" fill="#E3E4FF"/>
+  <path d="M 620 91 A 9 9 0 0 1 636 91" fill="#E3E4FF"/>
+  <rect x="650" y="72" width="66" height="8" rx="4" fill="#E1E5E7" opacity="0.88"/>
+  <rect x="650" y="86" width="44" height="6" rx="3" fill="#839196" opacity="0.7"/>
+  <rect x="756" y="72" width="46" height="22" rx="11" fill="#004D5C"/>
+  <text x="779" y="86.5" text-anchor="middle" fill="#B8EEFF" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="9.5" font-weight="700">账号</text>
+
+  <!-- Two Mini Feature Tiles -->
+  <rect x="606" y="118" width="99" height="50" rx="13" fill="#202A2E"/>
+  <text x="618" y="138" fill="#E1E5E7" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="10.5" font-weight="700">Mods</text>
+  <rect x="618" y="147" width="46" height="6" rx="3" fill="#5CD5EE" opacity="0.75"/>
+  <rect x="670" y="147" width="22" height="6" rx="3" fill="#2B373C"/>
+
+  <rect x="713" y="118" width="99" height="50" rx="13" fill="#383C5E"/>
+  <text x="725" y="138" fill="#E3E4FF" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="10.5" font-weight="700">FastFlags</text>
+  <rect x="725" y="147" width="52" height="6" rx="3" fill="#E3E4FF" opacity="0.55"/>
+
+  <!-- Mini Floating Action Dock -->
+  <path d="M 622 178 L 686 178 A 6 6 0 0 1 692 184 L 692 204 A 6 6 0 0 1 686 210 L 622 210 A 16 16 0 0 1 606 194 L 606 194 A 16 16 0 0 1 622 178 Z" fill="#202A2E" />
+  <text x="649" y="198" text-anchor="middle" fill="#B8C4C8" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="10.5" font-weight="600">保存配置</text>
+  <path d="M 701 178 L 796 178 A 16 16 0 0 1 812 194 L 812 194 A 16 16 0 0 1 796 210 L 701 210 A 6 6 0 0 1 695 204 L 695 184 A 6 6 0 0 1 701 178 Z" fill="#5CD5EE" />
+  <polygon points="719,189 719,199 727,194" fill="#003640"/>
+  <text x="762" y="198" text-anchor="middle" fill="#003640" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="11" font-weight="700">启动游戏</text>
+
+  <!-- Bottom Dynamic Island + Monet Swatch Strip -->
+  <rect x="536" y="234" width="286" height="42" rx="21" fill="#0F1517"/>
+  <rect x="546" y="243" width="58" height="24" rx="12" fill="#202A2E"/>
+  <text x="575" y="259" text-anchor="middle" fill="#E1E5E7" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="700">Alt+F</text>
+  <text x="614" y="259.5" fill="#B8C4C8" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="12" font-weight="600">游戏内叠加层</text>
+  <circle cx="754" cy="255" r="6" fill="#5CD5EE"/>
+  <circle cx="770" cy="255" r="6" fill="#8DD4B4"/>
+  <circle cx="786" cy="255" r="6" fill="#C2C4ED"/>
+  <circle cx="802" cy="255" r="6" fill="#E5A487"/>
+</svg>

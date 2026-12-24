@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="154" viewBox="0 0 840 154" fill="none">
+<rect x="0" y="0" width="840" height="154" rx="26" fill="#EDF4F6"/>
+<rect x="22" y="18" width="32" height="32" rx="11" fill="#BCEEFF"/>
+<g transform="translate(29 25) scale(0.7500)" fill="none" stroke="#001F26" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" color="#001F26"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M9 15h6"/></g>
+<text x="64" y="40" fill="#141D1F" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="16" font-weight="700">常用快捷键</text>
+<rect x="22" y="62" width="191" height="72" rx="16" fill="#DFECEF"/>
+<rect x="77.5" y="77" width="38" height="24" rx="7" fill="#C5DAE0"/><rect x="77.5" y="74" width="38" height="24" rx="7" fill="#F7FBFC"/><text x="96.5" y="90" text-anchor="middle" fill="#141D1F" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">Alt</text>
+<text x="122.5" y="90" text-anchor="middle" fill="#5E6E73" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700">+</text>
+<rect x="129.5" y="77" width="28" height="24" rx="7" fill="#C5DAE0"/><rect x="129.5" y="74" width="28" height="24" rx="7" fill="#F7FBFC"/><text x="143.5" y="90" text-anchor="middle" fill="#141D1F" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">F</text>
+<text x="117.5" y="120" text-anchor="middle" fill="#3E4B4F" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="12.5" font-weight="600">游戏内叠加层</text>
+<rect x="224" y="62" width="191" height="72" rx="16" fill="#DFECEF"/>
+<rect x="247.5" y="77" width="38" height="24" rx="7" fill="#C5DAE0"/><rect x="247.5" y="74" width="38" height="24" rx="7" fill="#F7FBFC"/><text x="266.5" y="90" text-anchor="middle" fill="#141D1F" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">Alt</text>
+<text x="292.5" y="90" text-anchor="middle" fill="#5E6E73" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700">+</text>
+<rect x="299.5" y="77" width="50" height="24" rx="7" fill="#C5DAE0"/><rect x="299.5" y="74" width="50" height="24" rx="7" fill="#F7FBFC"/><text x="324.5" y="90" text-anchor="middle" fill="#141D1F" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">Shift</text>
+<text x="356.5" y="90" text-anchor="middle" fill="#5E6E73" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700">+</text>
+<rect x="363.5" y="77" width="28" height="24" rx="7" fill="#C5DAE0"/><rect x="363.5" y="74" width="28" height="24" rx="7" fill="#F7FBFC"/><text x="377.5" y="90" text-anchor="middle" fill="#141D1F" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">S</text>
+<text x="319.5" y="120" text-anchor="middle" fill="#3E4B4F" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="12.5" font-weight="600">30 秒即时回放</text>
+<rect x="426" y="62" width="191" height="72" rx="16" fill="#DFECEF"/>
+<rect x="481.5" y="77" width="38" height="24" rx="7" fill="#C5DAE0"/><rect x="481.5" y="74" width="38" height="24" rx="7" fill="#F7FBFC"/><text x="500.5" y="90" text-anchor="middle" fill="#141D1F" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">Alt</text>
+<text x="526.5" y="90" text-anchor="middle" fill="#5E6E73" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700">+</text>
+<rect x="533.5" y="77" width="28" height="24" rx="7" fill="#C5DAE0"/><rect x="533.5" y="74" width="28" height="24" rx="7" fill="#F7FBFC"/><text x="547.5" y="90" text-anchor="middle" fill="#141D1F" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">J</text>
+<text x="521.5" y="120" text-anchor="middle" fill="#3E4B4F" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="12.5" font-weight="600">弹幕回复面板</text>
+<rect x="628" y="62" width="191" height="72" rx="16" fill="#DFECEF"/>
+<rect x="702.5" y="77" width="42" height="24" rx="7" fill="#C5DAE0"/><rect x="702.5" y="74" width="42" height="24" rx="7" fill="#F7FBFC"/><text x="723.5" y="90" text-anchor="middle" fill="#141D1F" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">Esc</text>
+<text x="723.5" y="120" text-anchor="middle" fill="#3E4B4F" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="12.5" font-weight="600">收起面板</text>
+</svg>
