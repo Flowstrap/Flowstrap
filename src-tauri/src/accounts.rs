@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     io::Read,
     path::{Path, PathBuf},
     sync::{
@@ -147,6 +147,7 @@ impl AvatarCache {
 pub struct Accounts {
     vault_lock: Mutex<()>,
     avatars: Mutex<AvatarCache>,
+    avatar_inflight: Mutex<HashSet<u64>>,
     pub(crate) login_busy: AtomicBool,
 }
 
@@ -175,6 +176,55 @@ fn accounts_dir(app: &AppHandle) -> Result<PathBuf, String> {
 
 fn vault_path(dir: &Path) -> PathBuf {
     dir.join("vault.dat")
+}
+
+fn avatars_dir(dir: &Path) -> PathBuf {
+    dir.join("avatars")
+}
+
+fn avatar_file_path(dir: &Path, user_id: u64) -> PathBuf {
+    avatars_dir(dir).join(format!("{user_id}.png"))
+}
+
+fn load_avatar_from_disk(dir: &Path, user_id: u64) -> Option<String> {
+    let path = avatar_file_path(dir, user_id);
+    crate::guard_path(&path).ok()?;
+    let meta = std::fs::metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_AVATAR_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(&path).ok()?;
+    encode_png_data_url(&bytes)
+}
+
+fn save_avatar_to_disk(dir: &Path, user_id: u64, bytes: &[u8]) {
+    if bytes.is_empty()
+        || bytes.len() as u64 > MAX_AVATAR_BYTES
+        || !bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+    {
+        return;
+    }
+    let folder = avatars_dir(dir);
+    let path = avatar_file_path(dir, user_id);
+    if crate::guard_path(&path).is_err() || std::fs::create_dir_all(&folder).is_err() {
+        return;
+    }
+    let tmp = folder.join(format!("{user_id}.tmp"));
+    if std::fs::write(&tmp, bytes).is_ok() {
+        if std::fs::rename(&tmp, &path).is_err() {
+            let _ = std::fs::remove_file(&path);
+            if std::fs::rename(&tmp, &path).is_err() {
+                let _ = std::fs::remove_file(&tmp);
+            }
+        }
+    }
+}
+
+fn remove_avatar_from_disk(dir: &Path, user_id: u64) {
+    let path = avatar_file_path(dir, user_id);
+    if crate::guard_path(&path).is_ok() {
+        let _ = std::fs::remove_file(&path);
+    }
 }
 
 fn load_vault(path: &Path) -> Result<AccountVault, String> {
@@ -450,27 +500,51 @@ fn verify_cookie(cookie: &str) -> Result<VerifiedProfile, VerifyError> {
     })
 }
 
-fn parse_avatar_url(payload: &Value, user_id: u64) -> Option<String> {
-    let item = payload["data"]
-        .as_array()?
-        .iter()
-        .find(|entry| entry["targetId"].as_u64() == Some(user_id))?;
-    if item["state"].as_str() != Some("Completed") {
-        return None;
+enum AvatarLookup {
+    Ready(String),
+    Pending,
+    Unavailable,
+}
+
+fn parse_avatar_lookup(payload: &Value, user_id: u64) -> AvatarLookup {
+    let Some(item) = payload["data"]
+        .as_array()
+        .and_then(|arr| arr.iter().find(|entry| entry["targetId"].as_u64() == Some(user_id)))
+    else {
+        return AvatarLookup::Unavailable;
+    };
+    match item["state"].as_str() {
+        Some("Pending") => return AvatarLookup::Pending,
+        Some("Completed") => {}
+        _ => return AvatarLookup::Unavailable,
     }
-    let raw = item["imageUrl"].as_str()?;
-    let url = Url::parse(raw).ok()?;
-    let host = url.host_str()?.trim_end_matches('.').to_ascii_lowercase();
+    let Some(raw) = item["imageUrl"].as_str() else {
+        return AvatarLookup::Unavailable;
+    };
+    let Ok(url) = Url::parse(raw) else {
+        return AvatarLookup::Unavailable;
+    };
+    let Some(host) = url.host_str().map(|h| h.trim_end_matches('.').to_ascii_lowercase()) else {
+        return AvatarLookup::Unavailable;
+    };
     if url.scheme() != "https"
-        || !host.ends_with(".rbxcdn.com")
+        || (host != "rbxcdn.com" && !host.ends_with(".rbxcdn.com"))
         || !url.username().is_empty()
         || url.password().is_some()
         || url.port().is_some()
-        || url.as_str().len() > 256
+        || url.as_str().len() > 512
     {
-        return None;
+        return AvatarLookup::Unavailable;
     }
-    Some(url.to_string())
+    AvatarLookup::Ready(url.to_string())
+}
+
+#[cfg(test)]
+fn parse_avatar_url(payload: &Value, user_id: u64) -> Option<String> {
+    match parse_avatar_lookup(payload, user_id) {
+        AvatarLookup::Ready(url) => Some(url),
+        _ => None,
+    }
 }
 
 fn encode_png_data_url(bytes: &[u8]) -> Option<String> {
@@ -483,19 +557,32 @@ fn encode_png_data_url(bytes: &[u8]) -> Option<String> {
     Some(format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
 }
 
-fn fetch_avatar_data_url(user_id: u64) -> Option<String> {
+fn fetch_avatar_png(user_id: u64) -> Option<Vec<u8>> {
     let api = format!(
         "https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds={user_id}&size=150x150&format=Png&isCircular=false"
     );
-    let payload: Value = send_with_proxy_fallback(10, |client| {
-        client.get(&api).header(ACCEPT, "application/json")
-    })
-    .ok()?
-    .error_for_status()
-    .ok()?
-    .json()
-    .ok()?;
-    let img_url = parse_avatar_url(&payload, user_id)?;
+    let mut img_url = None;
+    for attempt in 0..2 {
+        let payload: Value = send_with_proxy_fallback(10, |client| {
+            client.get(&api).header(ACCEPT, "application/json")
+        })
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .json()
+        .ok()?;
+        match parse_avatar_lookup(&payload, user_id) {
+            AvatarLookup::Ready(url) => {
+                img_url = Some(url);
+                break;
+            }
+            AvatarLookup::Pending if attempt == 0 => {
+                std::thread::sleep(Duration::from_millis(1200));
+            }
+            _ => return None,
+        }
+    }
+    let img_url = img_url?;
     let resp = send_with_proxy_fallback(10, |client| client.get(&img_url))
         .ok()?
         .error_for_status()
@@ -507,7 +594,53 @@ fn fetch_avatar_data_url(user_id: u64) -> Option<String> {
     resp.take(MAX_AVATAR_BYTES + 1)
         .read_to_end(&mut bytes)
         .ok()?;
-    encode_png_data_url(&bytes)
+    if bytes.is_empty()
+        || bytes.len() as u64 > MAX_AVATAR_BYTES
+        || !bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+    {
+        return None;
+    }
+    Some(bytes)
+}
+
+fn store_avatar(app: &AppHandle, dir: &Path, user_id: u64, bytes: &[u8]) -> Option<String> {
+    let data_url = encode_png_data_url(bytes)?;
+    save_avatar_to_disk(dir, user_id, bytes);
+    let state = app.state::<Accounts>();
+    crate::lock(&state.avatars).insert(user_id, data_url.clone());
+    Some(data_url)
+}
+
+fn spawn_missing_avatar_fetch(app: AppHandle, dir: PathBuf, user_ids: Vec<u64>) {
+    let to_fetch: Vec<u64> = {
+        let state = app.state::<Accounts>();
+        let mut inflight = crate::lock(&state.avatar_inflight);
+        let mut list = Vec::new();
+        for id in user_ids {
+            if inflight.insert(id) {
+                list.push(id);
+            }
+        }
+        list
+    };
+    if to_fetch.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let mut updated = false;
+        for user_id in to_fetch {
+            if let Some(bytes) = fetch_avatar_png(user_id) {
+                if store_avatar(&app, &dir, user_id, &bytes).is_some() {
+                    updated = true;
+                }
+            }
+            let state = app.state::<Accounts>();
+            crate::lock(&state.avatar_inflight).remove(&user_id);
+        }
+        if updated {
+            notify_changed(&app);
+        }
+    });
 }
 
 fn upsert_account(
@@ -571,14 +704,21 @@ fn upsert_account(
     Ok(stored)
 }
 
-fn summarize_vault(app: &AppHandle, vault: &AccountVault) -> Vec<AccountSummary> {
+fn summarize_vault(app: &AppHandle, dir: &Path, vault: &AccountVault) -> Vec<AccountSummary> {
     let state = app.state::<Accounts>();
-    let cache = crate::lock(&state.avatars);
+    let mut cache = crate::lock(&state.avatars);
     let default_id = vault.default_id.as_deref();
     vault
         .accounts
         .iter()
-        .map(|acc| acc.summary(default_id, cache.get(acc.user_id)))
+        .map(|acc| {
+            let avatar = cache.get(acc.user_id).or_else(|| {
+                let from_disk = load_avatar_from_disk(dir, acc.user_id)?;
+                cache.insert(acc.user_id, from_disk.clone());
+                Some(from_disk)
+            });
+            acc.summary(default_id, avatar)
+        })
         .collect()
 }
 
@@ -623,12 +763,14 @@ pub(crate) fn save_cookie_and_notify(
         Err(VerifyError::Expired(msg)) => return Err(msg.into()),
         Err(VerifyError::Transient(msg)) => return Err(msg),
     };
-    let avatar = fetch_avatar_data_url(profile.user_id);
+    let avatar_bytes = fetch_avatar_png(profile.user_id);
+    let avatar_url = avatar_bytes.as_deref().and_then(encode_png_data_url);
     let now_iso = Utc::now().to_rfc3339();
     let state = app.state::<Accounts>();
+    let dir = accounts_dir(app)?;
     let summary = {
         let _guard = crate::lock(&state.vault_lock);
-        let path = vault_path(&accounts_dir(app)?);
+        let path = vault_path(&dir);
         let mut vault = load_vault(&path)?;
         let stored = upsert_account(
             &mut vault,
@@ -640,10 +782,10 @@ pub(crate) fn save_cookie_and_notify(
             now_iso,
         )?;
         save_vault(&path, &vault)?;
-        stored.summary(vault.default_id.as_deref(), avatar.clone())
+        stored.summary(vault.default_id.as_deref(), avatar_url)
     };
-    if let Some(data_url) = avatar {
-        crate::lock(&state.avatars).insert(summary.user_id, data_url);
+    if let Some(bytes) = avatar_bytes {
+        let _ = store_avatar(app, &dir, summary.user_id, &bytes);
     }
     notify_changed(app);
     Ok(summary)
@@ -872,10 +1014,22 @@ pub(crate) fn issue_launch_uri(
 pub async fn accounts_list(app: AppHandle) -> Result<Vec<AccountSummary>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Accounts>();
-        let _guard = crate::lock(&state.vault_lock);
-        let path = vault_path(&accounts_dir(&app)?);
-        let vault = load_vault(&path)?;
-        Ok(summarize_vault(&app, &vault))
+        let dir = accounts_dir(&app)?;
+        let list = {
+            let _guard = crate::lock(&state.vault_lock);
+            let path = vault_path(&dir);
+            let vault = load_vault(&path)?;
+            summarize_vault(&app, &dir, &vault)
+        };
+        let missing: Vec<u64> = list
+            .iter()
+            .filter(|acc| acc.avatar.is_none())
+            .map(|acc| acc.user_id)
+            .collect();
+        if !missing.is_empty() {
+            spawn_missing_avatar_fetch(app.clone(), dir, missing);
+        }
+        Ok(list)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -938,7 +1092,8 @@ pub async fn accounts_set_default(
         let state = app.state::<Accounts>();
         let list = {
             let _guard = crate::lock(&state.vault_lock);
-            let path = vault_path(&accounts_dir(&app)?);
+            let dir = accounts_dir(&app)?;
+            let path = vault_path(&dir);
             let mut vault = load_vault(&path)?;
             match id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                 Some(target) => {
@@ -950,7 +1105,7 @@ pub async fn accounts_set_default(
                 None => vault.default_id = None,
             }
             save_vault(&path, &vault)?;
-            summarize_vault(&app, &vault)
+            summarize_vault(&app, &dir, &vault)
         };
         notify_changed(&app);
         Ok(list)
@@ -966,9 +1121,10 @@ pub async fn accounts_refresh(
 ) -> Result<Vec<AccountSummary>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Accounts>();
+        let dir = accounts_dir(&app)?;
         let targets: Vec<(String, u64, String)> = {
             let _guard = crate::lock(&state.vault_lock);
-            let path = vault_path(&accounts_dir(&app)?);
+            let path = vault_path(&dir);
             let vault = load_vault(&path)?;
             let filter = id.as_deref().map(str::trim).filter(|s| !s.is_empty());
             vault
@@ -985,22 +1141,18 @@ pub async fn accounts_refresh(
         let mut updates = Vec::with_capacity(targets.len());
         for (acc_id, user_id, cookie) in targets {
             let verified = verify_cookie(&cookie);
-            let avatar = if verified.is_ok() {
-                fetch_avatar_data_url(user_id)
-            } else {
-                None
-            };
-            updates.push((acc_id, user_id, verified, avatar));
+            let avatar_bytes = fetch_avatar_png(user_id);
+            updates.push((acc_id, user_id, verified, avatar_bytes));
         }
 
         let list = {
             let _guard = crate::lock(&state.vault_lock);
-            let path = vault_path(&accounts_dir(&app)?);
+            let path = vault_path(&dir);
             let mut vault = load_vault(&path)?;
             let now_iso = Utc::now().to_rfc3339();
-            for (acc_id, user_id, result, avatar) in updates {
-                if let Some(data_url) = avatar {
-                    crate::lock(&state.avatars).insert(user_id, data_url);
+            for (acc_id, user_id, result, avatar_bytes) in updates {
+                if let Some(bytes) = avatar_bytes {
+                    let _ = store_avatar(&app, &dir, user_id, &bytes);
                 }
                 if let Some(acc) = vault.accounts.iter_mut().find(|a| a.id == acc_id) {
                     match result {
@@ -1024,7 +1176,7 @@ pub async fn accounts_refresh(
                 }
             }
             save_vault(&path, &vault)?;
-            summarize_vault(&app, &vault)
+            summarize_vault(&app, &dir, &vault)
         };
         notify_changed(&app);
         Ok(list)
@@ -1039,18 +1191,20 @@ pub async fn accounts_remove(app: AppHandle, id: String) -> Result<Vec<AccountSu
         let state = app.state::<Accounts>();
         let list = {
             let _guard = crate::lock(&state.vault_lock);
-            let path = vault_path(&accounts_dir(&app)?);
+            let dir = accounts_dir(&app)?;
+            let path = vault_path(&dir);
             let mut vault = load_vault(&path)?;
             let Some(pos) = vault.accounts.iter().position(|a| a.id == id) else {
                 return Err("未找到该启动账号".into());
             };
             let removed = vault.accounts.remove(pos);
             crate::lock(&state.avatars).remove(removed.user_id);
+            remove_avatar_from_disk(&dir, removed.user_id);
             if vault.default_id.as_deref() == Some(removed.id.as_str()) {
                 vault.default_id = vault.accounts.first().map(|a| a.id.clone());
             }
             save_vault(&path, &vault)?;
-            summarize_vault(&app, &vault)
+            summarize_vault(&app, &dir, &vault)
         };
         notify_changed(&app);
         Ok(list)
@@ -1183,6 +1337,18 @@ mod tests {
             }]
         });
         assert!(parse_avatar_url(&ok, 7).is_some());
+        let root_domain = serde_json::json!({
+            "data": [{
+                "targetId": 7,
+                "state": "Completed",
+                "imageUrl": "https://rbxcdn.com/avatar.png"
+            }]
+        });
+        assert!(parse_avatar_url(&root_domain, 7).is_some());
+        let pending = serde_json::json!({
+            "data": [{ "targetId": 7, "state": "Pending", "imageUrl": "" }]
+        });
+        assert!(matches!(parse_avatar_lookup(&pending, 7), AvatarLookup::Pending));
         let bad_host = serde_json::json!({
             "data": [{ "targetId": 7, "state": "Completed", "imageUrl": "https://evil.example/a.png" }]
         });
@@ -1190,6 +1356,14 @@ mod tests {
         let png = b"\x89PNG\r\n\x1a\n1234";
         assert!(encode_png_data_url(png).unwrap().starts_with("data:image/png;base64,"));
         assert!(encode_png_data_url(b"<svg></svg>").is_none());
+
+        let tmp = tempfile::tempdir().unwrap();
+        save_avatar_to_disk(tmp.path(), 7, png);
+        assert!(load_avatar_from_disk(tmp.path(), 7).unwrap().starts_with("data:image/png;base64,"));
+        save_avatar_to_disk(tmp.path(), 8, b"<svg></svg>");
+        assert!(load_avatar_from_disk(tmp.path(), 8).is_none());
+        remove_avatar_from_disk(tmp.path(), 7);
+        assert!(load_avatar_from_disk(tmp.path(), 7).is_none());
     }
 
     #[test]

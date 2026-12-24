@@ -627,6 +627,9 @@ m3e-theme {
   color: var(--sys-on-primary-container);
   font-weight: 700;
 }
+img.account-avatar {
+  display: block;
+}
 .account-card.is-default .account-avatar.is-fallback {
   background: var(--sys-primary);
   color: var(--sys-on-primary);
