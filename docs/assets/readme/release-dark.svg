@@ -16,7 +16,7 @@
   <rect x="492" y="15" width="106" height="74" rx="16" fill="#202A2E"/>
   <g transform="translate(506 27) scale(0.6250)" fill="none" stroke="#5CD5EE" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" color="#5CD5EE"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></g>
   <text x="528" y="39" fill="#839196" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="12" font-weight="600">Star</text>
-  <text x="506" y="73" fill="#E1E5E7" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="23" font-weight="700">0</text>
+  <text x="506" y="73" fill="#E1E5E7" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="23" font-weight="700">3</text>
 
   <!-- Stat 2: Forks -->
   <rect x="605" y="15" width="106" height="74" rx="16" fill="#202A2E"/>
