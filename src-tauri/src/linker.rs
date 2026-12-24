@@ -23,6 +23,8 @@ use tokio::{
 struct Stored {
     config: AppConfig,
     account: String,
+    #[serde(default)]
+    linked_account_id: Option<String>,
 }
 
 fn directory(app: &AppHandle) -> Result<PathBuf, String> {
@@ -46,7 +48,11 @@ fn load(dir: &std::path::Path) -> Result<Stored, String> {
 
 impl Stored {
     fn public(&self) -> Value {
-        json!({"config": &self.config, "hasAccount": !self.account.is_empty()})
+        json!({
+            "config": &self.config,
+            "hasAccount": !self.account.is_empty(),
+            "linkedAccountId": self.linked_account_id.as_deref().unwrap_or("")
+        })
     }
 
     fn update(&mut self, mut config: AppConfig, account: Option<String>) -> Result<(), String> {
@@ -175,6 +181,7 @@ pub(crate) async fn rb_linker_save_config(
     state: State<'_, Linker>,
     config: AppConfig,
     account: Option<String>,
+    linked_account_id: Option<String>,
 ) -> Result<Value, String> {
     let mut guard = state.0.lock().await;
     if guard.as_ref().is_some_and(Run::running) {
@@ -183,6 +190,17 @@ pub(crate) async fn rb_linker_save_config(
     let dir = directory(&app)?;
     let mut saved = load(&dir)?;
     saved.update(config, account)?;
+    if let Some(raw_link) = linked_account_id {
+        let trimmed = raw_link.trim();
+        if trimmed.is_empty() {
+            saved.linked_account_id = None;
+        } else {
+            if !crate::accounts::has_account(&app, trimmed)? {
+                return Err("所选的启动账号不存在，请刷新后重试".into());
+            }
+            saved.linked_account_id = Some(trimmed.to_string());
+        }
+    }
     vault::write(&dir.join("settings.dat"), &saved).map_err(|_| "无法安全保存 RB-Linker 配置")?;
     *guard = None;
     Ok(saved.public())
@@ -201,8 +219,12 @@ pub(crate) async fn rb_linker_start(
     let Stored {
         mut config,
         account,
+        linked_account_id,
     } = load(&dir)?;
-    config.roblox_security_cookie = account;
+    config.roblox_security_cookie = match linked_account_id.as_deref().filter(|s| !s.is_empty()) {
+        Some(acc_id) => crate::accounts::get_cookie(&app, acc_id)?,
+        None => account,
+    };
     config.bili_credential_cache_file = dir.join("bilibili.dat");
     config.validate().map_err(|e| e.to_string())?;
 
@@ -306,6 +328,7 @@ pub(crate) async fn rb_linker_logout(
     let dir = directory(&app)?;
     let mut saved = load(&dir)?;
     saved.account.clear();
+    saved.linked_account_id = None;
     vault::write(&dir.join("settings.dat"), &saved).map_err(|_| "无法清除 Roblox 凭据")?;
     *guard = None;
     match std::fs::remove_file(dir.join("bilibili.dat")) {

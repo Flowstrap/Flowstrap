@@ -11,6 +11,7 @@ const PRESET_RELAY_PROCS = [
   'RobloxPlayerBeta.exe',
 ];
 const CUSTOM_RELAY_VALUE = '__custom__';
+const INDEPENDENT_ACCOUNT = '__independent__';
 const RELAY_PROC_RE = /^[A-Za-z0-9._-]{1,60}\.exe$/i;
 
 const labels = {
@@ -21,7 +22,7 @@ const labels = {
   friend_request_failed: '好友申请发送失败',
 };
 
-export async function bindLinker(desktop) {
+export async function bindLinker(desktop, { getLaunchAccounts = () => [] } = {}) {
   let saved, running = false, busy = false, revision = 0;
   const enabled = $('Enabled');
   const account = $('Account');
@@ -40,11 +41,51 @@ export async function bindLinker(desktop) {
     $('RelayRow').hidden = !isRelay;
     $('RelayCustomRow').hidden = !isRelay || $('RelayPreset').value !== CUSTOM_RELAY_VALUE;
   }
+  function syncAccountUi() {
+    const select = $('LinkedAccount');
+    const row = $('AccountRow');
+    if (!select || !row) return;
+    const isLinked = select.value && select.value !== INDEPENDENT_ACCOUNT;
+    row.hidden = Boolean(isLinked);
+    const hintEl = $('LinkedAccountHint');
+    if (hintEl) {
+      hintEl.textContent = isLinked
+        ? '已关联启动账号：RB-Linker 将直接监测该账号，启动器切换账号不会影响它。'
+        : '默认使用 RB-Linker 独立凭据；也可选择监测主页保存的某个启动账号。';
+    }
+  }
+  function makeOption(text, value, selected = false) {
+    const opt = document.createElement('m3e-option');
+    opt.value = value;
+    opt.textContent = text;
+    if (selected) {
+      opt.selected = true;
+      opt.setAttribute('selected', '');
+    }
+    return opt;
+  }
+  function refreshAccountOptions(preferredId) {
+    const select = $('LinkedAccount');
+    if (!select) return;
+    const list = getLaunchAccounts() || [];
+    const target = preferredId !== undefined
+      ? (preferredId || INDEPENDENT_ACCOUNT)
+      : (select.value || INDEPENDENT_ACCOUNT);
+    const exists = target === INDEPENDENT_ACCOUNT || list.some(acc => acc.id === target);
+    const arrow = select.querySelector('[slot="arrow"]');
+    const opts = [
+      makeOption('使用 RB-Linker 独立凭据（推荐）', INDEPENDENT_ACCOUNT, target === INDEPENDENT_ACCOUNT || !exists),
+      ...list.map(acc => makeOption(`${acc.displayName || acc.username} (@${acc.username})`, acc.id, acc.id === target))
+    ];
+    select.replaceChildren(...(arrow ? [arrow, ...opts] : opts));
+    select.value = exists ? target : INDEPENDENT_ACCOUNT;
+    syncAccountUi();
+  }
   function controls() {
     enabled.checked = running;
     enabled.toggleAttribute('disabled', busy || !saved);
-    for (const id of ['Room', 'Account', 'Accept', 'Reply', 'NetMode', 'RelayPreset', 'RelayCustom', 'Save', 'Forget']) {
-      $(id).toggleAttribute('disabled', busy || !saved || running);
+    for (const id of ['Room', 'Account', 'Accept', 'Reply', 'NetMode', 'RelayPreset', 'RelayCustom', 'LinkedAccount', 'Save', 'Forget']) {
+      $(id)?.toggleAttribute('disabled', busy || !saved || running);
     }
   }
   function renderConfig(result) {
@@ -52,9 +93,10 @@ export async function bindLinker(desktop) {
     $('Room').value = result.config.biliRoomId || '';
     account.value = '';
     account.placeholder = result.hasAccount ? '已保存，留空保留' : '.ROBLOSECURITY';
-    $('Forget').hidden = !result.hasAccount;
+    $('Forget').hidden = !result.hasAccount && !result.linkedAccountId;
     $('Accept').checked = result.config.autoAccept;
     $('Reply').checked = result.config.sendFeedback;
+    refreshAccountOptions(result.linkedAccountId || '');
     const mode = ['system', 'direct', 'relay'].includes(result.config.robloxNetworkMode)
       ? result.config.robloxNetworkMode
       : 'system';
@@ -138,7 +180,9 @@ export async function bindLinker(desktop) {
   async function save() {
     const room = $('Room').value.trim();
     if (!/^[1-9]\d*$/.test(room) || !Number.isSafeInteger(Number(room))) throw new Error('请输入有效的直播间号');
-    if (!saved.hasAccount && !account.value.trim()) throw new Error('请填写自己的 Roblox 登录凭据');
+    const selectedLink = $('LinkedAccount')?.value || INDEPENDENT_ACCOUNT;
+    const linkedAccountId = selectedLink === INDEPENDENT_ACCOUNT ? '' : selectedLink;
+    if (!linkedAccountId && !saved.hasAccount && !account.value.trim()) throw new Error('请填写自己的 Roblox 登录凭据，或选择要监测的启动账号');
     const robloxNetworkMode = $('NetMode').value || 'system';
     const relayProcessName = selectedRelayProcess();
     if (robloxNetworkMode === 'relay') {
@@ -154,9 +198,14 @@ export async function bindLinker(desktop) {
       robloxNetworkMode,
       relayProcessName: relayProcessName || saved.config.relayProcessName || PRESET_RELAY_PROCS[0],
     };
+    const prevLink = saved.linkedAccountId || '';
     // Blank = retain. Neither the launcher model nor localStorage contains a credential.
-    if (account.value.trim() || JSON.stringify(config) !== JSON.stringify(saved.config)) {
-      renderConfig(await invoke('rb_linker_save_config', { config, account: account.value.trim() || null }));
+    if (account.value.trim() || linkedAccountId !== prevLink || JSON.stringify(config) !== JSON.stringify(saved.config)) {
+      renderConfig(await invoke('rb_linker_save_config', {
+        config,
+        account: linkedAccountId ? null : (account.value.trim() || null),
+        linkedAccountId
+      }));
     }
     hint('联动配置已保存。');
   }
@@ -178,8 +227,12 @@ export async function bindLinker(desktop) {
   $('Edit').addEventListener('click', () => expand($('Settings').hidden));
   $('NetMode').addEventListener('change', syncRelayUi);
   $('RelayPreset').addEventListener('change', syncRelayUi);
+  $('LinkedAccount')?.addEventListener('change', syncAccountUi);
   controls();
-  if (!desktop) return hint(unavailable);
+  if (!desktop) {
+    hint(unavailable);
+    return { refreshAccounts: () => refreshAccountOptions() };
+  }
   enabled.addEventListener('change', () => {
     const start = enabled.checked;
     void action(async () => {
@@ -211,4 +264,5 @@ export async function bindLinker(desktop) {
     renderConfig(await invoke('rb_linker_get_config'));
     await refresh();
   } catch (error) { failure(error); }
+  return { refreshAccounts: () => refreshAccountOptions(saved?.linkedAccountId || '') };
 }

@@ -1,3 +1,4 @@
+mod accounts;
 mod activity;
 mod app_update;
 mod community;
@@ -207,6 +208,8 @@ pub struct LaunchRequest {
     pub rematch: bool,
     #[serde(default)]
     pub from_protocol: bool,
+    #[serde(default)]
+    pub account_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -721,6 +724,13 @@ pub fn run() {
             community::fetch_mod_thumbnail,
             community::fetch_mod_details,
             community::install_community_mod,
+            accounts::accounts_list,
+            accounts::accounts_add_cookie,
+            accounts::accounts_update_meta,
+            accounts::accounts_set_default,
+            accounts::accounts_refresh,
+            accounts::accounts_remove,
+            accounts::accounts_open_login,
             scan_mods,
             import_mod,
             open_mods_folder,
@@ -731,6 +741,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(runtime_state)
         .manage(community::Catalog::default())
+        .manage(accounts::Accounts::default())
         .manage(overlay::Overlay::default())
         .manage(linker::Linker::default())
         .setup(|app| {
@@ -821,14 +832,38 @@ fn launch_worker(app:&AppHandle,request:LaunchRequest)->Result<LaunchResult,Stri
         config["deployment"][pinned_key].as_str().unwrap_or_default()
     )?;
     let pinned_opt = (!pinned.is_empty()).then_some(pinned.as_str());
+    let account_id = if !studio {
+        request.account_id.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    } else {
+        None
+    };
     let arg=match request.rejoin_job.as_deref() {
-        Some(job)=>Some(overlay::reconnect(app,job,request.rematch)?),
+        Some(job)=> {
+            let rejoin_uri = overlay::reconnect(app,job,request.rematch)?;
+            match account_id {
+                Some(acc) => Some(accounts::issue_launch_uri(app, acc, None, Some(&rejoin_uri), &channel)?),
+                None => Some(rejoin_uri),
+            }
+        }
         None if request.from_protocol => match lock(&state.pending_protocol).take() {
-            Some(Ok(uri)) => Some(uri),
+            Some(Ok(uri)) => {
+                if let Some(acc) = account_id {
+                    if uri.to_ascii_lowercase().contains("placeid=") {
+                        Some(accounts::issue_launch_uri(app, acc, None, Some(&uri), &channel)?)
+                    } else {
+                        Some(uri)
+                    }
+                } else {
+                    Some(uri)
+                }
+            }
             Some(Err(err)) => return Err(err),
             None => return Err("无效的协议启动请求".into()),
         },
-        None=>launch_argument(&request.mode,request.game_id.as_deref())?,
+        None=> match account_id {
+            Some(acc) => Some(accounts::issue_launch_uri(app, acc, request.game_id.as_deref(), None, &channel)?),
+            None => launch_argument(&request.mode,request.game_id.as_deref())?,
+        },
     };
     let mut warnings=Vec::new();
     let running=activity::running(target.exe())?;

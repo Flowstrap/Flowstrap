@@ -362,8 +362,229 @@ m3e-theme {
 }
 .hero-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
   flex-shrink: 0;
+}
+.hero-account-btn {
+  --m3e-button-container-height: 56px;
+  --m3e-button-padding-start: 10px;
+  --m3e-button-padding-end: 14px;
+  --m3e-button-container-shape: var(--shape-full);
+  background: var(--sys-surface-container-lowest);
+  color: var(--sys-on-surface);
+  border-radius: var(--shape-full);
+  max-width: 240px;
+}
+.hero-account-btn.is-expired {
+  background: var(--sys-error-container);
+  color: var(--sys-on-error-container);
+}
+.hero-account-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.hero-account-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.2;
+  min-width: 0;
+  text-align: left;
+}
+.hero-account-caption {
+  font-size: 11px;
+  font-weight: 500;
+  opacity: 0.72;
+}
+.hero-account-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  max-width: 132px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hero-account-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--sys-error);
+  flex: none;
+}
+
+/* Launch Accounts Dialogs */
+.account-dialog [hidden] { display: none; }
+.modal-dialog.account-dialog[open] {
+  width: min(760px, 100% - 40px);
+  overflow: auto;
+}
+.account-dialog[open] > * { flex-shrink: 0; }
+.accounts-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.accounts-list {
+  display: grid;
+  gap: 10px;
+}
+.account-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--shape-lg-inc);
+  background: var(--sys-surface-container);
+}
+.account-card.is-default,
+.account-card.is-client.is-active {
+  background: var(--sys-secondary-container);
+  color: var(--sys-on-secondary-container);
+}
+.account-card.is-expired {
+  background: var(--sys-error-container);
+  color: var(--sys-on-error-container);
+}
+.account-card-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+.account-card-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.account-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.account-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--sys-primary-container);
+  color: var(--sys-on-primary-container);
+  font-weight: 700;
+}
+.account-avatar.is-sm { width: 32px; height: 32px; font-size: 13px; }
+.account-avatar.is-lg { width: 44px; height: 44px; font-size: 16px; }
+.account-avatar.is-sm svg { width: 16px; height: 16px; }
+.account-avatar.is-lg svg { width: 20px; height: 20px; }
+.account-status,
+.account-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: var(--shape-full);
+  font-size: 11.5px;
+  font-weight: 700;
+  background: var(--sys-surface-container-highest);
+  color: var(--sys-on-surface-variant);
+}
+.account-status.is-valid {
+  background: var(--sys-primary-container);
+  color: var(--sys-on-primary-container);
+}
+.account-status.is-expired {
+  background: var(--sys-error);
+  color: var(--sys-on-error);
+}
+.account-status.is-error {
+  background: var(--sys-tertiary-container);
+  color: var(--sys-on-tertiary-container);
+}
+.account-tag.is-default {
+  background: var(--sys-primary);
+  color: var(--sys-on-primary);
+}
+.account-status-msg {
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.92;
+}
+.account-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.account-security-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: var(--shape-lg);
+  background: var(--sys-surface-container);
+}
+.account-login-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 18px;
+  border-radius: var(--shape-lg-inc);
+  background: var(--sys-primary-container);
+  color: var(--sys-on-primary-container);
+}
+.account-login-box .item-desc { color: inherit; opacity: 0.88; }
+.account-manual-details {
+  border-radius: var(--shape-lg-inc);
+  background: var(--sys-surface-container);
+  padding: 14px 16px;
+}
+.account-manual-details summary {
+  cursor: pointer;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--sys-on-surface);
+}
+.account-form {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+.account-form label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--sys-on-surface-variant);
+}
+.account-form-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.account-form-row > div {
+  display: grid;
+  gap: 6px;
+}
+.account-form-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 4px;
+}
+@media (max-width: 640px) {
+  .account-form-row { grid-template-columns: minmax(0, 1fr); }
+  .hero-actions { justify-content: flex-start; }
 }
 
 /* M3E Contrasting Shape Metric Tiles */

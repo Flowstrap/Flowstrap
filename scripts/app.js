@@ -2,6 +2,7 @@ import "./release-guard.js";
 import { version as appVersion } from '../package.json';
 import './components.js';
 import { createModCatalog } from './mod-catalog.js';
+import { createAccountsManager } from './accounts.js';
 import { bindLinker } from './linker.js';
 import { createOverlaySettings, overlayDefaults } from './overlay-settings.js';
 import { bindChoice } from './overlay-controls.js';
@@ -212,6 +213,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
         if (!backend) return;
         applyBackendSnapshot(backend);
         catalog.startup();
+        void accounts.load({ preserveSelection: false });
         try { localStorage.removeItem('flowstrap_config_v1'); } catch (_) {}
         markDirty(false);
         const link = backend.capabilities?.protocolLaunch;
@@ -228,6 +230,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
       await overlay.events();
       await listen('flowstrap:storage-progress', event => storage.progress(event.payload));
       await listen('flowstrap:mod-progress', event => catalog.progress(event.payload));
+      await listen('flowstrap:accounts-changed', () => { void accounts.refreshFromBackend(); });
       await listen('flowstrap:launch-progress', event => setLaunchProgress(event.payload || {}));
       await listen('flowstrap:client-state', event => {
         const before = selectedInstallation();
@@ -1505,7 +1508,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     await opening;
     if (cancelRequested) return finishLaunch({ mode, error: '启动流程已取消' });
     if (handlers.onLaunch) launchReady = true;
-    await runOperation('launch', { mode, config, ...extra });
+    const accountId = mode === 'studio' ? undefined : (accounts.getLaunchAccountId() || undefined);
+    await runOperation('launch', { mode, config, ...(accountId ? { accountId } : {}), ...extra });
     if (handlers.onLaunch && launching) finishLaunch({ mode, started: true });
   }
 
@@ -1806,7 +1810,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
   function bindEvents() {
     bindWindowChrome();
     overlay.bind();
-    void bindLinker(isTauri);
+    linkerReady = bindLinker(isTauri, { getLaunchAccounts: () => accounts.getAccounts() });
     document.querySelectorAll('#desktopNav .rail-item, #mobileNav .mobile-btn').forEach(btn => {
       btn.addEventListener('click', () => switchPage(btn.dataset.page));
     });
@@ -2371,6 +2375,18 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     toast: showSnackbar
   };
 
+  let linkerReady = null;
+  const accounts = createAccountsManager({
+    call: tauri.call.bind(tauri),
+    isTauri,
+    showSnackbar,
+    confirmAction,
+    escapeHTML,
+    svgIcon,
+    onChange: () => {
+      if (linkerReady) void linkerReady.then(api => api?.refreshAccounts?.());
+    }
+  });
   const catalog = createModCatalog({
     getState: () => state, call: tauri.call.bind(tauri), isTauri, mergeMods,
     renderMods, markDirty, showSnackbar, escapeHTML, svgIcon, selectSegment

@@ -114,6 +114,18 @@
                 </div>
 
                 <div class="hero-actions">
+                  <m3e-button variant="tonal" class="hero-account-btn" id="heroAccountBtn" aria-label="切换或管理启动账号">
+                    <m3e-menu-trigger for="heroAccountMenu" class="hero-account-trigger">
+                      <span class="account-avatar is-sm is-fallback" aria-hidden="true"><span class="ico sm" data-ico="user"></span></span>
+                      <span class="hero-account-copy">
+                        <span class="hero-account-caption">启动账号</span>
+                        <span class="hero-account-name">客户端当前登录</span>
+                      </span>
+                      <span class="ico sm" data-ico="chevronDown" aria-hidden="true"></span>
+                    </m3e-menu-trigger>
+                  </m3e-button>
+                  <m3e-menu id="heroAccountMenu" position-x="before" position-y="below"></m3e-menu>
+
                   <m3e-split-button variant="filled" size="large" id="heroSplitBtn">
                     <m3e-button slot="leading-button" id="heroLaunchBtn">
                       <span class="ico sm" slot="icon" data-ico="play"></span>
@@ -435,7 +447,19 @@
                       </div>
                       <input class="m3-input mono" id="rbRoom" type="text" inputmode="numeric" maxlength="16" placeholder="直播间号" autocomplete="off" />
                     </div>
-                    <div class="m3e-list-item">
+                    <div class="m3e-list-item" id="rbLinkedAccountRow">
+                      <div class="item-copy">
+                        <div class="item-title">监测账号来源</div>
+                        <div class="item-desc" id="rbLinkedAccountHint">默认使用 RB-Linker 独立凭据；也可选择监测主页保存的某个启动账号。</div>
+                      </div>
+                      <m3e-form-field class="m3-select-field" variant="outlined" hide-subscript="always" style="min-width: 240px;">
+                        <m3e-select class="m3-select" panel-class="m3-select-panel" id="rbLinkedAccount" aria-label="RB-Linker 监测账号来源">
+                          <span slot="arrow" class="ico sm" data-ico="chevronDown" aria-hidden="true"></span>
+                          <m3e-option value="__independent__" selected>使用 RB-Linker 独立凭据（推荐）</m3e-option>
+                        </m3e-select>
+                      </m3e-form-field>
+                    </div>
+                    <div class="m3e-list-item" id="rbAccountRow">
                       <div class="item-copy">
                         <label class="item-title" for="rbAccount">Roblox 登录凭据</label>
                         <div class="item-desc" id="rbAccountHelp">仅限自己的账号。凭据使用 Windows 账户加密保存，不会回显或写入启动器配置。</div>
@@ -1374,6 +1398,95 @@
         <div class="launch-log" id="launchLogBox" tabindex="0" role="region" aria-label="启动日志" hidden></div>
       </div>
     </section>
+
+    <dialog class="modal-dialog account-dialog" id="accountsDialog" closedby="any" aria-labelledby="accountsDialogTitle">
+      <form class="modal-heading" method="dialog">
+        <h1 id="accountsDialogTitle">启动账号</h1>
+        <m3e-icon-button type="submit" variant="standard" aria-label="关闭" autofocus><span class="ico" data-ico="close"></span></m3e-icon-button>
+      </form>
+      <div class="accounts-toolbar">
+        <span class="item-desc" id="accountsCount" role="status"></span>
+        <div class="heading-actions">
+          <m3e-button variant="tonal" id="accountsRefreshAllBtn"><span class="ico sm" slot="icon" data-ico="refresh"></span>刷新状态</m3e-button>
+          <m3e-button variant="filled" id="accountsOpenAddBtn"><span class="ico sm" slot="icon" data-ico="plus"></span>添加账号</m3e-button>
+        </div>
+      </div>
+      <div class="account-card is-client" id="accountsClientSessionCard">
+        <div class="account-card-main">
+          <span class="account-avatar is-lg is-fallback" aria-hidden="true"><span class="ico" data-ico="user"></span></span>
+          <div class="account-card-copy">
+            <div class="account-title-row"><strong class="item-title">使用客户端当前登录</strong></div>
+            <div class="item-desc">不注入账号票据，直接沿用 Roblox Player 本机登录会话。</div>
+          </div>
+        </div>
+        <div class="account-card-actions">
+          <m3e-button variant="tonal" data-use-client="1">默认启用中</m3e-button>
+        </div>
+      </div>
+      <div class="accounts-list" id="accountsList"></div>
+      <div class="item-desc account-security-note">
+        <span class="ico sm" data-ico="shieldCheck" aria-hidden="true"></span>
+        <span>凭据仅用当前 Windows 账户 DPAPI 加密保存在本机，不会写入 config.json、配置备份或日志。</span>
+      </div>
+    </dialog>
+
+    <dialog class="modal-dialog account-dialog" id="addAccountDialog" closedby="any" aria-labelledby="addAccountTitle">
+      <form class="modal-heading" method="dialog">
+        <h1 id="addAccountTitle">添加启动账号</h1>
+        <m3e-icon-button type="submit" variant="standard" aria-label="关闭"><span class="ico" data-ico="close"></span></m3e-icon-button>
+      </form>
+      <div class="account-login-box">
+        <div class="item-copy">
+          <div class="item-title">使用 Roblox 官方页面登录（推荐）</div>
+          <div class="item-desc">打开独立登录窗口，自行完成账号密码、双重验证或人机校验；成功后自动加密保存并清理临时 Cookie。</div>
+        </div>
+        <m3e-button variant="filled" id="openOfficialLoginBtn" autofocus>
+          <span class="ico sm" slot="icon" data-ico="globe"></span>
+          打开官方登录窗口
+        </m3e-button>
+      </div>
+      <details class="account-manual-details" id="addAccountManual">
+        <summary>高级：手动粘贴 .ROBLOSECURITY 凭据</summary>
+        <form id="addAccountForm" class="account-form">
+          <label for="addAccountCookie">.ROBLOSECURITY 凭据</label>
+          <input class="m3-input mono" id="addAccountCookie" type="password" autocomplete="off" spellcheck="false" maxlength="8192" placeholder="仅粘贴 Cookie 值，提交后立即清空" />
+          <div class="account-form-row">
+            <div>
+              <label for="addAccountNote">备注（可选）</label>
+              <input class="m3-input" id="addAccountNote" type="text" maxlength="40" placeholder="例如 主号 / 小号" />
+            </div>
+            <div>
+              <label for="addAccountGroup">分组（可选）</label>
+              <input class="m3-input" id="addAccountGroup" type="text" maxlength="24" placeholder="例如 日常 / 测试" />
+            </div>
+          </div>
+          <div class="account-form-switch">
+            <span class="item-desc">设为默认启动账号</span>
+            <m3e-switch id="addAccountSetDefault" icons="selected"></m3e-switch>
+          </div>
+          <div class="modal-actions">
+            <m3e-button type="submit" variant="tonal" id="addAccountSubmitBtn">验证并保存</m3e-button>
+          </div>
+        </form>
+      </details>
+      <div class="item-desc" id="addAccountHint" role="status">凭据仅用当前 Windows 账户 DPAPI 加密保存在本机，不会写入 config.json 或配置备份。</div>
+    </dialog>
+
+    <dialog class="modal-dialog account-dialog" id="editAccountDialog" closedby="any" aria-labelledby="editAccountTitle">
+      <form class="modal-heading" method="dialog">
+        <h1 id="editAccountTitle">编辑账号</h1>
+        <m3e-icon-button type="submit" variant="standard" aria-label="关闭"><span class="ico" data-ico="close"></span></m3e-icon-button>
+      </form>
+      <form id="editAccountForm" class="account-form">
+        <label for="editAccountNote">备注</label>
+        <input class="m3-input" id="editAccountNote" type="text" maxlength="40" placeholder="例如 主号 / 小号" autofocus />
+        <label for="editAccountGroup">分组</label>
+        <input class="m3-input" id="editAccountGroup" type="text" maxlength="24" placeholder="例如 日常 / 测试" />
+        <div class="modal-actions">
+          <m3e-button type="submit" variant="filled">保存</m3e-button>
+        </div>
+      </form>
+    </dialog>
 
     <dialog class="modal-dialog mod-dialog" id="modDetails" closedby="any" aria-labelledby="modDetailTitle">
       <form class="modal-heading" method="dialog">

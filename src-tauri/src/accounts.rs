@@ -1,0 +1,1032 @@
+//! Multi-account DPAPI credential vault, profile verification, avatar proxy,
+//! and ephemeral launch ticket issuance. Raw `.ROBLOSECURITY` cookies and
+//! authentication tickets never leave Rust or appear in logs/config/backups.
+
+mod login;
+
+use base64::{engine::general_purpose::STANDARD, Engine};
+use chrono::Utc;
+use rb_linker::vault;
+use reqwest::{
+    blocking::Client,
+    header::{ACCEPT, CONTENT_LENGTH, COOKIE, ORIGIN, REFERER},
+    redirect::Policy,
+    StatusCode, Url,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{HashMap, VecDeque},
+    io::Read,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Mutex,
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tauri::{AppHandle, Emitter, Manager};
+
+const MAX_ACCOUNTS: usize = 20;
+const MAX_COOKIE_LEN: usize = 8192;
+const MAX_NOTE_CHARS: usize = 40;
+const MAX_GROUP_CHARS: usize = 24;
+const MAX_AVATAR_BYTES: u64 = 192 * 1024;
+const MAX_AVATAR_CACHE: usize = 32;
+const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36";
+
+static TRACKER_SEQ: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum AccountStatus {
+    Valid,
+    Expired,
+    Error,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountSummary {
+    pub id: String,
+    pub user_id: u64,
+    pub username: String,
+    pub display_name: String,
+    pub note: String,
+    pub group: String,
+    pub status: AccountStatus,
+    pub status_message: String,
+    pub avatar: Option<String>,
+    pub last_verified_at: Option<String>,
+    pub last_used_at: Option<String>,
+    pub is_default: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct StoredAccount {
+    id: String,
+    user_id: u64,
+    username: String,
+    display_name: String,
+    note: String,
+    group: String,
+    cookie: String,
+    status: AccountStatus,
+    status_message: String,
+    last_verified_at: Option<String>,
+    last_used_at: Option<String>,
+}
+
+impl StoredAccount {
+    fn summary(&self, default_id: Option<&str>, avatar: Option<String>) -> AccountSummary {
+        AccountSummary {
+            id: self.id.clone(),
+            user_id: self.user_id,
+            username: self.username.clone(),
+            display_name: self.display_name.clone(),
+            note: self.note.clone(),
+            group: self.group.clone(),
+            status: self.status,
+            status_message: self.status_message.clone(),
+            avatar,
+            last_verified_at: self.last_verified_at.clone(),
+            last_used_at: self.last_used_at.clone(),
+            is_default: default_id == Some(self.id.as_str()),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct AccountVault {
+    version: u32,
+    default_id: Option<String>,
+    accounts: Vec<StoredAccount>,
+}
+
+impl Default for AccountVault {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            default_id: None,
+            accounts: Vec::new(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct AvatarCache {
+    map: HashMap<u64, String>,
+    order: VecDeque<u64>,
+}
+
+impl AvatarCache {
+    fn get(&self, user_id: u64) -> Option<String> {
+        self.map.get(&user_id).cloned()
+    }
+
+    fn insert(&mut self, user_id: u64, data_url: String) {
+        if !self.map.contains_key(&user_id) {
+            if self.order.len() >= MAX_AVATAR_CACHE {
+                if let Some(old) = self.order.pop_front() {
+                    self.map.remove(&old);
+                }
+            }
+            self.order.push_back(user_id);
+        }
+        self.map.insert(user_id, data_url);
+    }
+
+    fn remove(&mut self, user_id: u64) {
+        self.map.remove(&user_id);
+        self.order.retain(|id| *id != user_id);
+    }
+}
+
+#[derive(Default)]
+pub struct Accounts {
+    vault_lock: Mutex<()>,
+    avatars: Mutex<AvatarCache>,
+    pub(crate) login_busy: AtomicBool,
+}
+
+#[derive(Debug, Clone)]
+struct VerifiedProfile {
+    user_id: u64,
+    username: String,
+    display_name: String,
+}
+
+#[derive(Debug)]
+enum VerifyError {
+    Expired(&'static str),
+    Transient(String),
+}
+
+fn accounts_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map(|d| d.join("accounts"))
+        .map_err(|_| "无法定位账号存储目录")?;
+    crate::guard_path(&dir.join("vault.dat"))?;
+    Ok(dir)
+}
+
+fn vault_path(dir: &Path) -> PathBuf {
+    dir.join("vault.dat")
+}
+
+fn load_vault(path: &Path) -> Result<AccountVault, String> {
+    vault::read(path)
+        .map(Option::unwrap_or_default)
+        .map_err(|_| "无法解密启动账号仓库，请使用保存时的 Windows 账户。原文件未被覆盖。".into())
+}
+
+fn save_vault(path: &Path, data: &AccountVault) -> Result<(), String> {
+    vault::write(path, data).map_err(|_| "无法加密保存启动账号仓库".into())
+}
+
+fn account_id_for_user(user_id: u64) -> String {
+    let digest = Sha256::digest(format!("flowstrap-account:{user_id}").as_bytes());
+    let hex: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    format!("acc-{hex}")
+}
+
+fn sanitize_label(raw: &str, max_chars: usize) -> String {
+    raw.trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(max_chars)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+pub(crate) fn validate_cookie(raw: &str) -> Result<String, String> {
+    let value = raw.trim();
+    let value = value.strip_prefix(".ROBLOSECURITY=").unwrap_or(value);
+    if value.is_empty()
+        || value.len() > MAX_COOKIE_LEN
+        || value.bytes().any(|b| !b.is_ascii_graphic() || b == b';')
+    {
+        return Err("Roblox 凭据格式不正确，请仅粘贴 .ROBLOSECURITY 的值".into());
+    }
+    Ok(value.to_string())
+}
+
+fn validate_ticket(raw: &str) -> Result<String, String> {
+    let value = raw.trim();
+    if value.is_empty()
+        || value.len() > 4096
+        || value
+            .bytes()
+            .any(|b| !b.is_ascii_graphic() || matches!(b, b'"' | b'+' | b' '))
+    {
+        return Err("无法读取有效的 Roblox 启动票据".into());
+    }
+    Ok(value.to_string())
+}
+
+fn build_http_client(timeout_secs: u64) -> Result<Client, String> {
+    Client::builder()
+        .https_only(true)
+        .user_agent(USER_AGENT)
+        .redirect(Policy::none())
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(timeout_secs))
+        .build()
+        .map_err(|_| "初始化 Roblox 网络客户端失败".into())
+}
+
+fn verify_cookie(cookie: &str) -> Result<VerifiedProfile, VerifyError> {
+    let client = build_http_client(12).map_err(VerifyError::Transient)?;
+    let resp = client
+        .get("https://users.roblox.com/v1/users/authenticated")
+        .header(COOKIE, format!(".ROBLOSECURITY={cookie}"))
+        .header(ACCEPT, "application/json")
+        .send()
+        .map_err(|_| VerifyError::Transient("连接 Roblox 验证接口失败，请检查网络或代理".into()))?;
+    let status = resp.status();
+    if status == StatusCode::UNAUTHORIZED {
+        return Err(VerifyError::Expired("登录已失效，请重新登录或更新凭据"));
+    }
+    if !status.is_success() {
+        return Err(VerifyError::Transient(format!(
+            "Roblox 验证接口返回 HTTP {status}"
+        )));
+    }
+    let body: Value = resp
+        .json()
+        .map_err(|_| VerifyError::Transient("无法解析 Roblox 账号资料".into()))?;
+    let user_id = body["id"]
+        .as_u64()
+        .filter(|&id| id > 0)
+        .ok_or_else(|| VerifyError::Transient("Roblox 返回的用户 ID 无效".into()))?;
+    let username = body["name"]
+        .as_str()
+        .map(|s| sanitize_label(s, 64))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| user_id.to_string());
+    let display_name = body["displayName"]
+        .as_str()
+        .map(|s| sanitize_label(s, 64))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| username.clone());
+    Ok(VerifiedProfile {
+        user_id,
+        username,
+        display_name,
+    })
+}
+
+fn parse_avatar_url(payload: &Value, user_id: u64) -> Option<String> {
+    let item = payload["data"]
+        .as_array()?
+        .iter()
+        .find(|entry| entry["targetId"].as_u64() == Some(user_id))?;
+    if item["state"].as_str() != Some("Completed") {
+        return None;
+    }
+    let raw = item["imageUrl"].as_str()?;
+    let url = Url::parse(raw).ok()?;
+    let host = url.host_str()?.trim_end_matches('.').to_ascii_lowercase();
+    if url.scheme() != "https"
+        || !host.ends_with(".rbxcdn.com")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || url.as_str().len() > 256
+    {
+        return None;
+    }
+    Some(url.to_string())
+}
+
+fn encode_png_data_url(bytes: &[u8]) -> Option<String> {
+    if bytes.is_empty()
+        || bytes.len() as u64 > MAX_AVATAR_BYTES
+        || !bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+    {
+        return None;
+    }
+    Some(format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
+}
+
+fn fetch_avatar_data_url(user_id: u64) -> Option<String> {
+    let client = build_http_client(10).ok()?;
+    let api = format!(
+        "https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds={user_id}&size=150x150&format=Png&isCircular=false"
+    );
+    let payload: Value = client
+        .get(api)
+        .header(ACCEPT, "application/json")
+        .send()
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .json()
+        .ok()?;
+    let img_url = parse_avatar_url(&payload, user_id)?;
+    let resp = client.get(img_url).send().ok()?.error_for_status().ok()?;
+    if resp.content_length().is_some_and(|n| n > MAX_AVATAR_BYTES) {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    resp.take(MAX_AVATAR_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    encode_png_data_url(&bytes)
+}
+
+fn upsert_account(
+    vault: &mut AccountVault,
+    profile: VerifiedProfile,
+    cookie: String,
+    note: Option<&str>,
+    group: Option<&str>,
+    set_default: bool,
+    now_iso: String,
+) -> Result<StoredAccount, String> {
+    let clean_note = note.map(|s| sanitize_label(s, MAX_NOTE_CHARS));
+    let clean_group = group.map(|s| sanitize_label(s, MAX_GROUP_CHARS));
+
+    if let Some(existing) = vault
+        .accounts
+        .iter_mut()
+        .find(|acc| acc.user_id == profile.user_id)
+    {
+        existing.username = profile.username;
+        existing.display_name = profile.display_name;
+        existing.cookie = cookie;
+        existing.status = AccountStatus::Valid;
+        existing.status_message.clear();
+        existing.last_verified_at = Some(now_iso);
+        if let Some(n) = clean_note.filter(|s| !s.is_empty()) {
+            existing.note = n;
+        }
+        if let Some(g) = clean_group.filter(|s| !s.is_empty()) {
+            existing.group = g;
+        }
+        let id = existing.id.clone();
+        let snapshot = existing.clone();
+        if set_default {
+            vault.default_id = Some(id);
+        }
+        return Ok(snapshot);
+    }
+
+    if vault.accounts.len() >= MAX_ACCOUNTS {
+        return Err(format!("最多只能保存 {MAX_ACCOUNTS} 个启动账号"));
+    }
+    let id = account_id_for_user(profile.user_id);
+    let stored = StoredAccount {
+        id: id.clone(),
+        user_id: profile.user_id,
+        username: profile.username,
+        display_name: profile.display_name,
+        note: clean_note.unwrap_or_default(),
+        group: clean_group.unwrap_or_default(),
+        cookie,
+        status: AccountStatus::Valid,
+        status_message: String::new(),
+        last_verified_at: Some(now_iso),
+        last_used_at: None,
+    };
+    vault.accounts.push(stored.clone());
+    if set_default || vault.default_id.is_none() {
+        vault.default_id = Some(id);
+    }
+    Ok(stored)
+}
+
+fn summarize_vault(app: &AppHandle, vault: &AccountVault) -> Vec<AccountSummary> {
+    let state = app.state::<Accounts>();
+    let cache = crate::lock(&state.avatars);
+    let default_id = vault.default_id.as_deref();
+    vault
+        .accounts
+        .iter()
+        .map(|acc| acc.summary(default_id, cache.get(acc.user_id)))
+        .collect()
+}
+
+fn notify_changed(app: &AppHandle) {
+    let _ = app.emit_to("main", "flowstrap:accounts-changed", ());
+}
+
+pub(crate) fn has_account(app: &AppHandle, id: &str) -> Result<bool, String> {
+    let state = app.state::<Accounts>();
+    let _guard = crate::lock(&state.vault_lock);
+    let path = vault_path(&accounts_dir(app)?);
+    let vault = load_vault(&path)?;
+    Ok(vault.accounts.iter().any(|acc| acc.id == id))
+}
+
+pub(crate) fn get_cookie(app: &AppHandle, id: &str) -> Result<String, String> {
+    let state = app.state::<Accounts>();
+    let _guard = crate::lock(&state.vault_lock);
+    let path = vault_path(&accounts_dir(app)?);
+    let vault = load_vault(&path)?;
+    let acc = vault
+        .accounts
+        .iter()
+        .find(|acc| acc.id == id)
+        .ok_or("所选的关联启动账号已不存在，请重新配置")?;
+    if acc.cookie.is_empty() {
+        return Err("关联启动账号缺少凭据，请重新登录".into());
+    }
+    Ok(acc.cookie.clone())
+}
+
+pub(crate) fn save_cookie_and_notify(
+    app: &AppHandle,
+    raw_cookie: String,
+    note: Option<String>,
+    group: Option<String>,
+    set_default: bool,
+) -> Result<AccountSummary, String> {
+    let cookie = validate_cookie(&raw_cookie)?;
+    let profile = match verify_cookie(&cookie) {
+        Ok(profile) => profile,
+        Err(VerifyError::Expired(msg)) => return Err(msg.into()),
+        Err(VerifyError::Transient(msg)) => return Err(msg),
+    };
+    let avatar = fetch_avatar_data_url(profile.user_id);
+    let now_iso = Utc::now().to_rfc3339();
+    let state = app.state::<Accounts>();
+    let summary = {
+        let _guard = crate::lock(&state.vault_lock);
+        let path = vault_path(&accounts_dir(app)?);
+        let mut vault = load_vault(&path)?;
+        let stored = upsert_account(
+            &mut vault,
+            profile,
+            cookie,
+            note.as_deref(),
+            group.as_deref(),
+            set_default,
+            now_iso,
+        )?;
+        save_vault(&path, &vault)?;
+        stored.summary(vault.default_id.as_deref(), avatar.clone())
+    };
+    if let Some(data_url) = avatar {
+        crate::lock(&state.avatars).insert(summary.user_id, data_url);
+    }
+    notify_changed(app);
+    Ok(summary)
+}
+
+fn percent_encode(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() * 2);
+    for b in raw.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn is_valid_place_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.bytes().all(|b| b.is_ascii_digit())
+        && value.parse::<u64>().is_ok_and(|n| n > 0 && n.to_string() == value)
+}
+
+fn is_valid_uuid(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        })
+}
+
+fn parse_rejoin_uri(raw: &str) -> Result<(String, Option<String>), String> {
+    let query = raw
+        .split_once('?')
+        .map(|(_, q)| q)
+        .ok_or("重连链接缺少参数")?;
+    let mut place_id = None;
+    let mut job_id = None;
+    for pair in query.split('&') {
+        let Some((k, v)) = pair.split_once('=') else {
+            continue;
+        };
+        if k.eq_ignore_ascii_case("placeid") {
+            if !is_valid_place_id(v) {
+                return Err("重连链接的 Place ID 无效".into());
+            }
+            place_id = Some(v.to_string());
+        } else if k.eq_ignore_ascii_case("gameinstanceid") {
+            if !is_valid_uuid(v) {
+                return Err("重连链接的房间 ID 无效".into());
+            }
+            job_id = Some(v.to_string());
+        }
+    }
+    let place = place_id.ok_or("重连链接缺少 Place ID")?;
+    Ok((place, job_id))
+}
+
+fn build_launch_uri(
+    ticket: &str,
+    place_id: Option<&str>,
+    rejoin_uri: Option<&str>,
+    channel: &str,
+    now_ms: u128,
+    tracker_id: u64,
+) -> Result<String, String> {
+    let clean_ticket = validate_ticket(ticket)?;
+    let clean_channel: String = channel
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .take(32)
+        .collect();
+    let chan = if clean_channel.is_empty() {
+        "LIVE"
+    } else {
+        clean_channel.as_str()
+    };
+
+    if let Some(uri) = rejoin_uri {
+        let (place, job) = parse_rejoin_uri(uri)?;
+        let launcher_url = match job {
+            Some(job_id) => format!(
+                "https://www.roblox.com/Game/PlaceLauncher.ashx?request=RequestGameJob&browserTrackerId={tracker_id}&placeId={place}&gameId={job_id}&isPlayTogetherGame=false"
+            ),
+            None => format!(
+                "https://www.roblox.com/Game/PlaceLauncher.ashx?request=RequestGame&browserTrackerId={tracker_id}&placeId={place}&isPlayTogetherGame=false"
+            ),
+        };
+        return Ok(format!(
+            "roblox-player:1+launchmode:play+gameinfo:{clean_ticket}+launchtime:{now_ms}+placelauncherurl:{}+browsertrackerid:{tracker_id}+robloxLocale:zh_cn+gameLocale:zh_cn+channel:{chan}+LaunchExp:InApp",
+            percent_encode(&launcher_url)
+        ));
+    }
+
+    if let Some(place) = place_id.filter(|s| !s.is_empty()) {
+        if !is_valid_place_id(place) {
+            return Err("Place ID 无效".into());
+        }
+        let launcher_url = format!(
+            "https://www.roblox.com/Game/PlaceLauncher.ashx?request=RequestGame&browserTrackerId={tracker_id}&placeId={place}&isPlayTogetherGame=false"
+        );
+        return Ok(format!(
+            "roblox-player:1+launchmode:play+gameinfo:{clean_ticket}+launchtime:{now_ms}+placelauncherurl:{}+browsertrackerid:{tracker_id}+robloxLocale:zh_cn+gameLocale:zh_cn+channel:{chan}+LaunchExp:InApp",
+            percent_encode(&launcher_url)
+        ));
+    }
+
+    Ok(format!(
+        "roblox-player:1+launchmode:app+gameinfo:{clean_ticket}+launchtime:{now_ms}+browsertrackerid:{tracker_id}+robloxLocale:zh_cn+gameLocale:zh_cn+channel:{chan}+LaunchExp:InApp"
+    ))
+}
+
+fn fetch_auth_ticket(cookie: &str) -> Result<String, VerifyError> {
+    let client = build_http_client(12).map_err(VerifyError::Transient)?;
+    let mut csrf: Option<String> = None;
+    for attempt in 0..2 {
+        let mut req = client
+            .post("https://auth.roblox.com/v1/authentication-ticket")
+            .header(COOKIE, format!(".ROBLOSECURITY={cookie}"))
+            .header(REFERER, "https://www.roblox.com/")
+            .header(ORIGIN, "https://www.roblox.com")
+            .header(CONTENT_LENGTH, "0")
+            .header(ACCEPT, "application/json");
+        if let Some(ref token) = csrf {
+            req = req.header("x-csrf-token", token);
+        }
+        let resp = req.send().map_err(|_| {
+            VerifyError::Transient("连接 Roblox 票据接口失败，请检查网络或代理".into())
+        })?;
+        let status = resp.status();
+        let next_csrf = resp
+            .headers()
+            .get("x-csrf-token")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        if status == StatusCode::UNAUTHORIZED {
+            return Err(VerifyError::Expired("账号登录已失效，请重新登录或更新凭据"));
+        }
+        if status == StatusCode::FORBIDDEN && attempt == 0 {
+            if let Some(token) = next_csrf {
+                csrf = Some(token);
+                continue;
+            }
+        }
+        if !status.is_success() {
+            return Err(VerifyError::Transient(format!(
+                "获取启动票据失败：HTTP {status}"
+            )));
+        }
+        let ticket = resp
+            .headers()
+            .get("rbx-authentication-ticket")
+            .and_then(|v| v.to_str().ok())
+            .ok_or_else(|| VerifyError::Transient("Roblox 未返回启动票据".into()))?;
+        return validate_ticket(ticket).map_err(VerifyError::Transient);
+    }
+    Err(VerifyError::Transient("获取启动票据失败".into()))
+}
+
+fn mark_expired(app: &AppHandle, account_id: &str, msg: &str) {
+    let state = app.state::<Accounts>();
+    let _guard = crate::lock(&state.vault_lock);
+    let Ok(dir) = accounts_dir(app) else { return };
+    let path = vault_path(&dir);
+    let Ok(mut vault) = load_vault(&path) else {
+        return;
+    };
+    if let Some(acc) = vault.accounts.iter_mut().find(|a| a.id == account_id) {
+        acc.status = AccountStatus::Expired;
+        acc.status_message = msg.to_string();
+        let _ = save_vault(&path, &vault);
+        drop(_guard);
+        notify_changed(app);
+    }
+}
+
+pub(crate) fn issue_launch_uri(
+    app: &AppHandle,
+    account_id: &str,
+    place_id: Option<&str>,
+    rejoin_uri: Option<&str>,
+    channel: &str,
+) -> Result<String, String> {
+    let cookie = get_cookie(app, account_id)?;
+    let ticket = match fetch_auth_ticket(&cookie) {
+        Ok(ticket) => ticket,
+        Err(VerifyError::Expired(msg)) => {
+            mark_expired(app, account_id, msg);
+            return Err(msg.into());
+        }
+        Err(VerifyError::Transient(msg)) => return Err(msg),
+    };
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let seq = TRACKER_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tracker_id = ((now_ms as u64) % 900_000_000_000) + 100_000_000_000 + seq;
+    let uri = build_launch_uri(&ticket, place_id, rejoin_uri, channel, now_ms, tracker_id)?;
+
+    // Record last_used_at without failing the launch if writing metadata fails.
+    let state = app.state::<Accounts>();
+    if let Ok(_guard) = state.vault_lock.lock() {
+        if let Ok(dir) = accounts_dir(app) {
+            let path = vault_path(&dir);
+            if let Ok(mut vault) = load_vault(&path) {
+                if let Some(acc) = vault.accounts.iter_mut().find(|a| a.id == account_id) {
+                    acc.last_used_at = Some(Utc::now().to_rfc3339());
+                    acc.status = AccountStatus::Valid;
+                    acc.status_message.clear();
+                    let _ = save_vault(&path, &vault);
+                }
+            }
+        }
+    }
+    notify_changed(app);
+    Ok(uri)
+}
+
+#[tauri::command]
+pub async fn accounts_list(app: AppHandle) -> Result<Vec<AccountSummary>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Accounts>();
+        let _guard = crate::lock(&state.vault_lock);
+        let path = vault_path(&accounts_dir(&app)?);
+        let vault = load_vault(&path)?;
+        Ok(summarize_vault(&app, &vault))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn accounts_add_cookie(
+    app: AppHandle,
+    cookie: String,
+    note: Option<String>,
+    group: Option<String>,
+    set_default: bool,
+) -> Result<AccountSummary, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        save_cookie_and_notify(&app, cookie, note, group, set_default)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn accounts_update_meta(
+    app: AppHandle,
+    id: String,
+    note: String,
+    group: String,
+) -> Result<AccountSummary, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Accounts>();
+        let summary = {
+            let _guard = crate::lock(&state.vault_lock);
+            let path = vault_path(&accounts_dir(&app)?);
+            let mut vault = load_vault(&path)?;
+            let default_id = vault.default_id.clone();
+            let acc = vault
+                .accounts
+                .iter_mut()
+                .find(|a| a.id == id)
+                .ok_or("未找到该启动账号")?;
+            acc.note = sanitize_label(&note, MAX_NOTE_CHARS);
+            acc.group = sanitize_label(&group, MAX_GROUP_CHARS);
+            let avatar = crate::lock(&state.avatars).get(acc.user_id);
+            let summary = acc.summary(default_id.as_deref(), avatar);
+            save_vault(&path, &vault)?;
+            summary
+        };
+        notify_changed(&app);
+        Ok(summary)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn accounts_set_default(
+    app: AppHandle,
+    id: Option<String>,
+) -> Result<Vec<AccountSummary>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Accounts>();
+        let list = {
+            let _guard = crate::lock(&state.vault_lock);
+            let path = vault_path(&accounts_dir(&app)?);
+            let mut vault = load_vault(&path)?;
+            match id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(target) => {
+                    if !vault.accounts.iter().any(|a| a.id == target) {
+                        return Err("未找到该启动账号".into());
+                    }
+                    vault.default_id = Some(target.to_string());
+                }
+                None => vault.default_id = None,
+            }
+            save_vault(&path, &vault)?;
+            summarize_vault(&app, &vault)
+        };
+        notify_changed(&app);
+        Ok(list)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn accounts_refresh(
+    app: AppHandle,
+    id: Option<String>,
+) -> Result<Vec<AccountSummary>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Accounts>();
+        let targets: Vec<(String, u64, String)> = {
+            let _guard = crate::lock(&state.vault_lock);
+            let path = vault_path(&accounts_dir(&app)?);
+            let vault = load_vault(&path)?;
+            let filter = id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+            vault
+                .accounts
+                .iter()
+                .filter(|acc| filter.is_none_or(|f| acc.id == f))
+                .map(|acc| (acc.id.clone(), acc.user_id, acc.cookie.clone()))
+                .collect()
+        };
+        if targets.is_empty() && id.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+            return Err("未找到该启动账号".into());
+        }
+
+        let mut updates = Vec::with_capacity(targets.len());
+        for (acc_id, user_id, cookie) in targets {
+            let verified = verify_cookie(&cookie);
+            let avatar = if verified.is_ok() {
+                fetch_avatar_data_url(user_id)
+            } else {
+                None
+            };
+            updates.push((acc_id, user_id, verified, avatar));
+        }
+
+        let list = {
+            let _guard = crate::lock(&state.vault_lock);
+            let path = vault_path(&accounts_dir(&app)?);
+            let mut vault = load_vault(&path)?;
+            let now_iso = Utc::now().to_rfc3339();
+            for (acc_id, user_id, result, avatar) in updates {
+                if let Some(data_url) = avatar {
+                    crate::lock(&state.avatars).insert(user_id, data_url);
+                }
+                if let Some(acc) = vault.accounts.iter_mut().find(|a| a.id == acc_id) {
+                    match result {
+                        Ok(profile) => {
+                            acc.username = profile.username;
+                            acc.display_name = profile.display_name;
+                            acc.status = AccountStatus::Valid;
+                            acc.status_message.clear();
+                            acc.last_verified_at = Some(now_iso.clone());
+                        }
+                        Err(VerifyError::Expired(msg)) => {
+                            acc.status = AccountStatus::Expired;
+                            acc.status_message = msg.to_string();
+                            acc.last_verified_at = Some(now_iso.clone());
+                        }
+                        Err(VerifyError::Transient(msg)) => {
+                            acc.status = AccountStatus::Error;
+                            acc.status_message = msg;
+                        }
+                    }
+                }
+            }
+            save_vault(&path, &vault)?;
+            summarize_vault(&app, &vault)
+        };
+        notify_changed(&app);
+        Ok(list)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn accounts_remove(app: AppHandle, id: String) -> Result<Vec<AccountSummary>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Accounts>();
+        let list = {
+            let _guard = crate::lock(&state.vault_lock);
+            let path = vault_path(&accounts_dir(&app)?);
+            let mut vault = load_vault(&path)?;
+            let Some(pos) = vault.accounts.iter().position(|a| a.id == id) else {
+                return Err("未找到该启动账号".into());
+            };
+            let removed = vault.accounts.remove(pos);
+            crate::lock(&state.avatars).remove(removed.user_id);
+            if vault.default_id.as_deref() == Some(removed.id.as_str()) {
+                vault.default_id = vault.accounts.first().map(|a| a.id.clone());
+            }
+            save_vault(&path, &vault)?;
+            summarize_vault(&app, &vault)
+        };
+        notify_changed(&app);
+        Ok(list)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn accounts_open_login(app: AppHandle) -> Result<(), String> {
+    login::open_login_window(app)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cookie_validation_strips_prefix_and_rejects_bad_values() {
+        assert_eq!(validate_cookie("abc_123").unwrap(), "abc_123");
+        assert_eq!(
+            validate_cookie("  .ROBLOSECURITY=token.val  ").unwrap(),
+            "token.val"
+        );
+        assert!(validate_cookie("").is_err());
+        assert!(validate_cookie("a; b=c").is_err());
+        assert!(validate_cookie("has space").is_err());
+        assert!(validate_cookie("非ASCII").is_err());
+        assert!(validate_cookie(&"x".repeat(MAX_COOKIE_LEN + 1)).is_err());
+    }
+
+    #[test]
+    fn upsert_dedupes_user_and_preserves_metadata_and_summary_omits_cookie() {
+        let mut vault = AccountVault::default();
+        let profile = VerifiedProfile {
+            user_id: 42,
+            username: "alice".into(),
+            display_name: "Alice".into(),
+        };
+        let first = upsert_account(
+            &mut vault,
+            profile.clone(),
+            "secret-one".into(),
+            Some("主号"),
+            Some("日常"),
+            true,
+            "2026-12-24T00:00:00Z".into(),
+        )
+        .unwrap();
+        assert_eq!(vault.accounts.len(), 1);
+        assert_eq!(vault.default_id.as_deref(), Some(first.id.as_str()));
+
+        let updated = upsert_account(
+            &mut vault,
+            VerifiedProfile {
+                display_name: "Alice New".into(),
+                ..profile
+            },
+            "secret-two".into(),
+            None,
+            None,
+            false,
+            "2026-12-24T01:00:00Z".into(),
+        )
+        .unwrap();
+        assert_eq!(vault.accounts.len(), 1);
+        assert_eq!(updated.note, "主号");
+        assert_eq!(updated.group, "日常");
+        assert_eq!(updated.cookie, "secret-two");
+        assert_eq!(updated.display_name, "Alice New");
+        assert_eq!(vault.default_id.as_deref(), Some(first.id.as_str()));
+
+        let summary_json = serde_json::to_string(&updated.summary(vault.default_id.as_deref(), None)).unwrap();
+        assert!(!summary_json.contains("secret-two"));
+        assert!(!summary_json.contains("cookie"));
+        assert!(summary_json.contains("\"isDefault\":true"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn dpapi_vault_roundtrip_hides_plaintext() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = vault_path(dir.path());
+        let mut vault = AccountVault::default();
+        upsert_account(
+            &mut vault,
+            VerifiedProfile {
+                user_id: 1001,
+                username: "bob".into(),
+                display_name: "Bob".into(),
+            },
+            "test-dpapi-secret-value".into(),
+            Some("小号"),
+            None,
+            true,
+            "2026-12-24T00:00:00Z".into(),
+        )
+        .unwrap();
+        save_vault(&path, &vault).unwrap();
+        let raw = std::fs::read(&path).unwrap();
+        assert!(!String::from_utf8_lossy(&raw).contains("test-dpapi-secret-value"));
+        let loaded = load_vault(&path).unwrap();
+        assert_eq!(loaded.accounts.len(), 1);
+        assert_eq!(loaded.accounts[0].cookie, "test-dpapi-secret-value");
+    }
+
+    #[test]
+    fn sanitize_and_avatar_validation() {
+        assert_eq!(sanitize_label("  abc\0def  ", 4), "abcd");
+        let ok = serde_json::json!({
+            "data": [{
+                "targetId": 7,
+                "state": "Completed",
+                "imageUrl": "https://tr.rbxcdn.com/30DAY-AvatarHeadshot/150/150/AvatarHeadshot/Png/noFilter"
+            }]
+        });
+        assert!(parse_avatar_url(&ok, 7).is_some());
+        let bad_host = serde_json::json!({
+            "data": [{ "targetId": 7, "state": "Completed", "imageUrl": "https://evil.example/a.png" }]
+        });
+        assert!(parse_avatar_url(&bad_host, 7).is_none());
+        let png = b"\x89PNG\r\n\x1a\n1234";
+        assert!(encode_png_data_url(png).unwrap().starts_with("data:image/png;base64,"));
+        assert!(encode_png_data_url(b"<svg></svg>").is_none());
+    }
+
+    #[test]
+    fn launch_uri_formats_home_place_and_rejoin() {
+        let home = build_launch_uri("TICKET_123", None, None, "LIVE", 1000, 2000).unwrap();
+        assert!(home.starts_with("roblox-player:1+launchmode:app+gameinfo:TICKET_123+"));
+        assert!(!home.contains("placelauncherurl"));
+
+        let play = build_launch_uri("TICKET_123", Some("6516141723"), None, "LIVE", 1000, 2000).unwrap();
+        assert!(play.starts_with("roblox-player:1+launchmode:play+gameinfo:TICKET_123+"));
+        assert!(play.contains("RequestGame"));
+        assert!(play.contains("6516141723"));
+
+        let rejoin = build_launch_uri(
+            "TICKET_123",
+            None,
+            Some("roblox://experiences/start?placeId=6516141723&gameInstanceId=11111111-2222-3333-4444-555555555555"),
+            "zlive",
+            1000,
+            2000,
+        )
+        .unwrap();
+        assert!(rejoin.contains("RequestGameJob"));
+        assert!(rejoin.contains("channel:zlive"));
+        assert!(build_launch_uri("bad ticket", None, None, "LIVE", 1000, 2000).is_err());
+        assert!(build_launch_uri("TICKET", Some("not-a-number"), None, "LIVE", 1000, 2000).is_err());
+    }
+}
