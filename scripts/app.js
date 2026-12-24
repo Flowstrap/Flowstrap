@@ -577,13 +577,24 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     const shape = document.getElementById('timeColorShape');
     shape.name = period.shape;
     shape.style.setProperty('--m3e-shape-container-color', palette.hex);
-    shape.style.setProperty('--m3e-shape-size', '60px');
+    shape.style.setProperty('--m3e-shape-size', '44px');
+    document.getElementById('timePeriodStrip').replaceChildren(...TIME_PERIODS.map(item => {
+      const label = document.createElement('span');
+      const active = item.id === period.id;
+      label.classList.toggle('is-active', active);
+      if (active) label.setAttribute('aria-current', 'time');
+      label.style.setProperty('--period-color', active ? palette.hex : item.colors[0][1]);
+      label.textContent = item.name;
+      label.title = item.range;
+      return label;
+    }));
   }
 
   function renderSeedMode(date = new Date()) {
     const timed = state.theme.colorMode === 'time';
     document.getElementById('timePalette').hidden = !timed;
     document.getElementById('seedSwatches').hidden = timed;
+    document.getElementById('activeSeedBar').hidden = timed;
     selectSeedMode(timed ? 'time' : 'fixed');
     if (timed) renderTimePalette(date);
   }
@@ -626,18 +637,22 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     document.getElementById('quickThemeBtn').setAttribute('aria-label', isLight ? '切换到深色' : '切换到浅色');
     document.getElementById('customSeedPicker').value = state.theme.color;
     renderSeedMode();
-    document.getElementById('selThemeVariant').value = state.theme.variant;
+    selectSegment('variantChips', segment => segment.dataset.variant === state.theme.variant);
+    document.querySelector('.ap-tile-motion').classList.toggle('is-enabled', state.theme.expressiveMotion);
     setSwitchState(document.getElementById('swExpressiveMotion'), state.theme.expressiveMotion);
 
     selectSegment('schemeChips', segment => segment.dataset.scheme === state.theme.scheme);
     selectSegment('contrastChips', segment => segment.dataset.contrast === state.contrast);
-    let matchedPreset = false;
+    let matchedPreset = null;
     document.querySelectorAll('#seedSwatches .swatch-tile').forEach(btn => {
       const match = btn.dataset.color.toLowerCase() === state.theme.color.toLowerCase();
-      if (match) matchedPreset = true;
+      if (match) matchedPreset = btn;
       btn.classList.toggle('active', match);
       btn.innerHTML = match ? `<span class="ico sm">${svgIcon('check')}</span>` : '';
     });
+    document.getElementById('activeSeedDot').style.backgroundColor = state.theme.color;
+    document.getElementById('activeSeedName').textContent = matchedPreset?.title || '自定义种子色';
+    document.getElementById('activeSeedHex').textContent = state.theme.color.toUpperCase();
     const pickerWrap = document.querySelector('#seedSwatches .swatch-picker-wrap');
     if (pickerWrap) {
       pickerWrap.classList.toggle('active', !matchedPreset);
@@ -2115,10 +2130,13 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
         applyTheme();
       });
     });
-    document.getElementById('selThemeVariant').addEventListener('change', e => {
-      state.theme.variant = e.target.value;
-      applyTheme();
-      markDirty(true);
+    document.querySelectorAll('#variantChips m3e-button-segment').forEach(btn => {
+      btn.addEventListener('change', () => {
+        if (!btn.checked) return;
+        state.theme.variant = btn.dataset.variant;
+        applyTheme();
+        markDirty(true);
+      });
     });
     document.getElementById('swExpressiveMotion').addEventListener('change', e => {
       state.theme.expressiveMotion = getSwitchState(e.target);

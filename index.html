@@ -929,46 +929,45 @@
 
             <!-- PAGE 6: APPEARANCE -->
             <section class="page-view" id="page-appearance">
-              <div class="two-col">
-                <div class="group-wrap">
-                  <h2 class="group-heading">莫奈动态取色 (Monet)</h2>
-                  <div class="m3e-list">
-                    <div class="m3e-list-item swatch-item">
-                      <div class="item-copy">
-                        <div class="item-title">主题配色</div>
-                        <div class="item-desc">选固定种子色，或跟随本地时间换一枚莫奈种子色</div>
+              <div class="ap-grid">
+                <div class="ap-col">
+                  <div class="ap-card">
+                    <div class="ap-head">
+                      <div>
+                        <h2>主题配色</h2>
+                        <div class="item-desc">莫奈动态取色 · 所有界面与图标联动</div>
                       </div>
                       <m3e-button-group id="seedMode" variant="connected" aria-label="主题配色来源">
                         <m3e-button variant="tonal" toggle value="fixed" selected>固定</m3e-button>
                         <m3e-button variant="tonal" toggle value="time">时段</m3e-button>
                       </m3e-button-group>
-                      <div class="swatch-grid" id="seedSwatches">
-                        <button class="swatch-tile active" data-color="#00AEC9" style="background: #00AEC9;" title="青蓝" type="button"></button>
-                        <button class="swatch-tile" data-color="#6750A4" style="background: #6750A4;" title="莫奈紫" type="button"></button>
-                        <button class="swatch-tile" data-color="#2563EB" style="background: #2563EB;" title="海蓝" type="button"></button>
-                        <button class="swatch-tile" data-color="#15803D" style="background: #15803D;" title="森绿" type="button"></button>
-                        <button class="swatch-tile" data-color="#BE123C" style="background: #BE123C;" title="绯红" type="button"></button>
-                        <button class="swatch-tile" data-color="#D97706" style="background: #D97706;" title="琥珀" type="button"></button>
-                        <button class="swatch-tile" data-color="#0F766E" style="background: #0F766E;" title="松石" type="button"></button>
-                        <button class="swatch-tile" data-color="#7C3AED" style="background: #7C3AED;" title="电紫" type="button"></button>
-                        <label class="swatch-picker-wrap" title="自定义取色">
-                          <input type="color" id="customSeedPicker" value="#00AEC9" aria-label="自定义种子色" />
-                          <span class="ico sm" data-ico="palette"></span>
-                        </label>
-                      </div>
-                      <div class="time-color-panel" id="timePalette" hidden>
-                        <div class="time-color-card">
-                          <span class="time-color-shape-wrap" aria-hidden="true">
-                            <m3e-shape id="timeColorShape" name="flower"></m3e-shape>
-                          </span>
-                          <div class="time-color-copy">
-                            <div class="time-color-line">
-                              <span class="time-color-period" id="timeColorName">上午 · 09:00–11:59</span>
-                              <span class="time-color-clock" id="timeColorClock">10:30</span>
-                            </div>
-                            <div class="item-desc">本次种子色 · <span id="timeColorSeed">晴空蓝</span></div>
-                            <code class="time-color-hex" id="timeColorHex">#397999</code>
-                          </div>
+                    </div>
+                    <div class="swatch-grid" id="seedSwatches">
+                      <button class="swatch-tile active" data-color="#00AEC9" style="background: #00AEC9;" title="青蓝" type="button"></button>
+                      <button class="swatch-tile" data-color="#6750A4" style="background: #6750A4;" title="莫奈紫" type="button"></button>
+                      <button class="swatch-tile" data-color="#2563EB" style="background: #2563EB;" title="海蓝" type="button"></button>
+                      <button class="swatch-tile" data-color="#15803D" style="background: #15803D;" title="森绿" type="button"></button>
+                      <button class="swatch-tile" data-color="#BE123C" style="background: #BE123C;" title="绯红" type="button"></button>
+                      <button class="swatch-tile" data-color="#D97706" style="background: #D97706;" title="琥珀" type="button"></button>
+                      <button class="swatch-tile" data-color="#0F766E" style="background: #0F766E;" title="松石" type="button"></button>
+                      <button class="swatch-tile" data-color="#7C3AED" style="background: #7C3AED;" title="电紫" type="button"></button>
+                      <label class="swatch-picker-wrap" title="自定义取色">
+                        <input type="color" id="customSeedPicker" value="#00AEC9" aria-label="自定义种子色" />
+                        <span class="ico sm" data-ico="palette"></span>
+                      </label>
+                    </div>
+                    <div id="activeSeedBar" class="ap-seed-bar">
+                      <span id="activeSeedDot"></span>
+                      <strong id="activeSeedName"></strong>
+                      <code id="activeSeedHex"></code>
+                      <span>已应用</span>
+                    </div>
+                    <div class="time-color-panel" id="timePalette" hidden>
+                      <div class="time-color-card">
+                        <m3e-shape id="timeColorShape" name="flower" aria-hidden="true"></m3e-shape>
+                        <div class="time-color-copy">
+                          <div><strong id="timeColorName"></strong> <span id="timeColorClock"></span></div>
+                          <span id="timeColorSeed"></span> <code id="timeColorHex"></code>
                         </div>
                         <div class="time-color-actions">
                           <m3e-button variant="tonal" id="shuffleTimeColor">
@@ -978,48 +977,10 @@
                           <m3e-button variant="text" id="pinTimeColor">用作固定色</m3e-button>
                         </div>
                       </div>
+                      <div id="timePeriodStrip"></div>
                     </div>
-
-                    <div class="m3e-list-item">
-                      <div class="item-copy"><div class="item-title">明暗模式</div></div>
-                      <m3e-segmented-button class="connected-group" id="schemeChips" aria-label="明暗模式">
-                        <m3e-button-segment value="dark" data-scheme="dark" checked>深色</m3e-button-segment>
-                        <m3e-button-segment value="light" data-scheme="light">浅色</m3e-button-segment>
-                      </m3e-segmented-button>
-                    </div>
-
-                    <div class="m3e-list-item">
-                      <div class="item-copy"><div class="item-title">色彩方案</div></div>
-                      <m3e-form-field class="m3-select-field" variant="outlined" hide-subscript="always">
-                        <m3e-select class="m3-select" panel-class="m3-select-panel" id="selThemeVariant" aria-label="色彩方案">
-                          <span slot="arrow" class="ico sm" data-ico="chevronDown" aria-hidden="true"></span>
-                          <m3e-option value="expressive" selected>Expressive</m3e-option>
-                          <m3e-option value="tonal-spot">Tonal Spot</m3e-option>
-                          <m3e-option value="vibrant">Vibrant</m3e-option>
-                          <m3e-option value="monochrome">Monochrome</m3e-option>
-                        </m3e-select>
-                      </m3e-form-field>
-                    </div>
-
-                    <div class="m3e-list-item">
-                      <div class="item-copy">
-                        <div class="item-title">对比度</div>
-                        <div class="item-desc">提升文字与色块辨识度</div>
-                      </div>
-                      <m3e-segmented-button class="connected-group" id="contrastChips" aria-label="对比度">
-                        <m3e-button-segment value="standard" data-contrast="standard" checked>标准</m3e-button-segment>
-                        <m3e-button-segment value="medium" data-contrast="medium">中等</m3e-button-segment>
-                        <m3e-button-segment value="high" data-contrast="high">高</m3e-button-segment>
-                      </m3e-segmented-button>
-                    </div>
-
-                    <div class="m3e-list-item">
-                      <div class="item-copy"><div class="item-title">Expressive 弹性动效</div></div>
-                      <m3e-switch id="swExpressiveMotion" icons="selected" checked></m3e-switch>
-                    </div>
-
-                    <div class="m3e-list-item monet-strip-item">
-                      <div class="item-title">当前莫奈色阶</div>
+                    <div class="ap-monet-wrap">
+                      <div class="ap-head"><strong>当前莫奈色阶</strong><span>HCT Tonal Palette</span></div>
                       <div class="monet-strip" id="monetStrip">
                         <div class="monet-cell" data-token="--sys-primary" style="background: var(--sys-primary); color: var(--sys-on-primary);">
                           <span>Primary</span><span class="monet-hex"></span>
@@ -1039,22 +1000,60 @@
                       </div>
                     </div>
                   </div>
-                </div>
-
-                <div class="group-wrap">
-                  <div class="group-heading">
-                    <span>启动窗口样式</span>
-                    <m3e-button variant="text" id="previewSplashBtn">预览小窗</m3e-button>
+                  <div class="ap-card ap-bento">
+                    <div class="ap-tile">
+                      <strong>明暗模式</strong>
+                      <m3e-segmented-button class="connected-group ap-stretch" id="schemeChips" aria-label="明暗模式">
+                        <m3e-button-segment value="dark" data-scheme="dark" checked>深色</m3e-button-segment>
+                        <m3e-button-segment value="light" data-scheme="light">浅色</m3e-button-segment>
+                      </m3e-segmented-button>
+                    </div>
+                    <div class="ap-tile">
+                      <strong>对比度</strong>
+                      <m3e-segmented-button class="connected-group ap-stretch" id="contrastChips" aria-label="对比度">
+                        <m3e-button-segment value="standard" data-contrast="standard" checked>标准</m3e-button-segment>
+                        <m3e-button-segment value="medium" data-contrast="medium">中等</m3e-button-segment>
+                        <m3e-button-segment value="high" data-contrast="high">高</m3e-button-segment>
+                      </m3e-segmented-button>
+                    </div>
+                    <div class="ap-tile ap-wide">
+                      <div><strong>色彩方案</strong> <span class="item-desc">一键切换莫奈色相算法</span></div>
+                      <m3e-segmented-button class="connected-group ap-stretch" id="variantChips" aria-label="色彩方案">
+                        <m3e-button-segment value="expressive" data-variant="expressive" checked>Expressive</m3e-button-segment>
+                        <m3e-button-segment value="tonal-spot" data-variant="tonal-spot">Tonal Spot</m3e-button-segment>
+                        <m3e-button-segment value="vibrant" data-variant="vibrant">Vibrant</m3e-button-segment>
+                        <m3e-button-segment value="monochrome" data-variant="monochrome">Monochrome</m3e-button-segment>
+                      </m3e-segmented-button>
+                    </div>
+                    <div class="ap-tile ap-wide ap-tile-motion">
+                      <div><strong>Expressive 弹性动效</strong><div class="item-desc">开启形态变换与物理弹簧回弹</div></div>
+                      <m3e-switch id="swExpressiveMotion" aria-label="Expressive 弹性动效" icons="selected" checked></m3e-switch>
+                    </div>
                   </div>
-                  <div class="solid-card">
-                    <m3e-segmented-button class="connected-group" id="splashStyleChips" aria-label="启动窗口样式">
+                </div>
+                <div class="ap-col">
+                  <div class="ap-card ap-card-grow">
+                    <div class="ap-head">
+                      <div>
+                        <h2>启动窗口样式</h2>
+                        <div class="item-desc">启动 Player 时的视觉风格预览</div>
+                      </div>
+                      <m3e-button variant="tonal" id="previewSplashBtn">预览小窗</m3e-button>
+                    </div>
+                    <m3e-segmented-button class="connected-group ap-stretch" id="splashStyleChips" aria-label="启动窗口样式">
                       <m3e-button-segment value="m3e" data-style="m3e" checked>M3E</m3e-button-segment>
                       <m3e-button-segment value="fluent" data-style="fluent">Fluent</m3e-button-segment>
                       <m3e-button-segment value="vista" data-style="vista">Vista</m3e-button-segment>
                       <m3e-button-segment value="minimal" data-style="minimal">极简</m3e-button-segment>
                     </m3e-segmented-button>
-
-                    <div class="preview-stage" id="splashPreviewBox" inert aria-hidden="true"></div>
+                    <div class="ap-preview-stage">
+                      <div class="preview-stage" id="splashPreviewBox" inert aria-hidden="true"></div>
+                    </div>
+                    <div class="ap-sample-row">
+                      <span class="ap-logo" aria-hidden="true"></span>
+                      <div><strong>Flowstrap 组件联动</strong><div class="item-desc">按钮 · 标签 · 图标同步配色</div></div>
+                      <div class="ap-samples"><span>主要操作</span><span>次要</span><span>强调</span></div>
+                    </div>
                   </div>
                 </div>
               </div>
