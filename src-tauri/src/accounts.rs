@@ -9,7 +9,7 @@ use chrono::Utc;
 use rb_linker::vault;
 use reqwest::{
     blocking::Client,
-    header::{ACCEPT, CONTENT_LENGTH, COOKIE, ORIGIN, REFERER},
+    header::{ACCEPT, CONTENT_TYPE, COOKIE, ORIGIN, REFERER},
     redirect::Policy,
     StatusCode, Url,
 };
@@ -912,8 +912,9 @@ fn fetch_auth_ticket(cookie: &str) -> Result<String, VerifyError> {
                 .header(COOKIE, &cookie_header)
                 .header(REFERER, "https://www.roblox.com/")
                 .header(ORIGIN, "https://www.roblox.com")
-                .header(CONTENT_LENGTH, "0")
-                .header(ACCEPT, "application/json");
+                .header(CONTENT_TYPE, "application/json")
+                .header(ACCEPT, "application/json")
+                .body("{}");
             if let Some(ref token) = csrf_clone {
                 req = req.header("x-csrf-token", token);
             }

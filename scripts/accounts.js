@@ -139,37 +139,56 @@ export function createAccountsManager({
     const def = getDefaultAccount();
     const sel = getSelectedAccount();
     const linked = getLinkedAccount();
+    const active = sel || def;
     const validCount = accounts.filter(acc => acc.status === 'valid').length;
     const issueCount = accounts.filter(acc => acc.status !== 'valid').length;
 
     if (heroCard) {
-      const showAcc = def || sel;
       const isTemp = Boolean(sel && sel.id !== def?.id);
       const isClientTemp = Boolean(!sel && def);
-      heroCard.classList.toggle('is-expired', Boolean(def?.status === 'expired'));
+      const isExpired = Boolean(active?.status === 'expired');
+      heroCard.classList.toggle('is-expired', isExpired);
 
-      const overline = def ? '默认启动账号' : (sel ? '当前临时选中' : '默认启动方式');
-      const title = showAcc ? (showAcc.displayName || showAcc.username) : '客户端当前登录';
+      const badgeText = isTemp
+        ? '本次临时启动'
+        : isClientTemp
+          ? '本次沿用本机会话'
+          : def
+            ? '默认启动账号'
+            : '默认启动方式';
+      const statusPill = active
+        ? `<span class="status-pill subtle">${esc(statusLabels[active.status] || '未知')}</span>`
+        : '';
+      const groupPill = active?.group ? `<span class="status-pill subtle">${esc(active.group)}</span>` : '';
+      const title = isClientTemp
+        ? '客户端当前登录'
+        : active
+          ? (active.displayName || active.username)
+          : '客户端当前登录';
+
       let desc = '不注入账号票据，直接沿用 Roblox Player 本机登录会话。';
-      if (def) {
-        const parts = [`@${def.username}`, `ID ${def.userId}`];
-        if (def.note) parts.push(def.note);
-        if (def.status === 'expired') parts.push('登录已失效，请重新登录');
-        else if (isClientTemp) parts.push('本次启动已临时改为客户端当前登录');
-        else if (isTemp) parts.push(`本次启动已临时选为 ${sel.displayName || sel.username}`);
+      if (!isClientTemp && active) {
+        const parts = [`@${active.username}`, `ID ${active.userId}`];
+        if (active.note) parts.push(active.note);
+        if (active.status === 'expired') parts.push('登录已失效，请重新登录更新凭据');
+        else if (isTemp && def) parts.push(`默认账号为 ${def.displayName || def.username}`);
         desc = parts.join(' · ');
-      } else if (sel) {
-        desc = `@${sel.username} · 本次启动生效，未设为默认`;
+      } else if (isClientTemp && def) {
+        desc = `已临时切回本机会话 · 默认账号为 ${def.displayName || def.username}`;
       }
 
-      const mainEl = heroCard.querySelector('.accounts-default-main');
+      const mainEl = heroCard.querySelector('.accounts-hero-main');
       if (mainEl) {
         mainEl.innerHTML = `
-          ${avatarMarkup(showAcc, 'is-xl')}
-          <div class="account-card-copy">
-            <span class="accounts-overline">${esc(overline)}</span>
-            <h2 class="accounts-default-name">${esc(title)}</h2>
-            <div class="item-desc">${esc(desc)}</div>
+          <div class="accounts-hero-avatar-wrap">${avatarMarkup(isClientTemp ? null : active, 'is-xl')}</div>
+          <div class="accounts-hero-copy">
+            <div class="accounts-hero-pills">
+              <span class="status-pill" id="accountsHeroBadge">${esc(badgeText)}</span>
+              ${statusPill}
+              ${groupPill}
+            </div>
+            <h2 class="accounts-hero-name">${esc(title)}</h2>
+            <p class="accounts-hero-desc">${esc(desc)}</p>
           </div>
         `;
       }
@@ -177,26 +196,71 @@ export function createAccountsManager({
 
     const heroLaunchBtn = $('accountsHeroLaunchBtn');
     if (heroLaunchBtn) {
-      const active = sel || def;
-      heroLaunchBtn.innerHTML = `<span class="ico sm" slot="icon" aria-hidden="true">${svgIcon('play')}</span>${esc(active ? `使用「${active.displayName || active.username}」启动` : '使用当前登录启动')}`;
+      const isClientTemp = Boolean(!sel && def);
+      const activeAcc = isClientTemp ? null : active;
+      if (activeAcc?.status === 'expired') {
+        heroLaunchBtn.dataset.heroMode = 'relogin';
+        heroLaunchBtn.innerHTML = `<span class="ico sm" slot="icon" aria-hidden="true">${svgIcon('globe')}</span>重新登录`;
+      } else {
+        heroLaunchBtn.dataset.heroMode = 'launch';
+        heroLaunchBtn.innerHTML = `<span class="ico sm" slot="icon" aria-hidden="true">${svgIcon('play')}</span>${esc(activeAcc ? `使用「${activeAcc.displayName || activeAcc.username}」启动` : '使用当前登录启动')}`;
+      }
       heroLaunchBtn.disabled = busy;
     }
 
     const totalEl = $('accountsStatTotal');
-    if (totalEl) totalEl.textContent = String(accounts.length);
+    if (totalEl) totalEl.textContent = `${accounts.length} / 20`;
 
     const statusTile = $('accountsStatStatusTile');
     const statusEl = $('accountsStatStatus');
     const statusSub = $('accountsStatStatusSub');
     if (statusEl && statusSub && statusTile) {
       if (!accounts.length) {
-        statusEl.textContent = '—';
-        statusSub.textContent = isTauri ? '尚未保存账号' : '仅桌面版可用';
+        statusEl.textContent = '尚未保存';
+        statusSub.textContent = isTauri ? '添加后可在主页一键切换' : '仅桌面版可用';
         statusTile.classList.remove('has-warning');
+      } else if (issueCount > 0) {
+        statusEl.textContent = `${validCount}/${accounts.length} 有效`;
+        statusSub.textContent = `${issueCount} 个账号需重新登录或重试`;
+        statusTile.classList.add('has-warning');
       } else {
-        statusEl.textContent = `${validCount}/${accounts.length}`;
-        statusSub.textContent = issueCount ? `${issueCount} 个需处理` : '全部账号有效';
-        statusTile.classList.toggle('has-warning', issueCount > 0);
+        statusEl.textContent = '全部有效';
+        statusSub.textContent = `${accounts.length} 个账号凭据均已就绪`;
+        statusTile.classList.remove('has-warning');
+      }
+    }
+
+    const clientTile = $('accountsClientSessionCard');
+    const clientBadge = $('accountsClientBadge');
+    const clientStateText = $('accountsClientStateText');
+    if (clientTile) {
+      const isClientDefault = !def;
+      const isClientSelected = !sel;
+      clientTile.classList.toggle('is-active', isClientDefault && isClientSelected);
+      if (clientBadge) {
+        if (isClientDefault) {
+          clientBadge.hidden = false;
+          clientBadge.textContent = '默认';
+          clientBadge.classList.add('is-default');
+        } else if (isClientSelected) {
+          clientBadge.hidden = false;
+          clientBadge.textContent = '本次选中';
+          clientBadge.classList.remove('is-default');
+        } else {
+          clientBadge.hidden = true;
+        }
+      }
+      if (clientStateText) {
+        clientStateText.textContent = isClientDefault
+          ? '默认启用中'
+          : isClientSelected
+            ? '本次沿用本机'
+            : '未设为默认';
+      }
+      const actionBtn = clientTile.querySelector('[data-use-client]');
+      if (actionBtn) {
+        actionBtn.textContent = def ? '切回本机' : '默认启用中';
+        actionBtn.disabled = busy || (!def && isClientSelected);
       }
     }
 
@@ -207,28 +271,35 @@ export function createAccountsManager({
     }
     if (linkerExplain) {
       linkerExplain.textContent = linked
-        ? `当前已关联监测「${linked.displayName || linked.username} (@${linked.username})」。主页切换启动账号不会影响 RB-Linker，如需解除或更换可前往「集成」页。`
-        : '默认使用独立保存的监测凭据，主页切换启动账号不会影响 RB-Linker；如需监测某个启动账号，可在「集成」页手动绑定。';
+        ? `正在监测 @${linked.username}，切换启动账号不影响它`
+        : '默认独立运行，可在「集成」按需绑定';
     }
   }
 
   function renderFilters() {
+    const filterRow = $('accountsFilterRow');
     const chipsEl = $('accountsFilterChips');
     if (!chipsEl) return;
+
+    const showFilters = isTauri && accounts.length > 0;
+    if (filterRow) filterRow.hidden = !showFilters;
+    if (!showFilters) {
+      chipsEl.innerHTML = '';
+      return;
+    }
 
     const groups = [...new Set(accounts.map(acc => (acc.group || '').trim()).filter(Boolean))];
     const validCount = accounts.filter(acc => acc.status === 'valid').length;
     const issueCount = accounts.filter(acc => acc.status !== 'valid').length;
 
     const filterDefs = [{ id: 'all', label: `全部 ${accounts.length}` }];
-    if (accounts.length) filterDefs.push({ id: 'valid', label: `有效 ${validCount}` });
+    filterDefs.push({ id: 'valid', label: `有效 ${validCount}` });
     if (issueCount) filterDefs.push({ id: 'issue', label: `需处理 ${issueCount}` });
     for (const g of groups) {
       filterDefs.push({ id: `group:${g}`, label: g });
     }
 
     if (!filterDefs.some(item => item.id === activeFilter)) activeFilter = 'all';
-    chipsEl.hidden = !isTauri || accounts.length === 0;
     chipsEl.innerHTML = filterDefs.map(item =>
       `<m3e-filter-chip variant="elevated" data-filter="${esc(item.id)}" ${activeFilter === item.id ? 'selected' : ''}>${esc(item.label)}</m3e-filter-chip>`
     ).join('');
@@ -249,49 +320,23 @@ export function createAccountsManager({
   function renderAccountsList() {
     const countEl = $('accountsCount');
     const listEl = $('accountsList');
-    const defaultClientRow = $('accountsClientSessionCard');
-    const clientBadge = $('accountsClientBadge');
     const refreshBtn = $('accountsRefreshAllBtn');
     const addBtn = $('accountsOpenAddBtn');
     if (!listEl) return;
 
-    const def = getDefaultAccount();
     const sel = getSelectedAccount();
     const visible = filteredAccounts();
     const isFiltering = Boolean(searchQuery.trim() || activeFilter !== 'all');
 
     if (countEl) {
-      if (!isTauri) countEl.textContent = '请在 Flowstrap 桌面版中添加和管理启动账号';
+      if (!isTauri) countEl.textContent = '仅桌面版支持管理启动账号';
       else if (loginStatus && (loginStatus.state === 'verifying' || loginStatus.state === 'error')) countEl.textContent = loginStatus.message;
-      else if (isFiltering) countEl.textContent = `显示 ${visible.length} / ${accounts.length} 个账号`;
-      else countEl.textContent = `共 ${accounts.length} 个账号`;
+      else if (isFiltering) countEl.textContent = `显示 ${visible.length} / ${accounts.length} 个`;
+      else countEl.textContent = accounts.length ? `共 ${accounts.length} 个` : '暂无账号';
       countEl.classList.toggle('is-error', loginStatus?.state === 'error');
     }
     if (refreshBtn) refreshBtn.disabled = busy || !isTauri || !accounts.length;
     if (addBtn) addBtn.disabled = busy || !isTauri;
-
-    if (defaultClientRow) {
-      const isClientActive = !sel;
-      defaultClientRow.classList.toggle('is-active', !def && isClientActive);
-      if (clientBadge) {
-        if (!def) {
-          clientBadge.hidden = false;
-          clientBadge.textContent = '默认启用';
-          clientBadge.classList.add('is-default');
-        } else if (isClientActive) {
-          clientBadge.hidden = false;
-          clientBadge.textContent = '当前选中';
-          clientBadge.classList.remove('is-default');
-        } else {
-          clientBadge.hidden = true;
-        }
-      }
-      const actionBtn = defaultClientRow.querySelector('[data-use-client]');
-      if (actionBtn) {
-        actionBtn.textContent = def ? '切换回默认会话' : '默认启用中';
-        actionBtn.disabled = busy || (!def && isClientActive);
-      }
-    }
 
     if (!isTauri) {
       listEl.innerHTML = `<div class="empty-block"><div class="item-title">桌面版专属功能</div><div class="item-desc">启动账号凭据使用 Windows DPAPI 加密存储，请在 Flowstrap 桌面版中使用。</div></div>`;
@@ -300,8 +345,12 @@ export function createAccountsManager({
 
     if (!accounts.length) {
       listEl.innerHTML = `<div class="empty-block">
+        <div class="accounts-empty-emblem" aria-hidden="true">
+          <m3e-shape name="7-sided-cookie" class="accounts-empty-shape"></m3e-shape>
+          <span class="ico shape-ico">${svgIcon('users')}</span>
+        </div>
         <div class="item-title">还没有保存的启动账号</div>
-        <div class="item-desc">推荐打开 Roblox 官方登录窗口完成登录，也可手动导入凭据，之后即可在主页一键切换。</div>
+        <div class="item-desc">通过官方独立登录窗口或手动导入凭据添加账号，支持自动同步 Roblox 头像与主页一键切换。</div>
         <div class="heading-actions">
           <m3e-button variant="filled" id="accountsEmptyOfficialBtn"><span class="ico sm" slot="icon" aria-hidden="true">${svgIcon('globe')}</span>打开官方登录窗口</m3e-button>
           <m3e-button variant="tonal" id="accountsEmptyManualBtn"><span class="ico sm" slot="icon" aria-hidden="true">${svgIcon('plus')}</span>手动粘贴凭据</m3e-button>
@@ -323,43 +372,57 @@ export function createAccountsManager({
       const statusText = statusLabels[acc.status] || '未知';
       const isSelected = sel?.id === acc.id;
       const isLinked = Boolean(linkedAccountId && acc.id === linkedAccountId);
-      const tags = [acc.group, acc.note].filter(Boolean).map(t => `<span class="account-tag">${esc(t)}</span>`).join('');
+      const isExpired = acc.status === 'expired';
+      const tagChips = [];
+      if (acc.isDefault) tagChips.push('<span class="account-tag is-default">默认启动</span>');
+      else if (isSelected) tagChips.push('<span class="account-tag">当前选中</span>');
+      if (isLinked) tagChips.push('<span class="account-tag is-linker">RB-Linker 监测中</span>');
+      if (acc.group) tagChips.push(`<span class="account-tag">${esc(acc.group)}</span>`);
+      if (acc.note) tagChips.push(`<span class="account-tag">${esc(acc.note)}</span>`);
+
       const verified = formatRelativeTime(acc.lastVerifiedAt);
       const lastUsed = formatRelativeTime(acc.lastUsedAt);
       const timeline = [
-        verified ? `上次验证 ${verified}` : '',
+        verified ? `验证于 ${verified}` : '',
         lastUsed ? `上次使用 ${lastUsed}` : '尚未使用'
       ].filter(Boolean).join(' · ');
 
-      return `<article class="account-card${acc.isDefault ? ' is-default' : ''}${acc.status === 'expired' ? ' is-expired' : ''}">
-        <div class="account-card-main">
+      const primaryActions = isExpired
+        ? `<m3e-button variant="filled" data-acc-relogin="${esc(acc.id)}" ${busy ? 'disabled' : ''}>
+            <span class="ico sm" slot="icon" aria-hidden="true">${svgIcon('globe')}</span>重新登录
+          </m3e-button>`
+        : acc.isDefault
+          ? `<m3e-button variant="filled" data-acc-launch="${esc(acc.id)}" ${busy ? 'disabled' : ''}>
+              <span class="ico sm" slot="icon" aria-hidden="true">${svgIcon('play')}</span>立即启动
+            </m3e-button>`
+          : `<m3e-button variant="tonal" data-acc-launch="${esc(acc.id)}" ${busy ? 'disabled' : ''}>
+              <span class="ico sm" slot="icon" aria-hidden="true">${svgIcon('play')}</span>启动
+            </m3e-button>
+            <m3e-button variant="text" data-acc-default="${esc(acc.id)}" ${busy ? 'disabled' : ''}>设为默认</m3e-button>`;
+
+      return `<article class="account-card${acc.isDefault ? ' is-default' : ''}${isExpired ? ' is-expired' : ''}">
+        <div class="account-card-head">
           ${avatarMarkup(acc, 'is-lg')}
-          <div class="account-card-copy">
-            <div class="account-title-row">
-              <strong class="item-title">${esc(acc.displayName || acc.username)}</strong>
+          <div class="account-card-identity">
+            <div class="account-name-row">
+              <strong class="account-name" title="${esc(acc.displayName || acc.username)}">${esc(acc.displayName || acc.username)}</strong>
               <span class="account-status is-${esc(acc.status)}">${esc(statusText)}</span>
-              ${acc.isDefault ? '<span class="account-tag is-default">默认启动</span>' : ''}
-              ${isSelected && !acc.isDefault ? '<span class="account-tag">当前选中</span>' : ''}
-              ${isLinked ? '<span class="account-tag is-linker">RB-Linker 监测中</span>' : ''}
-              ${tags}
             </div>
-            <div class="item-desc">${esc(`@${acc.username} · ID ${acc.userId}`)}</div>
-            <div class="account-meta-line">${esc(timeline)}</div>
-            ${acc.status !== 'valid' && acc.statusMessage ? `<div class="account-status-msg">${esc(acc.statusMessage)}</div>` : ''}
+            <div class="account-handle">${esc(`@${acc.username} · ID ${acc.userId}`)}</div>
           </div>
         </div>
+        <div class="account-card-meta">
+          ${tagChips.length ? `<div class="account-tags-row">${tagChips.join('')}</div>` : ''}
+          <div class="account-meta-line">${esc(timeline)}</div>
+          ${acc.status !== 'valid' && acc.statusMessage ? `<div class="account-status-msg">${esc(acc.statusMessage)}</div>` : ''}
+        </div>
         <div class="account-card-actions">
-          <m3e-button variant="tonal" data-acc-launch="${esc(acc.id)}" ${busy ? 'disabled' : ''}>
-            <span class="ico sm" slot="icon" aria-hidden="true">${svgIcon('play')}</span>启动
-          </m3e-button>
-          <m3e-button variant="${acc.isDefault ? 'filled' : 'tonal'}" data-acc-default="${esc(acc.id)}" ${busy || acc.isDefault ? 'disabled' : ''}>
-            ${acc.isDefault ? '已设默认' : '设为默认'}
-          </m3e-button>
-          <div class="account-icon-actions">
-            <m3e-icon-button variant="tonal" data-acc-refresh="${esc(acc.id)}" aria-label="刷新 ${esc(acc.displayName || acc.username)} 状态" ${busy ? 'disabled' : ''}><span class="ico sm" aria-hidden="true">${svgIcon('refresh')}</span></m3e-icon-button>
+          ${primaryActions}
+          <m3e-button-group variant="connected" class="account-icon-actions" aria-label="账号更多操作">
+            <m3e-icon-button variant="tonal" data-acc-refresh="${esc(acc.id)}" aria-label="刷新 ${esc(acc.displayName || acc.username)} 状态与头像" ${busy ? 'disabled' : ''}><span class="ico sm" aria-hidden="true">${svgIcon('refresh')}</span></m3e-icon-button>
             <m3e-icon-button variant="tonal" data-acc-edit="${esc(acc.id)}" aria-label="编辑 ${esc(acc.displayName || acc.username)} 备注" ${busy ? 'disabled' : ''}><span class="ico sm" aria-hidden="true">${svgIcon('edit')}</span></m3e-icon-button>
             <m3e-icon-button variant="tonal" data-acc-remove="${esc(acc.id)}" aria-label="删除 ${esc(acc.displayName || acc.username)}" ${busy ? 'disabled' : ''}><span class="ico sm" aria-hidden="true">${svgIcon('trash')}</span></m3e-icon-button>
-          </div>
+          </m3e-button-group>
         </div>
       </article>`;
     }).join('');
@@ -470,17 +533,20 @@ export function createAccountsManager({
       showSnackbar(chosen ? `本次启动将使用 ${chosen.displayName || chosen.username}` : '本次启动将使用客户端当前登录');
     });
 
-    $('accountsHeroLaunchBtn')?.addEventListener('click', () => {
+    $('accountsHeroLaunchBtn')?.addEventListener('click', e => {
+      if (e.currentTarget?.dataset.heroMode === 'relogin') {
+        triggerOfficialLogin();
+        return;
+      }
       if (typeof onLaunch === 'function') onLaunch();
     });
     $('accountsOpenAddBtn')?.addEventListener('click', () => openAddDialog());
     $('accountsJumpLinker')?.addEventListener('click', () => onNavigate?.('integrations'));
-    $('accountsOpenIntegrationsBtn')?.addEventListener('click', () => onNavigate?.('integrations'));
 
     $('accountsRefreshAllBtn')?.addEventListener('click', () => runBusy(async () => {
       const list = await call('accounts_refresh', { id: null });
       applyList(list, { preserveSelection: true });
-      showSnackbar('已刷新全部启动账号状态');
+      showSnackbar('已刷新全部启动账号状态与头像');
     }));
 
     $('accountsSearch')?.addEventListener('input', e => {
@@ -540,6 +606,11 @@ export function createAccountsManager({
         }
         renderFilters();
         renderAccountsList();
+        return;
+      }
+      const reloginBtn = e.target.closest('[data-acc-relogin]');
+      if (reloginBtn && !reloginBtn.disabled) {
+        triggerOfficialLogin();
         return;
       }
       const launchBtn = e.target.closest('[data-acc-launch]');

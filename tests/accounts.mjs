@@ -169,15 +169,16 @@ try {
   await page.waitForSelector('#page-accounts.active');
   assert.equal(await page.locator('#topBarTitle').textContent(), '启动账号');
   assert.equal(await page.locator('#desktopNav [data-page="accounts"]').getAttribute('aria-current'), 'page');
-  assert.equal(await page.locator('#accountsStatTotal').textContent(), '2');
-  assert.equal(await page.locator('#accountsStatStatus').textContent(), '1/2');
+  assert.equal(await page.locator('#accountsStatTotal').textContent(), '2 / 20');
+  assert.equal(await page.locator('#accountsStatStatus').textContent(), '1/2 有效');
   assert.equal(await page.locator('#accountsStatLinker').textContent(), '独立凭据');
   assert.equal(await page.locator('#accountsList .account-card').count(), 2);
+  assert.equal(await page.locator('#accountsList [data-acc-relogin="acc-2002"]').count(), 1, 'expired account should offer quick relogin');
   assert.equal(await page.locator('#accountsDialog').count(), 0, 'legacy accountsDialog should be removed');
 
   if (screenshotDir) {
     await fs.mkdir(screenshotDir, { recursive: true });
-    await page.screenshot({ path: path.join(screenshotDir, 'accounts-page-dark.png') });
+    await page.screenshot({ path: path.join(screenshotDir, 'accounts-page-v2-dark.png') });
   }
 
   // Test search & filter chips
@@ -235,28 +236,24 @@ try {
   assert.equal(await page.locator('#accountsHeroAddBtn').count(), 0, 'hero card should not duplicate add button');
 
   if (screenshotDir) {
-    await page.screenshot({ path: path.join(screenshotDir, 'accounts-page-linked-dark.png') });
-    await page.locator('#accountsLinkerExplain').scrollIntoViewIfNeeded();
-    await page.waitForTimeout(100);
-    await page.screenshot({ path: path.join(screenshotDir, 'accounts-page-bottom-dark.png') });
-    await page.evaluate(() => { document.querySelector('.scroll-area').scrollTop = 0; });
+    await page.screenshot({ path: path.join(screenshotDir, 'accounts-page-v2-linked-dark.png') });
     await page.evaluate(() => {
       document.querySelector('m3e-theme')?.setAttribute('scheme', 'light');
     });
     await page.waitForTimeout(180);
-    await page.screenshot({ path: path.join(screenshotDir, 'accounts-page-light.png') });
+    await page.screenshot({ path: path.join(screenshotDir, 'accounts-page-v2-light.png') });
 
     await page.setViewportSize({ width: 960, height: 680 });
     await page.waitForTimeout(150);
     const overflow960 = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     assert.equal(overflow960, false, 'unexpected horizontal overflow at 960x680');
-    await page.screenshot({ path: path.join(screenshotDir, 'accounts-page-light-960.png') });
+    await page.screenshot({ path: path.join(screenshotDir, 'accounts-page-v2-960.png') });
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForTimeout(150);
     const overflow390 = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     assert.equal(overflow390, false, 'unexpected horizontal overflow at 390x844');
-    await page.screenshot({ path: path.join(screenshotDir, 'accounts-page-mobile-390.png') });
+    await page.screenshot({ path: path.join(screenshotDir, 'accounts-page-v2-mobile-390.png') });
 
     await page.setViewportSize({ width: 1280, height: 820 });
     await page.waitForTimeout(100);

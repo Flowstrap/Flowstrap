@@ -263,39 +263,75 @@
 
             <!-- PAGE 2: ACCOUNTS -->
             <section class="page-view" id="page-accounts">
-              <div class="accounts-overview-grid">
-                <div class="accounts-default-card" id="accountsDefaultHero">
-                  <div class="accounts-default-main">
+              <div class="accounts-hero" id="accountsDefaultHero">
+                <div class="accounts-hero-main">
+                  <div class="accounts-hero-avatar-wrap">
                     <span class="account-avatar is-xl is-fallback" aria-hidden="true"><span class="ico lg" data-ico="user"></span></span>
-                    <div class="account-card-copy">
-                      <span class="accounts-overline">默认启动账号</span>
-                      <h2 class="accounts-default-name">客户端当前登录</h2>
-                      <div class="item-desc">不注入账号票据，直接沿用 Roblox Player 本机登录会话。</div>
-                    </div>
                   </div>
-                  <div class="heading-actions">
-                    <m3e-button variant="filled" id="accountsHeroLaunchBtn">
-                      <span class="ico sm" slot="icon" data-ico="play"></span>
-                      使用当前账号启动
-                    </m3e-button>
+                  <div class="accounts-hero-copy">
+                    <div class="accounts-hero-pills">
+                      <span class="status-pill" id="accountsHeroBadge">默认启动方式</span>
+                    </div>
+                    <h2 class="accounts-hero-name">客户端当前登录</h2>
+                    <p class="accounts-hero-desc">不注入账号票据，直接沿用 Roblox Player 本机登录会话。</p>
+                  </div>
+                </div>
+                <div class="accounts-hero-actions">
+                  <m3e-button variant="filled" id="accountsHeroLaunchBtn">
+                    <span class="ico sm" slot="icon" data-ico="play"></span>
+                    使用当前登录启动
+                  </m3e-button>
+                </div>
+              </div>
+
+              <div class="accounts-metrics-strip">
+                <div class="accounts-metric-tile" id="accountsStatStatusTile">
+                  <div class="accounts-metric-head">
+                    <div class="accounts-metric-badge">
+                      <m3e-shape name="7-sided-cookie" class="accounts-metric-shape" aria-hidden="true"></m3e-shape>
+                      <span class="ico sm shape-ico" data-ico="users"></span>
+                    </div>
+                    <span class="accounts-metric-label">已保存账号</span>
+                    <span class="accounts-metric-cap" id="accountsStatTotal">0 / 20</span>
+                  </div>
+                  <div class="accounts-metric-body">
+                    <strong class="accounts-metric-value" id="accountsStatStatus">尚未保存</strong>
+                    <span class="accounts-metric-sub" id="accountsStatStatusSub">添加后可在主页一键切换</span>
                   </div>
                 </div>
 
-                <div class="accounts-stat-grid">
-                  <div class="accounts-stat-tile">
-                    <span class="accounts-stat-label">已保存账号</span>
-                    <strong class="accounts-stat-value" id="accountsStatTotal">0</strong>
-                    <span class="accounts-stat-sub">上限 20 个</span>
+                <div class="accounts-metric-tile is-client" id="accountsClientSessionCard">
+                  <div class="accounts-metric-head">
+                    <div class="accounts-metric-badge">
+                      <m3e-shape name="4-leaf-clover" class="accounts-metric-shape" aria-hidden="true"></m3e-shape>
+                      <span class="ico sm shape-ico" data-ico="user"></span>
+                    </div>
+                    <span class="accounts-metric-label">客户端本机会话</span>
+                    <span class="account-tag" id="accountsClientBadge" hidden>默认启用</span>
                   </div>
-                  <div class="accounts-stat-tile" id="accountsStatStatusTile">
-                    <span class="accounts-stat-label">凭据状态</span>
-                    <strong class="accounts-stat-value" id="accountsStatStatus">—</strong>
-                    <span class="accounts-stat-sub" id="accountsStatStatusSub">尚未保存账号</span>
+                  <div class="accounts-metric-body is-action">
+                    <div class="accounts-metric-copy">
+                      <strong class="accounts-metric-value is-sm" id="accountsClientStateText">默认启用中</strong>
+                      <span class="accounts-metric-sub">沿用 Player 本机登录，不注入票据</span>
+                    </div>
+                    <m3e-button variant="tonal" data-use-client="1">默认启用中</m3e-button>
                   </div>
-                  <div class="accounts-stat-tile is-linker">
-                    <span class="accounts-stat-label">RB-Linker 监测</span>
-                    <strong class="accounts-stat-value is-text" id="accountsStatLinker">独立凭据</strong>
-                    <m3e-button variant="text" class="accounts-stat-link" id="accountsJumpLinker">前往设置</m3e-button>
+                </div>
+
+                <div class="accounts-metric-tile is-linker">
+                  <div class="accounts-metric-head">
+                    <div class="accounts-metric-badge">
+                      <m3e-shape name="sunny" class="accounts-metric-shape" aria-hidden="true"></m3e-shape>
+                      <span class="ico sm shape-ico" data-ico="hub"></span>
+                    </div>
+                    <span class="accounts-metric-label">RB-Linker 监测</span>
+                  </div>
+                  <div class="accounts-metric-body is-action">
+                    <div class="accounts-metric-copy">
+                      <strong class="accounts-metric-value is-sm" id="accountsStatLinker">独立凭据</strong>
+                      <span class="accounts-metric-sub" id="accountsLinkerExplain">与启动账号互不影响</span>
+                    </div>
+                    <m3e-button variant="tonal" id="accountsJumpLinker">配置</m3e-button>
                   </div>
                 </div>
               </div>
@@ -303,13 +339,13 @@
               <div class="group-wrap">
                 <div class="group-heading">
                   <div class="accounts-heading-copy">
-                    <span>已保存账号</span>
+                    <span>账号列表</span>
                     <span class="heading-hint" id="accountsCount" role="status"></span>
                   </div>
                   <div class="heading-actions">
                     <m3e-button variant="tonal" id="accountsRefreshAllBtn">
                       <span class="ico sm" slot="icon" data-ico="refresh"></span>
-                      刷新全部状态
+                      刷新状态
                     </m3e-button>
                     <m3e-button variant="filled" id="accountsOpenAddBtn">
                       <span class="ico sm" slot="icon" data-ico="plus"></span>
@@ -318,7 +354,7 @@
                   </div>
                 </div>
 
-                <div class="accounts-filter-row">
+                <div class="accounts-filter-row" id="accountsFilterRow">
                   <m3e-search-bar id="accountsSearchBar" class="accounts-search-bar" clearable clear-label="清空搜索">
                     <span class="ico sm" slot="leading" data-ico="search"></span>
                     <input slot="input" id="accountsSearch" type="text" placeholder="搜索昵称、用户名、ID、备注或分组" aria-label="搜索启动账号" />
@@ -326,49 +362,22 @@
                   <m3e-chip-set id="accountsFilterChips" class="accounts-filter-chips" aria-label="筛选账号分组与状态"></m3e-chip-set>
                 </div>
 
-                <div class="account-card is-client" id="accountsClientSessionCard">
-                  <div class="account-card-main">
-                    <span class="account-avatar is-lg is-fallback" aria-hidden="true"><span class="ico" data-ico="user"></span></span>
-                    <div class="account-card-copy">
-                      <div class="account-title-row">
-                        <strong class="item-title">使用客户端当前登录</strong>
-                        <span class="account-tag" id="accountsClientBadge" hidden>默认启用</span>
-                      </div>
-                      <div class="item-desc">不注入账号票据，直接沿用 Roblox Player 本机登录会话。</div>
-                    </div>
-                  </div>
-                  <div class="account-card-actions">
-                    <m3e-button variant="tonal" data-use-client="1">默认启用中</m3e-button>
-                  </div>
-                </div>
-
                 <div class="accounts-grid" id="accountsList"></div>
               </div>
 
-              <div class="group-wrap">
-                <h2 class="group-heading">安全与联动说明</h2>
-                <div class="m3e-list">
-                  <div class="m3e-list-item">
-                    <span class="account-info-ico" aria-hidden="true"><span class="ico sm" data-ico="shieldCheck"></span></span>
-                    <div class="item-copy">
-                      <div class="item-title">Windows DPAPI 本机加密</div>
-                      <div class="item-desc">凭据加密保存于 <code class="mono">%LOCALAPPDATA%\Flowstrap\accounts\vault.dat</code>，仅当前 Windows 账户可解密，不会写入 config.json、配置备份或日志。</div>
-                    </div>
+              <div class="accounts-security-strip" aria-label="安全与隐私说明">
+                <div class="accounts-security-item">
+                  <span class="account-info-ico" aria-hidden="true"><span class="ico sm" data-ico="shieldCheck"></span></span>
+                  <div class="item-copy">
+                    <div class="item-title">DPAPI 本机加密存储</div>
+                    <div class="item-desc">仅当前 Windows 账户可解密，不会写入 config.json、配置备份或日志。</div>
                   </div>
-                  <div class="m3e-list-item">
-                    <span class="account-info-ico" aria-hidden="true"><span class="ico sm" data-ico="globe"></span></span>
-                    <div class="item-copy">
-                      <div class="item-title">独立官方登录窗口</div>
-                      <div class="item-desc">每次登录使用隔离的临时浏览器目录，自行完成密码、双重验证与人机校验；读取完成后立即清理临时 Cookie 并关闭窗口。</div>
-                    </div>
-                  </div>
-                  <div class="m3e-list-item">
-                    <span class="account-info-ico" aria-hidden="true"><span class="ico sm" data-ico="hub"></span></span>
-                    <div class="item-copy">
-                      <div class="item-title">RB-Linker 默认独立运行</div>
-                      <div class="item-desc" id="accountsLinkerExplain">默认使用独立保存的监测凭据，主页切换启动账号不会影响 RB-Linker；如需监测某个启动账号，可在「集成」页手动绑定。</div>
-                    </div>
-                    <m3e-button variant="tonal" id="accountsOpenIntegrationsBtn">前往集成</m3e-button>
+                </div>
+                <div class="accounts-security-item">
+                  <span class="account-info-ico" aria-hidden="true"><span class="ico sm" data-ico="globe"></span></span>
+                  <div class="item-copy">
+                    <div class="item-title">独立官方登录窗口</div>
+                    <div class="item-desc">每次登录使用隔离临时目录，自行完成验证后立即清理临时 Cookie。</div>
                   </div>
                 </div>
               </div>
