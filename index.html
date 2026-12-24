@@ -1371,6 +1371,23 @@
         <h1 id="modDetailTitle"></h1>
         <button type="submit" aria-label="关闭" autofocus><span class="ico" data-ico="close"></span></button>
       </form>
+      <div class="mod-preview-stage" id="modPreviewStage" hidden>
+        <div class="mod-preview-viewport">
+          <div class="mod-preview-placeholder" id="modPreviewPlaceholder">
+            <span class="ico" data-ico="image" aria-hidden="true"></span>
+            <span id="modPreviewStatus" role="status">正在加载预览…</span>
+            <m3e-button variant="tonal" id="modPreviewRetry" hidden>重试</m3e-button>
+          </div>
+          <img id="modPreviewImg" alt="" decoding="async" hidden />
+          <button type="button" class="mod-preview-nav is-prev" id="modPreviewPrev" aria-label="上一张预览" hidden><span class="ico" data-ico="chevronLeft" aria-hidden="true"></span></button>
+          <button type="button" class="mod-preview-nav is-next" id="modPreviewNext" aria-label="下一张预览" hidden><span class="ico" data-ico="chevronRight" aria-hidden="true"></span></button>
+        </div>
+        <div class="mod-preview-meta" id="modPreviewMeta" hidden>
+          <span id="modPreviewCaption"></span>
+          <span id="modPreviewCounter"></span>
+        </div>
+        <div class="mod-preview-strip" id="modPreviewStrip" role="group" aria-label="预览图列表" hidden></div>
+      </div>
       <div id="modDescription"></div>
       <dl id="modFacts"></dl>
       <div class="item-desc">只安装你信任的资源。新包默认停用，在「已安装」中启用并保存，下次启动 Player 时应用。</div>

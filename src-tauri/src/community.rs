@@ -3,7 +3,7 @@ use super::*;
 use reqwest::Url;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap, VecDeque},
     io::{Cursor, Read},
     net::{IpAddr, ToSocketAddrs},
 };
@@ -13,6 +13,7 @@ const SKY: &str = "purplesstrat/skyboxes";
 const GAMEBANANA: &str = "gamebanana/roblox";
 const GAMEBANANA_GAME_ID: u64 = 2879;
 const MAX_DOWNLOAD: u64 = 64 << 20;
+const MAX_THUMBNAIL: u64 = 4 << 20;
 const MAX_FILE: u64 = 32 << 20;
 const MAX_TOTAL: u64 = 256 << 20;
 const MAX_FILES: usize = 2048;
@@ -26,6 +27,60 @@ pub struct Receipt {
     digest: String,
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewImage {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+}
+
+#[derive(Clone, PartialEq)]
+enum PreviewTarget {
+    GameBanana(Url),
+    GithubBlob { repo_id: u64, sha: String },
+    Https(Url),
+}
+
+#[derive(Default)]
+struct Gallery {
+    thumb: Option<PreviewImage>,
+    images: Vec<PreviewImage>,
+    targets: BTreeMap<String, PreviewTarget>,
+}
+impl Gallery {
+    fn add(
+        &mut self,
+        thumb: bool,
+        target: PreviewTarget,
+        caption: Option<String>,
+        width: Option<u32>,
+        height: Option<u32>,
+    ) {
+        let id = if thumb {
+            "thumb".into()
+        } else {
+            format!("img-{}", self.images.len())
+        };
+        self.targets.insert(id.clone(), target);
+        let image = PreviewImage {
+            id,
+            caption,
+            width,
+            height,
+        };
+        if thumb {
+            self.thumb = Some(image)
+        } else {
+            self.images.push(image)
+        }
+    }
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Package {
@@ -37,6 +92,15 @@ pub struct Package {
     category: String,
     version: String,
     size: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thumbnail: Option<PreviewImage>,
+    previews: Vec<PreviewImage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    likes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    views: Option<u64>,
+    #[serde(skip)]
+    preview_targets: BTreeMap<String, PreviewTarget>,
     payload: Payload,
     update: bool,
 }
@@ -53,7 +117,10 @@ impl Serialize for Payload {
         match self {
             Self::Github(blobs) => json!({"paths": blobs.keys().collect::<Vec<_>>() }),
             Self::Zip { url, sha256 } => json!({"host":url.host_str(), "sha256":sha256}),
-            Self::GameBanana { mod_id, profile_url } => {
+            Self::GameBanana {
+                mod_id,
+                profile_url,
+            } => {
                 json!({"host": "gamebanana.com", "modId": mod_id, "profileUrl": profile_url})
             }
         }
@@ -62,7 +129,222 @@ impl Serialize for Payload {
 }
 
 #[derive(Default)]
-pub struct Catalog(Mutex<BTreeMap<String, Vec<Package>>>);
+pub struct Catalog {
+    packages: Mutex<BTreeMap<String, Vec<Package>>>,
+    thumbs: Mutex<ThumbCache>,
+}
+#[derive(Default)]
+struct ThumbCache {
+    map: HashMap<String, (PreviewTarget, String)>,
+    order: VecDeque<String>,
+}
+impl ThumbCache {
+    fn insert(&mut self, key: String, target: PreviewTarget, data: String) {
+        if !self.map.contains_key(&key) {
+            if self.order.len() >= 160 {
+                if let Some(old) = self.order.pop_front() {
+                    self.map.remove(&old);
+                }
+            }
+            self.order.push_back(key.clone());
+        }
+        self.map.insert(key, (target, data));
+    }
+}
+fn detect_image_mime(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        b if b.starts_with(b"\x89PNG\r\n\x1a\n") => Some("image/png"),
+        b if b.starts_with(b"\xff\xd8\xff") => Some("image/jpeg"),
+        b if b.starts_with(b"RIFF") && b.get(8..12) == Some(b"WEBP") => Some("image/webp"),
+        b if b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a") => Some("image/gif"),
+        _ => None,
+    }
+}
+#[tauri::command]
+pub async fn fetch_mod_thumbnail(
+    app: AppHandle,
+    source: String,
+    id: String,
+    preview_id: String,
+) -> Result<String, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Catalog>();
+        let target = lock(&state.packages)
+            .get(&source)
+            .and_then(|ps| ps.iter().find(|p| p.id == id))
+            .and_then(|p| p.preview_targets.get(&preview_id))
+            .cloned()
+            .ok_or("预览图不存在")?;
+        let key = format!("{source}\0{id}\0{preview_id}");
+        if let Some((old, data)) = lock(&state.thumbs).map.get(&key) {
+            if old == &target {
+                return Ok(data.clone());
+            }
+        }
+        let bytes = match &target {
+            PreviewTarget::GameBanana(url) => download_gamebanana(url, MAX_THUMBNAIL)?,
+            PreviewTarget::GithubBlob { repo_id, sha } => {
+                let url = checked_url(&format!(
+                    "https://api.github.com/repositories/{repo_id}/git/blobs/{sha}"
+                ))?;
+                download_accelerated(&url, MAX_THUMBNAIL, |bytes| verify_blob(bytes, sha))?
+            }
+            PreviewTarget::Https(url) => download_progress(url, MAX_THUMBNAIL, &mut |_, _| {})?,
+        };
+        let mime = detect_image_mime(&bytes).ok_or("不支持的预览图片格式")?;
+        let data = format!("data:{mime};base64,{}", STANDARD.encode(&bytes));
+        lock(&state.thumbs).insert(key, target, data.clone());
+        Ok(data)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageDetails {
+    pub description: Option<String>,
+    pub size: Option<u64>,
+    pub file_name: Option<String>,
+    pub download_count: Option<u64>,
+    pub previews: Vec<PreviewImage>,
+}
+
+fn strip_html_text(raw: &str) -> String {
+    let mut plain = String::new();
+    let mut rest = raw;
+    while let Some((text, tail)) = rest.split_once('<') {
+        plain.push_str(text);
+        let Some((tag, next)) = tail.split_once('>') else {
+            rest = "";
+            break;
+        };
+        let name = tag
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .trim_end_matches('/')
+            .to_ascii_lowercase();
+        if matches!(
+            name.as_str(),
+            "br" | "/p"
+                | "/li"
+                | "/div"
+                | "/h1"
+                | "/h2"
+                | "/h3"
+                | "/h4"
+                | "/h5"
+                | "/h6"
+                | "/tr"
+                | "/blockquote"
+                | "/pre"
+        ) {
+            plain.push('\n')
+        }
+        rest = next;
+    }
+    plain.push_str(rest);
+    let decoded = plain
+        .replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&");
+    let mut out = String::new();
+    for line in decoded.lines() {
+        let mut words = line.split_whitespace();
+        if let Some(first) = words.next() {
+            if !out.is_empty() {
+                out.push('\n')
+            }
+            out.push_str(first);
+            for word in words {
+                out.push(' ');
+                out.push_str(word)
+            }
+        }
+    }
+    out.chars().take(4000).collect::<String>().trim_end().into()
+}
+
+fn parse_gamebanana_details(bytes: &[u8]) -> Result<(PackageDetails, Gallery), String> {
+    let profile: GbProfile =
+        serde_json::from_slice(bytes).map_err(|_| "无法解析 GameBanana 资源详情")?;
+    let file = select_gamebanana_zip_file(&profile.files);
+    let g = gallery(profile.media);
+    Ok((
+        PackageDetails {
+            description: profile
+                .text
+                .as_deref()
+                .map(strip_html_text)
+                .filter(|v| !v.is_empty()),
+            size: file.map(|f| f.file_size).filter(|n| *n > 0),
+            file_name: file.map(|f| f.file_name.clone()),
+            download_count: file.and_then(|f| f.downloads),
+            previews: g.images.clone(),
+        },
+        g,
+    ))
+}
+
+#[tauri::command]
+pub async fn fetch_mod_details(
+    app: AppHandle,
+    source: String,
+    id: String,
+) -> Result<PackageDetails, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Catalog>();
+        let (mod_id, version) = {
+            let packages = lock(&state.packages);
+            let p = packages
+                .get(&source)
+                .and_then(|ps| ps.iter().find(|p| p.id == id))
+                .ok_or("资源不存在")?;
+            let Payload::GameBanana { mod_id, .. } = &p.payload else {
+                return Ok(PackageDetails {
+                    description: None,
+                    size: p.size,
+                    file_name: None,
+                    download_count: None,
+                    previews: p.previews.clone(),
+                });
+            };
+            (*mod_id, p.version.clone())
+        };
+        let url = checked_url(&format!(
+            "https://gamebanana.com/apiv11/Mod/{mod_id}/ProfilePage"
+        ))?;
+        let (mut details, mut g) = parse_gamebanana_details(&download_gamebanana(&url, 2 << 20)?)?;
+        let mut packages = lock(&state.packages);
+        let p = packages
+            .get_mut(&source)
+            .and_then(|ps| ps.iter_mut().find(|p| p.id == id && p.version == version))
+            .ok_or("资源列表已更新，请重试")?;
+        if !g.images.is_empty() {
+            if let Some(thumb) = p.preview_targets.get("thumb") {
+                g.targets.insert("thumb".into(), thumb.clone());
+            }
+            if p.thumbnail.is_none() {
+                p.thumbnail = g.thumb
+            }
+            p.previews = g.images;
+            p.preview_targets = g.targets;
+        } else {
+            details.previews = p.previews.clone()
+        }
+        p.size = details.size.or(p.size);
+        details.size = p.size;
+        Ok(details)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
 
 fn hash(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
@@ -320,6 +602,10 @@ struct Index {
 }
 #[derive(Deserialize)]
 struct Entry {
+    #[serde(default)]
+    thumbnail: Option<String>,
+    #[serde(default)]
+    previews: Vec<String>,
     id: String,
     name: String,
     version: String,
@@ -360,7 +646,40 @@ fn manifest(source: &str, bytes: &[u8]) -> Result<Vec<Package>, String> {
             {
                 return Err("清单条目无效，请检查 ID、名称、分类、语义版本和 SHA-256".into());
             }
+            if m.previews.len() > 8 {
+                return Err("预览图最多 8 张".into());
+            }
+            let mut g = Gallery::default();
+            let mut urls = m
+                .previews
+                .iter()
+                .map(|v| v.trim())
+                .filter(|v| !v.is_empty())
+                .map(checked_url)
+                .collect::<Result<Vec<_>, _>>()?;
+            if let Some(url) = m
+                .thumbnail
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(checked_url)
+                .transpose()?
+                .or_else(|| urls.first().cloned())
+            {
+                if urls.is_empty() {
+                    urls.push(url.clone())
+                }
+                g.add(true, PreviewTarget::Https(url), None, None, None);
+                for u in urls {
+                    g.add(false, PreviewTarget::Https(u), None, None, None)
+                }
+            }
             Ok(Package {
+                thumbnail: g.thumb,
+                previews: g.images,
+                preview_targets: g.targets,
+                likes: None,
+                views: None,
                 source: source.into(),
                 id: m.id,
                 name: m.name,
@@ -420,7 +739,30 @@ fn github(source: &str, bytes: &[u8]) -> Result<Vec<Package>, String> {
                 return;
             }
             let version = hash(&serde_json::to_vec(&blobs).unwrap());
+            let mut g = Gallery::default();
+            if matches!(id, "cursor-2006" | "cursor-2013") {
+                for (file, caption) in [
+                    ("ArrowCursor.png", "默认指针"),
+                    ("ArrowFarCursor.png", "悬停指针"),
+                ] {
+                    let sha =
+                        blobs[&format!("content/textures/Cursors/KeyboardMouse/{file}")].clone();
+                    let target = PreviewTarget::GithubBlob {
+                        repo_id: repo_id(BLOX),
+                        sha,
+                    };
+                    if g.thumb.is_none() {
+                        g.add(true, target.clone(), None, None, None)
+                    }
+                    g.add(false, target, Some(caption.into()), None, None);
+                }
+            }
             packages.push(Package {
+                thumbnail: g.thumb,
+                previews: g.images,
+                preview_targets: g.targets,
+                likes: None,
+                views: None,
                 source: source.into(),
                 id: id.into(),
                 name: name.into(),
@@ -562,7 +904,14 @@ fn download_gamebanana_progress(
     Err("GameBanana 重定向次数过多".into())
 }
 
-fn gamebanana_category(raw: &str) -> String {
+fn gamebanana_category(raw: &str, sub: &str) -> String {
+    match sub.trim().to_ascii_lowercase().as_str() {
+        "skybox" | "skyboxes" => return "天空盒".into(),
+        "cursor" | "cursors" => return "光标".into(),
+        "font" | "fonts" => return "字体".into(),
+        "sound" | "sounds" | "audio" => return "音效".into(),
+        _ => {}
+    }
     match raw.trim().to_ascii_lowercase().as_str() {
         "textures" => "材质".into(),
         "guis" | "ui" => "界面".into(),
@@ -582,6 +931,20 @@ struct GbSubfeed {
 
 #[derive(Deserialize)]
 struct GbRecord {
+    #[serde(rename = "_tsDateModified", default)]
+    modified: Option<u64>,
+    #[serde(rename = "_bHasFiles", default)]
+    has_files: Option<bool>,
+    #[serde(rename = "_sInitialVisibility", default)]
+    visibility: String,
+    #[serde(rename = "_aSubCategory", default)]
+    sub: Option<GbNamed>,
+    #[serde(rename = "_nLikeCount", default)]
+    likes: Option<u64>,
+    #[serde(rename = "_nViewCount", default)]
+    views: Option<u64>,
+    #[serde(rename = "_aPreviewMedia", default)]
+    media: Option<GbPreviewMedia>,
     #[serde(rename = "_idRow")]
     id: u64,
     #[serde(rename = "_sName", default)]
@@ -607,13 +970,91 @@ struct GbNamed {
 }
 
 #[derive(Deserialize)]
+struct GbPreviewMedia {
+    #[serde(rename = "_aImages", default)]
+    images: Vec<GbImage>,
+}
+#[derive(Deserialize)]
+struct GbImage {
+    #[serde(rename = "_sBaseUrl", default)]
+    base: String,
+    #[serde(rename = "_sFile", default)]
+    file: Option<String>,
+    #[serde(rename = "_sFile530", default)]
+    large: Option<String>,
+    #[serde(rename = "_sFile220", default)]
+    small: Option<String>,
+    #[serde(rename = "_wFile530", default)]
+    lw: Option<u32>,
+    #[serde(rename = "_hFile530", default)]
+    lh: Option<u32>,
+    #[serde(rename = "_wFile220", default)]
+    sw: Option<u32>,
+    #[serde(rename = "_hFile220", default)]
+    sh: Option<u32>,
+    #[serde(rename = "_sCaption", default)]
+    caption: Option<String>,
+}
+fn gb_url(raw: &str) -> Option<Url> {
+    checked_url(raw)
+        .ok()
+        .filter(|u| is_gamebanana_host(u.host_str().unwrap_or_default()))
+}
+fn gallery(media: Option<GbPreviewMedia>) -> Gallery {
+    let mut g = Gallery::default();
+    let Some(media) = media else { return g };
+    for i in media.images {
+        let Some(base) = gb_url(&i.base).filter(|u| u.query().is_none()) else {
+            continue;
+        };
+        let variant = |file: Option<String>, w, h| {
+            let f = file?;
+            if f.is_empty()
+                || f.contains("..")
+                || f.contains(['/', '\\', '?', '#'])
+                || f.chars().any(|c| c.is_whitespace() || c.is_control())
+            {
+                return None;
+            }
+            let mut url = base.clone();
+            url.path_segments_mut().ok()?.pop_if_empty().push(&f);
+            Some((PreviewTarget::GameBanana(gb_url(url.as_str())?), w, h))
+        };
+        let large = variant(i.large, i.lw, i.lh);
+        let small = variant(i.small, i.sw, i.sh);
+        let full = variant(i.file, None, None);
+        let caption = i
+            .caption
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+        if g.thumb.is_none() {
+            if let Some((t, w, h)) = large.as_ref().or(small.as_ref()).or(full.as_ref()) {
+                g.add(true, t.clone(), caption.clone(), *w, *h)
+            }
+        }
+        if let Some((t, w, h)) = large.or(full).or(small) {
+            g.add(false, t, caption, w, h)
+        }
+        if g.images.len() == 8 {
+            break;
+        }
+    }
+    g
+}
+#[derive(Deserialize)]
 struct GbProfile {
+    #[serde(rename = "_sText", default)]
+    text: Option<String>,
+    #[serde(rename = "_aPreviewMedia", default)]
+    media: Option<GbPreviewMedia>,
     #[serde(rename = "_aFiles", default)]
     files: Vec<GbFile>,
 }
 
 #[derive(Deserialize)]
 struct GbFile {
+    #[serde(rename = "_nDownloadCount", default)]
+    downloads: Option<u64>,
     #[serde(rename = "_sFile", default)]
     file_name: String,
     #[serde(rename = "_nFilesize", default)]
@@ -630,6 +1071,8 @@ fn parse_gamebanana_subfeed(bytes: &[u8]) -> Result<Vec<Package>, String> {
     let mut packages = Vec::new();
     for rec in feed.records {
         if rec.id == 0
+            || rec.has_files == Some(false)
+            || rec.visibility.eq_ignore_ascii_case("hide")
             || (!rec.model_name.is_empty() && !rec.model_name.eq_ignore_ascii_case("Mod"))
         {
             continue;
@@ -642,22 +1085,29 @@ fn parse_gamebanana_subfeed(bytes: &[u8]) -> Result<Vec<Package>, String> {
             .submitter
             .map(|s| s.name.trim().to_string())
             .unwrap_or_default();
-        let cat_raw = rec
-            .root_category
-            .map(|c| c.name)
-            .unwrap_or_default();
-        let category = gamebanana_category(&cat_raw);
-        let stamp = rec.date_updated.or(rec.date_added).unwrap_or(0);
+        let cat_raw = rec.root_category.map(|c| c.name).unwrap_or_default();
+        let category = gamebanana_category(&cat_raw, &rec.sub.map(|v| v.name).unwrap_or_default());
+        let stamp = rec
+            .modified
+            .max(rec.date_updated)
+            .max(rec.date_added)
+            .unwrap_or(0);
+        let g = gallery(rec.media);
         let profile_url = if rec.profile_url.starts_with("https://gamebanana.com/") {
             rec.profile_url
         } else {
             format!("https://gamebanana.com/mods/{}", rec.id)
         };
         packages.push(Package {
+            thumbnail: g.thumb,
+            previews: g.images,
+            preview_targets: g.targets,
+            likes: rec.likes,
+            views: rec.views,
             source: GAMEBANANA.into(),
             id: format!("gb-{}", rec.id),
             name: name.chars().take(180).collect(),
-            description: format!("来自 GameBanana（{category}）· 点击「安装」自动下载并校验 ZIP 资源包"),
+            description: format!("来自 GameBanana（{category}）· 点击查看预览与详情"),
             author: author.chars().take(120).collect(),
             category,
             version: format!("gb-{stamp}"),
@@ -672,18 +1122,19 @@ fn parse_gamebanana_subfeed(bytes: &[u8]) -> Result<Vec<Package>, String> {
     Ok(packages)
 }
 
+fn select_gamebanana_zip_file(files: &[GbFile]) -> Option<&GbFile> {
+    files.iter().find(|f| {
+        f.file_name.to_ascii_lowercase().ends_with(".zip")
+            && f.file_size <= MAX_DOWNLOAD
+            && gb_url(&f.download_url).is_some()
+    })
+}
 fn pick_gamebanana_zip(bytes: &[u8]) -> Result<(Url, Option<String>), String> {
     let profile: GbProfile =
         serde_json::from_slice(bytes).map_err(|_| "无法解析 GameBanana 资源详情")?;
-    let file = profile
-        .files
-        .into_iter()
-        .find(|f| {
-            f.file_name.to_ascii_lowercase().ends_with(".zip")
-                && !f.download_url.is_empty()
-                && (f.file_size == 0 || f.file_size <= MAX_DOWNLOAD)
-        })
-        .ok_or("该 GameBanana 资源没有可用的 ZIP 压缩包（如仅提供 RAR/7z，请手动下载解压后导入）")?;
+    let file = select_gamebanana_zip_file(&profile.files).ok_or(
+        "该 GameBanana 资源没有可用的 ZIP 压缩包（如仅提供 RAR/7z，请手动下载解压后导入）",
+    )?;
     let url = checked_url(&file.download_url)?;
     if !is_gamebanana_host(url.host_str().unwrap_or_default()) {
         return Err("GameBanana 下载地址域名无效".into());
@@ -692,6 +1143,16 @@ fn pick_gamebanana_zip(bytes: &[u8]) -> Result<(Url, Option<String>), String> {
     Ok((url, md5))
 }
 
+fn verify_blob(bytes: Vec<u8>, sha: &str) -> Result<Vec<u8>, String> {
+    use sha1::{Digest, Sha1};
+    let mut git = Sha1::new();
+    git.update(format!("blob {}\0", bytes.len()));
+    git.update(&bytes);
+    if format!("{:x}", git.finalize()) != sha {
+        return Err("GitHub 文件校验失败".into());
+    }
+    Ok(bytes)
+}
 fn md5_hex(bytes: &[u8]) -> String {
     use md5::{Digest, Md5};
     Md5::digest(bytes)
@@ -700,7 +1161,11 @@ fn md5_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-fn extract_gamebanana(stage: &Path, bytes: &[u8], expected_md5: Option<&str>) -> Result<(), String> {
+fn extract_gamebanana(
+    stage: &Path,
+    bytes: &[u8],
+    expected_md5: Option<&str>,
+) -> Result<(), String> {
     if let Some(expected) = expected_md5 {
         if md5_hex(bytes) != expected {
             return Err("GameBanana 压缩包 MD5 校验不符".into());
@@ -714,6 +1179,7 @@ fn extract_gamebanana(stage: &Path, bytes: &[u8], expected_md5: Option<&str>) ->
     let mut total = 0u64;
     for i in 0..zip.len() {
         let entry = zip.by_index(i).map_err(|e| e.to_string())?;
+
         if entry.is_dir() {
             continue;
         }
@@ -820,6 +1286,7 @@ impl Package {
             }),
         }
     }
+    #[cfg(test)]
     fn unpack(&self, stage: &Path) -> Result<(), String> {
         self.unpack_with_progress(stage, &mut |_, _, _| {})
     }
@@ -843,16 +1310,7 @@ impl Package {
                         &url,
                         MAX_FILE,
                         &mut |loaded, _| emit("downloading", base + loaded, total_expected),
-                        |bytes| {
-                            use sha1::{Digest, Sha1};
-                            let mut git = Sha1::new();
-                            git.update(format!("blob {}\0", bytes.len()));
-                            git.update(&bytes);
-                            if format!("{:x}", git.finalize()) != *sha {
-                                return Err("GitHub 文件校验失败".into());
-                            }
-                            Ok(bytes)
-                        },
+                        |bytes| verify_blob(bytes, sha),
                     )?;
                     completed += bytes.len() as u64;
                     emit("downloading", completed, total_expected);
@@ -884,12 +1342,15 @@ impl Package {
                 let profile_bytes = download_gamebanana(&profile_api, 2 << 20)?;
                 let (zip_url, expected_md5) = pick_gamebanana_zip(&profile_bytes)?;
                 emit("downloading", 0, None);
-                let zip_bytes = download_gamebanana_progress(
-                    &zip_url,
-                    MAX_DOWNLOAD,
-                    &mut |loaded, total| emit("downloading", loaded, total),
-                )?;
-                emit("extracting", zip_bytes.len() as u64, Some(zip_bytes.len() as u64));
+                let zip_bytes =
+                    download_gamebanana_progress(&zip_url, MAX_DOWNLOAD, &mut |loaded, total| {
+                        emit("downloading", loaded, total)
+                    })?;
+                emit(
+                    "extracting",
+                    zip_bytes.len() as u64,
+                    Some(zip_bytes.len() as u64),
+                );
                 extract_gamebanana(stage, &zip_bytes, expected_md5.as_deref())?;
             }
         }
@@ -1055,7 +1516,7 @@ pub async fn fetch_mod_catalog(app: AppHandle, source: String) -> Result<Vec<Pac
             }
         }
         let state = app.state::<Catalog>();
-        let mut catalog = lock(&state.0);
+        let mut catalog = lock(&state.packages);
         if catalog.len() >= 16 && !catalog.contains_key(&source) {
             catalog.pop_first();
         }
@@ -1074,7 +1535,7 @@ pub async fn install_community_mod(
     version: String,
 ) -> Result<Vec<ModItem>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let package = lock(&app.state::<Catalog>().0)
+        let package = lock(&app.state::<Catalog>().packages)
             .get(&source)
             .and_then(|items| items.iter().find(|m| m.id == id && m.version == version))
             .cloned()
@@ -1088,7 +1549,9 @@ pub async fn install_community_mod(
         let emit_id = package.id.clone();
         let emit_app = app.clone();
         package.unpack_with_progress(stage.path(), &mut |phase, loaded, total| {
-            let percent = total.filter(|t| *t > 0).map(|t| ((loaded.min(t) * 100) / t) as u8);
+            let percent = total
+                .filter(|t| *t > 0)
+                .map(|t| ((loaded.min(t) * 100) / t) as u8);
             let _ = emit_app.emit(
                 "flowstrap:mod-progress",
                 json!({
@@ -1386,7 +1849,10 @@ mod tests {
         assert!(pick_gamebanana_zip(&serde_json::to_vec(&rar_only).unwrap()).is_err());
 
         // Wrapped ZIP (`MyMod/content/...` + `README.txt`) extracts cleanly with MD5 check
-        let wrapped = archive(&["MyMod/README.txt", "MyMod/Content/sky/sky512_bk.tex"], b"sky");
+        let wrapped = archive(
+            &["MyMod/README.txt", "MyMod/Content/sky/sky512_bk.tex"],
+            b"sky",
+        );
         let dir = tempfile::tempdir().unwrap();
         let digest = md5_hex(&wrapped);
         extract_gamebanana(dir.path(), &wrapped, Some(&digest)).unwrap();
@@ -1410,21 +1876,139 @@ mod tests {
 
     #[test]
     fn github_domestic_mirror_candidates_preserve_origin_fallback() {
-        let api = checked_url("https://api.github.com/repositories/520583586/git/trees/HEAD?recursive=1").unwrap();
-        let api_routes: Vec<_> = github_mirror_candidates(&api).into_iter().map(|u| u.to_string()).collect();
+        let api =
+            checked_url("https://api.github.com/repositories/520583586/git/trees/HEAD?recursive=1")
+                .unwrap();
+        let api_routes: Vec<_> = github_mirror_candidates(&api)
+            .into_iter()
+            .map(|u| u.to_string())
+            .collect();
         assert_eq!(api_routes[0], format!("https://gh-proxy.org/{api}"));
         assert_eq!(api_routes[1], format!("https://hk.gh-proxy.org/{api}"));
         assert_eq!(api_routes.last().unwrap(), api.as_str());
 
-        let raw = checked_url("https://raw.githubusercontent.com/klikos-modloader/marketplace/abc123/index.json").unwrap();
-        let raw_routes: Vec<_> = github_mirror_candidates(&raw).into_iter().map(|u| u.to_string()).collect();
-        assert_eq!(raw_routes[0], "https://fastly.jsdelivr.net/gh/klikos-modloader/marketplace@abc123/index.json");
+        let raw = checked_url(
+            "https://raw.githubusercontent.com/klikos-modloader/marketplace/abc123/index.json",
+        )
+        .unwrap();
+        let raw_routes: Vec<_> = github_mirror_candidates(&raw)
+            .into_iter()
+            .map(|u| u.to_string())
+            .collect();
+        assert_eq!(
+            raw_routes[0],
+            "https://fastly.jsdelivr.net/gh/klikos-modloader/marketplace@abc123/index.json"
+        );
         assert_eq!(raw_routes[1], format!("https://gh-proxy.org/{raw}"));
-        assert_eq!(raw_routes[2], "https://cdn.jsdelivr.net/gh/klikos-modloader/marketplace@abc123/index.json");
+        assert_eq!(
+            raw_routes[2],
+            "https://cdn.jsdelivr.net/gh/klikos-modloader/marketplace@abc123/index.json"
+        );
         assert_eq!(raw_routes[3], format!("https://cdn.gh-proxy.org/{raw}"));
         assert_eq!(raw_routes.last().unwrap(), raw.as_str());
 
         let other = checked_url("https://example.org/mods.json").unwrap();
         assert_eq!(github_mirror_candidates(&other), vec![other]);
+    }
+
+    #[test]
+    fn feed_previews_and_filters() {
+        let feed = json!({"_aRecords":[
+{"_idRow":1,"_sName":"test","_tsDateModified":9,"_tsDateUpdated":7,"_tsDateAdded":8,"_aRootCategory":{"_sName":"Textures"},"_aSubCategory":{"_sName":"Skybox"},"_nLikeCount":4,"_nViewCount":8,
+"_aPreviewMedia":{"_aImages":[
+{"_sBaseUrl":"https://badgamebanana.com","_sFile":"x"},
+{"_sBaseUrl":"https://gamebanana.com","_sFile":"a..png","_sFile220":"a/b"},
+{"_sBaseUrl":"https://images.gamebanana.com/a","_sFile530":"x.png","_wFile530":530,"_hFile530":99,"_sCaption":" test "}
+]}},
+{"_idRow":2,"_sName":"x","_bHasFiles":false},
+{"_idRow":3,"_sName":"x","_sInitialVisibility":"HiDe"}]});
+        let items = parse_gamebanana_subfeed(feed.to_string().as_bytes()).unwrap();
+        assert_eq!(items.len(), 1);
+        let p = &items[0];
+        assert_eq!(p.version, "gb-9");
+        assert_eq!(p.category, "天空盒");
+        for (sub, cat) in [("Cursor", "光标"), ("Font", "字体"), ("Sound", "音效")] {
+            assert_eq!(gamebanana_category("Textures", sub), cat)
+        }
+        assert_eq!((p.likes, p.views), (Some(4), Some(8)));
+        assert_eq!(p.thumbnail.as_ref().unwrap().width, Some(530));
+        assert_eq!(p.previews.len(), 1);
+        assert_eq!(p.previews[0].caption.as_deref(), Some("test"));
+        for id in ["thumb", "img-0"] {
+            assert!(
+                matches!(&p.preview_targets[id],PreviewTarget::GameBanana(u) if u.as_str()=="https://images.gamebanana.com/a/x.png")
+            )
+        }
+        assert!(!serde_json::to_string(p).unwrap().contains("x.png"));
+    }
+    #[test]
+    fn profile_gallery_and_text() {
+        let image = json!({"_sBaseUrl":"https://gamebanana.com/","_sFile":"full","_sFile220":"tiny","_wFile220":220});
+        let profile = json!({"_sText":"<p>A  &amp; <b>B</b><br/>C</p></div>&lt;&gt;&quot;&#39;&apos;&nbsp;D","_aFiles":[{"_sFile":"a.rar"},{"_sFile":"a.zip","_nFilesize":12,"_nDownloadCount":5,"_sDownloadUrl":"https://gamebanana.com/dl/1"}],"_aPreviewMedia":{"_aImages":vec![image;9]}});
+        let (d, g) = parse_gamebanana_details(profile.to_string().as_bytes()).unwrap();
+        assert_eq!(d.description.as_deref(), Some("A & B\nC\n<>\"'' D"));
+        assert_eq!(d.file_name.as_deref(), Some("a.zip"));
+        assert_eq!((d.size, d.download_count), (Some(12), Some(5)));
+        assert_eq!(d.previews.len(), 8);
+        assert_eq!(g.thumb.unwrap().width, Some(220));
+        assert!(matches!(&g.targets["img-7"],PreviewTarget::GameBanana(u) if u.path()=="/full"));
+        assert_eq!(strip_html_text(&"字".repeat(4001)).chars().count(), 4000);
+    }
+    #[test]
+    fn preview_signatures() {
+        for (data, mime) in [
+            (b"\x89PNG\r\n\x1a\n".as_slice(), "image/png"),
+            (b"\xff\xd8\xff", "image/jpeg"),
+            (b"RIFF1234WEBP", "image/webp"),
+            (b"GIF87a", "image/gif"),
+            (b"GIF89a", "image/gif"),
+        ] {
+            assert_eq!(detect_image_mime(data), Some(mime))
+        }
+        for data in [b"<svg>".as_slice(), b"<html>", b"", b"RIFF1234WAVE"] {
+            assert_eq!(detect_image_mime(data), None)
+        }
+    }
+    #[test]
+    fn cursor_gallery() {
+        for year in [2006, 2013] {
+            let tree=["ArrowCursor.png","ArrowFarCursor.png"].map(|f|json!({"path":format!("Bloxstrap/Resources/Mods/Cursor/From{year}/{f}"),"mode":"100644","sha":"a".repeat(40),"size":20}));
+            let p = github(
+                BLOX,
+                json!({"tree":tree,"truncated":false})
+                    .to_string()
+                    .as_bytes(),
+            )
+            .unwrap()
+            .remove(0);
+            assert_eq!(p.thumbnail.unwrap().id, "thumb");
+            assert_eq!(
+                p.previews.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(),
+                ["img-0", "img-1"]
+            );
+            assert_eq!(p.preview_targets.len(), 3);
+        }
+    }
+    #[test]
+    fn manifest_gallery() {
+        let parse = |thumb: &str, images: Vec<&str>| {
+            let mut m = entry();
+            m["thumbnail"] = json!(thumb);
+            m["previews"] = json!(images);
+            manifest(
+                SOURCE,
+                json!({"schemaVersion":1,"mods":[m]}).to_string().as_bytes(),
+            )
+        };
+        let url = "https://example.org/a.png";
+        for (t, v) in [(url, vec![]), (" ", vec!["", url]), (url, vec![url])] {
+            let p = parse(t, v).unwrap().remove(0);
+            assert_eq!(p.thumbnail.unwrap().id, "thumb");
+            assert_eq!(p.previews[0].id, "img-0");
+            assert_eq!(p.preview_targets.len(), 2);
+        }
+        assert!(parse("http://example.org", vec![]).is_err());
+        assert!(parse("", vec!["https://127.0.0.1/a"]).is_err());
+        assert!(parse("", vec![url; 9]).is_err());
     }
 }

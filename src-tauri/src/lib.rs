@@ -718,6 +718,8 @@ pub fn run() {
             scan_cache,
             clean_cache,
             community::fetch_mod_catalog,
+            community::fetch_mod_thumbnail,
+            community::fetch_mod_details,
             community::install_community_mod,
             scan_mods,
             import_mod,
