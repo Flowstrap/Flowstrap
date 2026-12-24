@@ -9,3 +9,4 @@ test-results/
 src-tauri/resources/ffmpeg.exe
 src-tauri/resources/ffmpeg-license.txt
 /mobile/
+/org-profile/
