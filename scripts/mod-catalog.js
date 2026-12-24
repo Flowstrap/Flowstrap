@@ -266,10 +266,28 @@ export function createModCatalog({ getState, call, isTauri, mergeMods, renderMod
     $('modLibrary').hidden = !showLibrary;
     document.querySelector('.scroll-area').scrollTop = 0;
   }
+  const ALL_FILTER = '__all__';
+  const filterValue = select => !select || select.value === ALL_FILTER ? '' : select.value;
+  function makeOption(text, value, selected = false) {
+    const opt = document.createElement('m3e-option');
+    opt.value = value;
+    opt.textContent = text;
+    if (selected) {
+      opt.selected = true;
+      opt.setAttribute('selected', '');
+    }
+    return opt;
+  }
   function options(select, title, values, text = value => value) {
-    const old = select.value;
-    select.replaceChildren(new Option(title, ''), ...values.map(value => new Option(text(value), value)));
-    if (values.includes(old)) select.value = old;
+    const current = filterValue(select);
+    const old = values.includes(current) ? current : ALL_FILTER;
+    const arrow = select.querySelector('[slot="arrow"]');
+    const list = [
+      makeOption(title, ALL_FILTER, old === ALL_FILTER),
+      ...values.map(value => makeOption(text(value), value, value === old))
+    ];
+    select.replaceChildren(...(arrow ? [arrow, ...list] : list));
+    select.value = old;
   }
   function filters() {
     options(category, '全部分类', [...new Set(items().map(item => item.category))]);
@@ -313,8 +331,10 @@ export function createModCatalog({ getState, call, isTauri, mergeMods, renderMod
     for (const mod of getState().mods) if (mod.community) local.set(key(mod.community), mod);
     const all = items();
     const query = $('catalogSearch').value.trim().toLowerCase();
-    visible = all.filter(item => (!category.value || category.value === item.category) &&
-      (!sourceFilter.value || sourceFilter.value === item.source) &&
+    const selectedCategory = filterValue(category);
+    const selectedSource = filterValue(sourceFilter);
+    visible = all.filter(item => (!selectedCategory || selectedCategory === item.category) &&
+      (!selectedSource || selectedSource === item.source) &&
       [item.name, item.author, item.description, item.category, item.source, item.id].some(s => String(s || '').toLowerCase().includes(query)));
     const count = all.filter(canUpdate).length;
     $('modUpdatesBtn').hidden = !count;
@@ -703,7 +723,9 @@ export function createModCatalog({ getState, call, isTauri, mergeMods, renderMod
   });
   function filterChanged() { limit = batch; render(); }
   $('catalogMore').onclick = () => { limit += batch; render(); };
-  $('catalogSearch').oninput = category.onchange = sourceFilter.onchange = filterChanged;
+  $('catalogSearch').oninput = filterChanged;
+  category.addEventListener('change', filterChanged);
+  sourceFilter.addEventListener('change', filterChanged);
   $('catalogSearchBar').addEventListener('clear', () => { $('catalogSearch').value = ''; filterChanged(); });
   $('catalogGrid').onclick = e => {
     const thumbBtn = e.target.closest('button.catalog-thumb[data-details]');

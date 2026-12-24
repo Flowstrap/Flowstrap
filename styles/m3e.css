@@ -725,11 +725,36 @@ m3e-theme {
   color: var(--sys-on-surface-variant);
 }
 
-/* M3E Connected Button Group */
+/* M3E Connected Button Group (borderless expressive tonal segments) */
 .connected-group {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 0;
+  gap: 3px;
+  --m3e-segmented-button-outline-thickness: 0px;
+}
+.connected-group m3e-button-segment {
+  background: var(--sys-surface-container-highest);
+  border-radius: 8px;
+  transition: border-radius 0.22s var(--m3e-spring-spatial), background-color 0.18s var(--m3e-spring-effects);
+}
+.connected-group m3e-button-segment:first-child { border-radius: 24px 8px 8px 24px; }
+.connected-group m3e-button-segment:last-child { border-radius: 8px 24px 24px 8px; }
+.connected-group m3e-button-segment:only-child { border-radius: var(--shape-full); }
+.connected-group m3e-button-segment[checked] {
+  background: var(--sys-secondary-container);
+  color: var(--sys-on-secondary-container);
+  border-radius: var(--shape-full);
+}
+#quickFlagChips m3e-filter-chip {
+  --m3e-outlined-chip-outline-thickness: 0px;
+  --m3e-chip-selected-outline-thickness: 0px;
+  --m3e-chip-container-shape: var(--shape-full);
+  --m3e-elevated-chip-container-color: var(--sys-surface-container-highest);
+  --m3e-elevated-chip-elevation: none;
+  --m3e-elevated-chip-hover-elevation: none;
+  --m3e-chip-selected-container-color: var(--sys-secondary-container);
+  --m3e-chip-selected-label-text-color: var(--sys-on-secondary-container);
+  --m3e-chip-selected-icon-color: var(--sys-on-secondary-container);
 }
 
 /* Filled M3 Inputs */
@@ -763,12 +788,11 @@ m3e-theme {
 #rbLinker .rb-actions { flex-wrap: wrap; gap: 8px; }
 #rbLinker .rb-actions .item-copy { min-width: 170px; }
 
-/* Settings rows supply their own labels. The outlined field keeps the value
-   and arrow on the same centerline without a floating-label reservation. */
+/* Settings rows supply their own labels. Keep pure tonal surface with no 1px hairline outline. */
 .m3-select-field {
   flex: 0 0 min(268px, 46%);
   min-width: 190px;
-  border-radius: var(--shape-md);
+  border-radius: var(--shape-lg);
   background: var(--sys-surface-container-highest);
   --md-sys-density-scale: -2;
   --m3e-form-field-width: 100%;
@@ -778,10 +802,10 @@ m3e-theme {
   --m3e-form-field-color: var(--sys-on-surface);
   --m3e-form-field-outline-color: transparent;
   --m3e-form-field-focused-outline-color: var(--sys-primary);
-  --m3e-outlined-form-field-container-shape: var(--shape-md);
+  --m3e-outlined-form-field-container-shape: var(--shape-lg);
 }
-.m3-select-field:hover { --m3e-form-field-outline-color: var(--sys-outline-variant); }
 .m3-select-field:has([aria-expanded="true"]) { --m3e-form-field-outline-color: var(--sys-primary); }
+.m3-text-field { min-width: 180px; }
 .m3-select { width: 100%; min-width: 0; }
 .m3-select [slot="arrow"] { color: var(--sys-on-surface-variant); }
 .m3-select[aria-expanded="true"] [slot="arrow"] { color: var(--sys-primary); rotate: 180deg; }
@@ -790,8 +814,7 @@ m3e-theme {
 .m3-select-panel {
   --m3e-option-panel-container-shape: var(--shape-lg);
   --m3e-option-panel-container-color: var(--sys-surface-container-low);
-  --m3e-option-panel-container-elevation: 0 0 0 1px color-mix(in srgb, var(--sys-outline-variant) 45%, transparent),
-    0 4px 16px rgb(0 0 0 / 14%);
+  --m3e-option-panel-container-elevation: 0 6px 20px rgb(0 0 0 / 18%);
   --m3e-option-panel-container-padding-inline: 6px;
   --m3e-option-panel-container-padding-block: 6px;
   --m3e-option-container-height: 46px;
@@ -1019,11 +1042,8 @@ m3e-theme {
 .ap-tile { background: var(--sys-surface-container-high); padding: 10px 12px; border-radius: 18px; gap: 6px; }
 .ap-wide { grid-column: 1 / -1; }
 .ap-tile-motion.is-enabled { background: var(--sys-secondary-container); color: var(--sys-on-secondary-container); }
-.ap-stretch { width: 100%; gap: 3px; --m3e-segmented-button-outline-thickness: 0px; }
-.ap-stretch m3e-button-segment { flex: 1 1 auto; background: var(--sys-surface-container-highest); border-radius: 8px; }
-.ap-stretch m3e-button-segment:first-child { border-radius: 24px 8px 8px 24px; }
-.ap-stretch m3e-button-segment:last-child { border-radius: 8px 24px 24px 8px; }
-.ap-stretch m3e-button-segment[checked] { background: var(--sys-secondary-container); }
+.ap-stretch { width: 100%; }
+.ap-stretch m3e-button-segment { flex: 1 1 auto; }
 .ap-preview-stage { display: grid; place-items: center; background: var(--sys-surface-container-low); border-radius: 22px; }
 #splashPreviewBox { background: transparent; zoom: .82; }
 .ap-sample-row { padding: 10px; background: var(--sys-surface-container-high); border-radius: 20px; font-size: 13px; }
@@ -1154,11 +1174,10 @@ m3e-theme {
 .modal-heading, .modal-actions { display: flex; align-items: center; justify-content: space-between; }
 .modal-heading h1 { margin: 0; font-size: 20px; overflow-wrap: anywhere; }
 .modal-actions { justify-content: flex-end; gap: 8px; }
-#closeJsonModalBtn {
-  display: grid; place-items: center; background: transparent; border: none; color: inherit;
-  border-radius: var(--shape-full); width: 40px; height: 40px; cursor: pointer;
+.modal-heading m3e-icon-button {
+  flex: none;
+  color: inherit;
 }
-#closeJsonModalBtn:hover { background: var(--sys-surface-container-highest); }
 .modal-textarea {
   width: 100%;
   min-height: 240px;
@@ -1299,10 +1318,14 @@ m3e-theme {
 /* Community resources */
 #page-mods [hidden] { display: none; }
 #modLibrary:not([hidden]) { display: grid; gap: 28px; grid-template-columns: minmax(0, 1fr); }
-.catalog-filters { display: grid; grid-template-columns: minmax(0, 1fr) 144px 176px; align-items: center; gap: 10px; }
+.catalog-filters { display: grid; grid-template-columns: minmax(0, 1fr) 156px 188px; align-items: center; gap: 10px; }
 .catalog-filters > * { min-width: 0; width: 100%; }
-.catalog-filters select { cursor: pointer; text-overflow: ellipsis; padding-inline: 15px; border-inline-end: 12px solid transparent; border-radius: var(--shape-full); }
-.catalog-filters option { color: var(--sys-on-surface); background: var(--sys-surface-container-high); }
+.catalog-select-field {
+  flex: none;
+  min-width: 0;
+  border-radius: var(--shape-full);
+  --m3e-outlined-form-field-container-shape: var(--shape-full);
+}
 #catalogGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 12px; }
 #catalogGrid .empty-block { grid-column: 1 / -1; }
 #catalogErrors { padding: 14px 18px; color: var(--sys-on-error-container); background: var(--sys-error-container); border-radius: var(--shape-lg); }

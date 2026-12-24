@@ -566,7 +566,7 @@
                   <div class="add-grid app-picker">
                     <input class="m3-input" id="customAppName" type="text" aria-label="程序名称" placeholder="程序名称" />
                     <input class="m3-input mono" id="customAppPath" type="text" aria-label="程序路径" placeholder="本机 .exe 绝对路径" />
-                    <m3e-button variant="outlined" id="chooseAppBtn">浏览</m3e-button>
+                    <m3e-button variant="tonal" id="chooseAppBtn">浏览</m3e-button>
                     <m3e-button variant="filled" id="addCustomAppBtn">
                       <span class="ico sm" slot="icon" data-ico="plus"></span>
                       添加
@@ -630,7 +630,7 @@
                     </div>
                     <div class="fps-badge" id="fpsValueReadout">默认</div>
                   </div>
-                  <m3e-slider id="fpsSlider" size="medium" labelled min="0" max="360" step="1" aria-label="帧率上限">
+                  <m3e-slider id="fpsSlider" size="small" labelled min="0" max="360" step="1" aria-label="帧率上限">
                     <m3e-slider-thumb id="fpsSliderThumb" value="0"></m3e-slider-thumb>
                   </m3e-slider>
                   <m3e-segmented-button class="connected-group" id="fpsPresetChips" aria-label="常用帧率">
@@ -760,11 +760,11 @@
                       <span class="ico sm" slot="icon" data-ico="upload"></span>
                       导入文件
                     </m3e-button>
-                    <m3e-button variant="outlined" id="exportFlagsFileBtn">
+                    <m3e-button variant="tonal" id="exportFlagsFileBtn">
                       <span class="ico sm" slot="icon" data-ico="download"></span>
                       导出文件
                     </m3e-button>
-                    <m3e-button variant="outlined" id="importFlagsBtn">JSON 文本</m3e-button>
+                    <m3e-button variant="tonal" id="importFlagsBtn">JSON 文本</m3e-button>
                   </div>
                 </div>
                 <input type="file" id="flagsFileInput" accept=".json,application/json" hidden />
@@ -784,12 +784,12 @@
                     <span class="heading-hint">无需记忆英文名，直接点选</span>
                   </div>
                   <m3e-chip-set id="quickFlagChips">
-                    <m3e-filter-chip data-quick-flag="DFFlagDisableDPIScale" data-quick-val="True">关闭高分屏缩放</m3e-filter-chip>
-                    <m3e-filter-chip data-quick-flag="FFlagDebugSkyGray" data-quick-val="True">灰色纯净天空</m3e-filter-chip>
-                    <m3e-filter-chip data-quick-flag="FIntFRMMaxGrassDistance" data-quick-val="0">隐藏远景草地</m3e-filter-chip>
-                    <m3e-filter-chip data-quick-flag="DFFlagDebugPauseVoxelizer" data-quick-val="True">暂停体素光照</m3e-filter-chip>
-                    <m3e-filter-chip data-quick-flag="FFlagHandleAltEnterFullscreenManually" data-quick-val="False">禁用 Alt+Enter</m3e-filter-chip>
-                    <m3e-filter-chip data-quick-flag="DFIntDebugFRMQualityLevelOverride" data-quick-val="1">锁定 1 档低画质</m3e-filter-chip>
+                    <m3e-filter-chip variant="elevated" data-quick-flag="DFFlagDisableDPIScale" data-quick-val="True">关闭高分屏缩放</m3e-filter-chip>
+                    <m3e-filter-chip variant="elevated" data-quick-flag="FFlagDebugSkyGray" data-quick-val="True">灰色纯净天空</m3e-filter-chip>
+                    <m3e-filter-chip variant="elevated" data-quick-flag="FIntFRMMaxGrassDistance" data-quick-val="0">隐藏远景草地</m3e-filter-chip>
+                    <m3e-filter-chip variant="elevated" data-quick-flag="DFFlagDebugPauseVoxelizer" data-quick-val="True">暂停体素光照</m3e-filter-chip>
+                    <m3e-filter-chip variant="elevated" data-quick-flag="FFlagHandleAltEnterFullscreenManually" data-quick-val="False">禁用 Alt+Enter</m3e-filter-chip>
+                    <m3e-filter-chip variant="elevated" data-quick-flag="DFIntDebugFRMQualityLevelOverride" data-quick-val="1">锁定 1 档低画质</m3e-filter-chip>
                   </m3e-chip-set>
                 </div>
 
@@ -842,8 +842,18 @@
                     <span class="ico sm" slot="leading" data-ico="search"></span>
                     <input slot="input" id="catalogSearch" type="text" placeholder="搜索资源包、作者或描述" aria-label="搜索社区资源" />
                   </m3e-search-bar>
-                  <select id="catalogCategory" class="m3-input" aria-label="分类"></select>
-                  <select id="catalogSource" class="m3-input" aria-label="来源"></select>
+                  <m3e-form-field class="m3-select-field catalog-select-field" variant="outlined" hide-subscript="always">
+                    <m3e-select class="m3-select" panel-class="m3-select-panel" id="catalogCategory" aria-label="分类">
+                      <span slot="arrow" class="ico sm" data-ico="chevronDown" aria-hidden="true"></span>
+                      <m3e-option value="__all__" selected>全部分类</m3e-option>
+                    </m3e-select>
+                  </m3e-form-field>
+                  <m3e-form-field class="m3-select-field catalog-select-field" variant="outlined" hide-subscript="always">
+                    <m3e-select class="m3-select" panel-class="m3-select-panel" id="catalogSource" aria-label="来源">
+                      <span slot="arrow" class="ico sm" data-ico="chevronDown" aria-hidden="true"></span>
+                      <m3e-option value="__all__" selected>全部来源</m3e-option>
+                    </m3e-select>
+                  </m3e-form-field>
                 </div>
                 <div class="group-heading">
                   <span id="catalogCount" class="heading-hint" role="status"></span>
@@ -857,7 +867,7 @@
                 <div class="group-heading">
                   <span>本地资源包</span>
                   <div class="heading-actions">
-                    <m3e-button variant="outlined" id="rescanModsBtn">
+                    <m3e-button variant="tonal" id="rescanModsBtn">
                       <span class="ico sm" slot="icon" data-ico="refresh"></span>
                       扫描 Mods
                     </m3e-button>
@@ -1204,7 +1214,7 @@
                       <div class="item-desc" id="customVersionStatus">当前跟随分支最新；也可直接粘贴 version-xxxxxxxxxxxxxxxx 立即下载</div>
                     </div>
                     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
-                      <m3e-form-field variant="outlined" hide-subscript="always" style="width: 230px;">
+                      <m3e-form-field class="m3-select-field m3-text-field" variant="outlined" hide-subscript="always" style="width: 230px; flex-basis: 230px;">
                         <input id="inpCustomVersion" type="text" placeholder="version-xxxxxxxxxxxxxxxx" autocomplete="off" spellcheck="false">
                       </m3e-form-field>
                       <m3e-button variant="tonal" id="clearCustomVersionBtn">恢复自动</m3e-button>
@@ -1218,7 +1228,7 @@
                 <div class="group-heading">
                   <span>缓存清理</span>
                   <div class="heading-actions">
-                    <m3e-button variant="outlined" id="rescanCacheBtn">扫描缓存</m3e-button>
+                    <m3e-button variant="tonal" id="rescanCacheBtn">扫描缓存</m3e-button>
                     <m3e-button variant="filled" id="cleanCacheBtn">
                       <span class="ico sm" slot="icon" data-ico="trash"></span>
                       清理 <span id="cacheTotalText">0 MB</span>
@@ -1237,7 +1247,7 @@
                       <div class="item-desc">将外观、引擎、FastFlags 与渠道设置导出为 JSON 备份文件，换电脑时一键恢复。</div>
                     </div>
                     <div class="heading-actions">
-                      <m3e-button variant="outlined" id="importFullConfigBtn">
+                      <m3e-button variant="tonal" id="importFullConfigBtn">
                         <span class="ico sm" slot="icon" data-ico="upload"></span>
                         导入备份
                       </m3e-button>
@@ -1368,7 +1378,7 @@
     <dialog class="modal-dialog mod-dialog" id="modDetails" closedby="any" aria-labelledby="modDetailTitle">
       <form class="modal-heading" method="dialog">
         <h1 id="modDetailTitle"></h1>
-        <button type="submit" aria-label="关闭" autofocus><span class="ico" data-ico="close"></span></button>
+        <m3e-icon-button type="submit" variant="standard" aria-label="关闭" autofocus><span class="ico" data-ico="close"></span></m3e-icon-button>
       </form>
       <div class="mod-preview-stage" id="modPreviewStage" hidden>
         <div class="mod-preview-viewport">
@@ -1395,7 +1405,7 @@
     <dialog class="modal-dialog mod-dialog" id="modSources" aria-labelledby="modSourcesTitle">
       <form class="modal-heading" method="dialog">
         <h1 id="modSourcesTitle">清单源</h1>
-        <button type="submit" aria-label="关闭"><span class="ico" data-ico="close"></span></button>
+        <m3e-icon-button type="submit" variant="standard" aria-label="关闭"><span class="ico" data-ico="close"></span></m3e-icon-button>
       </form>
       <div class="m3e-list-item">
         <div class="item-copy"><div class="item-title">启动时检查更新</div><div class="item-desc">仅检查已安装资源的来源，不自动下载。</div></div>
@@ -1415,9 +1425,9 @@
     <dialog class="modal-dialog" id="jsonModal" closedby="any" aria-labelledby="jsonModalTitle">
       <form method="dialog" class="modal-heading">
         <h1 id="jsonModalTitle">ClientAppSettings.json</h1>
-        <button type="submit" id="closeJsonModalBtn" aria-label="关闭">
+        <m3e-icon-button type="submit" variant="standard" id="closeJsonModalBtn" aria-label="关闭">
           <span class="ico" data-ico="close"></span>
-        </button>
+        </m3e-icon-button>
       </form>
       <textarea class="modal-textarea" id="jsonModalTextarea" aria-label="FastFlags JSON" aria-describedby="jsonHint" spellcheck="false" autofocus></textarea>
       <div class="item-desc" id="jsonHint" role="status"></div>
