@@ -92,7 +92,7 @@ jobs:
       - name: Render light and dark update banners
         env:
           VERSION: ${{ needs.release-please.outputs.version }}
-        run: node scripts/generate-release-banner.mjs --changelog --to "$env:VERSION" --pack release-art
+        run: node tools/generate-release-banner.mjs --changelog --to "$env:VERSION" --pack release-art
 
       - name: Upload and verify assets, then publish with themed release notes
         env:
@@ -100,4 +100,4 @@ jobs:
           RELEASE_ID: ${{ needs.release-please.outputs.release_id }}
           TAG: ${{ needs.release-please.outputs.tag_name }}
           VERSION: ${{ needs.release-please.outputs.version }}
-        run: node scripts/publish-release-banner.mjs
+        run: node tools/publish-release-banner.mjs

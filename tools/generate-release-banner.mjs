@@ -4,7 +4,7 @@ import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { dirname, extname, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { chromium } from 'playwright-core';
-import { BANNER_RATIOS, CHANNEL_PRESETS, bannerPalette, detectChannelFromVersion, renderBannerSvg } from './release-banner.js';
+import { BANNER_RATIOS, CHANNEL_PRESETS, bannerPalette, detectChannelFromVersion, renderBannerSvg } from '../scripts/release-banner.js';
 
 // The 0.4.0 barrel imports extensionless ESM modules that only bundlers
 // resolve. Load its HCT entry in Node without starting a Vite server.

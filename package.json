@@ -7,12 +7,14 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 1420",
     "build": "vite build",
-    "banner": "node scripts/generate-release-banner.mjs",
+    "banner": "node tools/generate-release-banner.mjs",
     "preview": "vite preview --host 127.0.0.1",
-    "tauri": "node scripts/run-tauri.js",
-    "tauri:dev": "node scripts/run-tauri.js dev",
-    "tauri:build": "node scripts/run-tauri.js build",
-    "prepare:ffmpeg": "node scripts/prepare-ffmpeg.js"
+    "test": "node --test tests/release-banner.mjs tests/time-palette.mjs",
+    "test:e2e": "node tests/overlay.mjs && node tests/mod-catalog.mjs && node tests/accounts.mjs",
+    "tauri": "node tools/run-tauri.js",
+    "tauri:dev": "node tools/run-tauri.js dev",
+    "tauri:build": "node tools/run-tauri.js build",
+    "prepare:ffmpeg": "node tools/prepare-ffmpeg.js"
   },
   "dependencies": {
     "@m3e/web": "2.14.1",

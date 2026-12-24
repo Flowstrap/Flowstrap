@@ -3,6 +3,7 @@ dist/
 src-tauri/target/
 src-tauri/gen/
 .tools/
+.ruff_cache/
 test-results/
 *.log
 src-tauri/resources/ffmpeg.exe

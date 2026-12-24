@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import test from 'node:test';
 import { BANNER_RATIOS, CHANNEL_PRESETS, bannerPalette, detectChannelFromVersion, renderBannerSvg } from '../scripts/release-banner.js';
-import { publishRelease, withUpdateBanner } from '../scripts/publish-release-banner.mjs';
+import { publishRelease, withUpdateBanner } from '../tools/publish-release-banner.mjs';
 
 const { Hct } = await import(new URL('hct/hct.js', import.meta.resolve('@material/material-color-utilities')));
 const daily = '0.1.6-alpha+daily.62.1.2026-12-21';

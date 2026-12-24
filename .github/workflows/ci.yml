@@ -79,17 +79,17 @@ jobs:
         run: npm run build
 
       - name: Check banners, time palette and release notes
-        run: node --test tests/release-banner.mjs tests/time-palette.mjs
+        run: npm test
 
-      - name: Check launcher settings and chat in Edge
-        run: node tests/overlay.mjs
+      - name: Check launcher UI, mods, accounts and chat in Edge
+        run: npm run test:e2e
 
       - name: Test RB-Linker and live chat
         run: cargo test --manifest-path src-tauri/rb-linker-rs/Cargo.toml --target-dir src-tauri/target --lib
 
       - name: Run Rust unit tests
         run: |
-          foreach ($suite in 'app_update', 'installer', 'deployment', 'relay', 'linker', 'overlay') {
+          foreach ($suite in 'accounts', 'app_update', 'community', 'installer', 'deployment', 'relay', 'linker', 'overlay') {
             cargo test --manifest-path src-tauri/Cargo.toml --lib "${suite}::"
             if ($LASTEXITCODE -ne 0) { throw "Failed Rust tests: $suite" }
           }
@@ -146,7 +146,7 @@ jobs:
         env:
           PREVIOUS: ${{ steps.previous.outputs.version }}
           VERSION: ${{ steps.stamp.outputs.version }}
-        run: node scripts/generate-release-banner.mjs "--from=$env:PREVIOUS" --to "$env:VERSION" --pack release-art
+        run: node tools/generate-release-banner.mjs "--from=$env:PREVIOUS" --to "$env:VERSION" --pack release-art
 
       - name: Upload Daily PNG and SVG artwork
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
