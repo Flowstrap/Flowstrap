@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.1.8-alpha](https://github.com/Flowstrap/Flowstrap/compare/v0.1.7-alpha...v0.1.8-alpha) (2026-12-24)
+
+
+### 新功能
+
+* **accounts:** 将启动账号管理独立为专用页面并支持筛选与关联总览 ([8b39279](https://github.com/Flowstrap/Flowstrap/commit/8b39279a82881c1c1d2bd9bfb039bf92c67f44cb))
+* **accounts:** 持久化缓存 Roblox 头像并自动后台补拉 ([f88050d](https://github.com/Flowstrap/Flowstrap/commit/f88050d6d606b587c00fd82cd330e29d6cd19960))
+* **accounts:** 新增主页启动账号管理、DPAPI 凭据库与 RB-Linker 关联监测 ([08b4287](https://github.com/Flowstrap/Flowstrap/commit/08b4287766075de7def56cfb7381c5f6005217c9))
+* **appearance:** 重构外观页面为等高双栏 M3E Bento 布局 ([d39de13](https://github.com/Flowstrap/Flowstrap/commit/d39de13a055e0b0a4175788d0326a842d079a734))
+* **mods,theme:** 社区 Mods 查询下载接入国内镜像加速并优化自定义莫奈取色 ([c86d5fa](https://github.com/Flowstrap/Flowstrap/commit/c86d5fab3447bc41a023c99176623f74054f4e1a))
+* **mods:** 完善 GameBanana 数据源并新增社区资源缩略图与多图预览 ([7396c64](https://github.com/Flowstrap/Flowstrap/commit/7396c643137be716b18fdce9674649d8e9a90ee5))
+* **mods:** 社区 Mod 下载接入流式进度事件与卡片实时进度条 ([735fc2a](https://github.com/Flowstrap/Flowstrap/commit/735fc2a7f13b46fb1161a41a38a37519ccc5b0d6))
+* **mods:** 社区目录支持浏览、MD5 校验与安装 GameBanana Roblox 资源 ([25987a4](https://github.com/Flowstrap/Flowstrap/commit/25987a423d62f90bb4e164ed478aae862d8c3697))
+* **update:** 合并更新横幅为一体化卡片并加入 M3E Expressive 动态动效 ([b7b167c](https://github.com/Flowstrap/Flowstrap/commit/b7b167cd57e83d66cabc566ce4905822cb5d8004))
+* **website:** add bilingual M3E Flowstrap Mobile showcase and download page ([6cba27d](https://github.com/Flowstrap/Flowstrap/commit/6cba27dd831d4bff3f9bc2c98385fee19f162e1f))
+
+
+### 问题修复
+
+* **accounts:** 修复启动票据 HTTP 415 并优化账号管理页 M3E 布局 ([40f3a3b](https://github.com/Flowstrap/Flowstrap/commit/40f3a3b7c4ce33b46d5e8396193ac91dbfb1a28b))
+* **accounts:** 修复官方登录窗口 Cookie 读取、系统代理探测与状态提示 ([bfc3e58](https://github.com/Flowstrap/Flowstrap/commit/bfc3e5827c61137565f0e3fec0354d9c7d427773))
+* **overlay:** 修复状态胶囊 Ping 固定不变，支持同机房边缘节点与 TLS 探测回退 ([85d0f7f](https://github.com/Flowstrap/Flowstrap/commit/85d0f7f9a64e50844a1880e1c5942aa218d4d1ac))
+* **protocol:** 单实例互斥与协议深链热转发，避免多开启动器 ([290f426](https://github.com/Flowstrap/Flowstrap/commit/290f4265be1a65eddf9f733271de7cc92777559b))
+* **protocol:** 支持通用 roblox:// 应用内深链并排除 mobile 目录 ([4f638c8](https://github.com/Flowstrap/Flowstrap/commit/4f638c811e1c6e8119d5f40641fd264e4109c04e))
+* **theme:** 让应用内版本横幅完全融入当前莫奈主题色系 ([d3d7867](https://github.com/Flowstrap/Flowstrap/commit/d3d7867fce880e7794efae2ad31428dfe6bc84c0))
+
+
+### 性能优化
+
+* **update:** 为 Daily 下载启用 4 路并发 Range 分片、慢线竞速与断点续传 ([311c852](https://github.com/Flowstrap/Flowstrap/commit/311c85284d1c54f4a30d00e4a6acfd0787721613))
+
 ## [0.1.7-alpha](https://github.com/Flowstrap/Flowstrap/compare/v0.1.6-alpha...v0.1.7-alpha) (2026-12-21)
 
 
