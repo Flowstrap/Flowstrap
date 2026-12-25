@@ -1,9 +1,15 @@
 use super::*;
 use std::collections::BTreeMap;
 
+pub const UNLIMITED_FPS: u64 = 9999;
+
+pub fn is_valid_fps(fps: u64) -> bool {
+    fps <= 360 || fps == UNLIMITED_FPS
+}
+
 // Do not roll back unrelated preferences the player saved since the last launch.
 pub fn fps(settings:&Path, original:&Path, requested:u64)->Result<(),String>{
-    if requested>360 {return Err("帧率超出范围".into());}
+    if !is_valid_fps(requested) {return Err("帧率超出范围".into());}
     if requested==0 && !original.exists() {return Ok(());}
     guard_path(settings)?;
     guard_path(original)?;
@@ -205,5 +211,35 @@ pub fn apply(mods:&Path,fonts:&Path,dir:&Path,backup:&Path,cfg:&Value,check:&imp
     });
     if let Err(error)=result {restore(dir,backup,&manifest)?;fs::remove_file(file).map_err(io_error)?;return Err(error);}
     Ok(if conflicts==0 {vec![]}else{vec![format!("{conflicts} 处资源冲突，按文件夹名称排序后者优先，字体最后应用")]})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unlimited_fps_9999_is_valid_and_written() {
+        assert!(is_valid_fps(0));
+        assert!(is_valid_fps(360));
+        assert!(is_valid_fps(9999));
+        assert!(!is_valid_fps(361));
+        assert!(!is_valid_fps(10000));
+
+        let dir = std::env::temp_dir().join(format!("flowstrap-fps-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let settings = dir.join("GlobalBasicSettings_13.xml");
+        let original = dir.join("fps-original.json");
+        fs::write(&settings, "<roblox><Properties><int name=\"FramerateCap\">60</int></Properties></roblox>").unwrap();
+
+        fps(&settings, &original, 9999).unwrap();
+        let updated = fs::read_to_string(&settings).unwrap();
+        assert!(updated.contains("<int name=\"FramerateCap\">9999</int>"));
+
+        fps(&settings, &original, 0).unwrap();
+        let restored = fs::read_to_string(&settings).unwrap();
+        assert!(restored.contains("<int name=\"FramerateCap\">60</int>"));
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 

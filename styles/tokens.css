@@ -5,7 +5,7 @@
 :root {
   color-scheme: light dark;
   --font-sans: 'Inter', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-mono: 'JetBrains Mono', 'Noto Sans SC', ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* Official Material 3 Expressive Spring Motion */
   --m3e-spring-spatial: cubic-bezier(0.38, 1.21, 0.22, 1);

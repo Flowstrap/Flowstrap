@@ -963,10 +963,17 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     document.getElementById('copyJoinLinkBtn').hidden = !enabled || !joinStatus?.url;
   }
 
+  function formatFpsBadge(fps) {
+    if (fps === 0) return '默认';
+    if (fps === 9999) return '无限制 (9999)';
+    return `${fps} FPS`;
+  }
+
   function updateKPIs() {
-    document.getElementById('kpiFps').textContent = state.engine.fps === 0 ? '默认' : String(state.engine.fps);
+    document.getElementById('kpiFps').textContent = state.engine.fps === 0 ? '默认' : state.engine.fps === 9999 ? '无限制' : String(state.engine.fps);
     document.getElementById('kpiRenderer').textContent = state.engine.renderer === 'Automatic' ? '自动渲染' : state.engine.renderer;
-    document.getElementById('heroSubLine').textContent = `${state.deployment.channel} 渠道 · ${state.engine.fps === 0 ? '默认帧率' : state.engine.fps + ' FPS'} · ${state.engine.renderer === 'Automatic' ? '自动渲染' : state.engine.renderer}`;
+    const heroFps = state.engine.fps === 0 ? '默认帧率' : state.engine.fps === 9999 ? '无限制帧率' : `${state.engine.fps} FPS`;
+    document.getElementById('heroSubLine').textContent = `${state.deployment.channel} 渠道 · ${heroFps} · ${state.engine.renderer === 'Automatic' ? '自动渲染' : state.engine.renderer}`;
     document.getElementById('kpiFlags').textContent = String(state.fastFlags.length);
     document.getElementById('badgeFlags').textContent = String(state.fastFlags.length);
 
@@ -1232,13 +1239,17 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     });
   }
 
+  let syncingFpsSlider = false;
   function syncFpsSlider(fps) {
     const thumb = document.getElementById('fpsSliderThumb');
     if (thumb) {
-      thumb.value = fps;
-      thumb.setAttribute('value', String(fps));
+      const sliderVal = fps === 9999 ? 360 : Math.max(0, Math.min(360, Number(fps) || 0));
+      syncingFpsSlider = true;
+      thumb.value = sliderVal;
+      thumb.setAttribute('value', String(sliderVal));
+      syncingFpsSlider = false;
     }
-    document.getElementById('fpsValueReadout').textContent = fps === 0 ? '默认' : `${fps} FPS`;
+    document.getElementById('fpsValueReadout').textContent = formatFpsBadge(fps);
     selectSegment('fpsPresetChips', segment => Number(segment.dataset.fps) === Number(fps));
   }
 
@@ -1968,6 +1979,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     const fpsSlider = document.getElementById('fpsSlider');
     const fpsThumb = document.getElementById('fpsSliderThumb');
     function onFpsSliderEvent() {
+      if (syncingFpsSlider) return;
       const val = Number(fpsThumb?.value ?? 0);
       if (Number.isNaN(val) || val === state.engine.fps) return;
       state.engine.fps = Math.max(0, Math.min(360, Math.round(val)));

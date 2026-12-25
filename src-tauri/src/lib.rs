@@ -1101,7 +1101,7 @@ fn normalize_config(mut cfg:Value)->Result<Value,String>{
     for field in ["mods","customApps","recentGames"]{
         if !cfg[field].as_array().is_some_and(|a|a.iter().all(Value::is_object)) {return Err(format!("配置项 {field} 格式错误"));}
     }
-    if !cfg["engine"]["fps"].as_u64().is_some_and(|fps|fps<=360){return Err("帧率必须在 0–360 内".into());}
+    if !cfg["engine"]["fps"].as_u64().is_some_and(resources::is_valid_fps){return Err("帧率必须在 0–360 内，或设为 9999（无限制）".into());}
     let theme=&cfg["theme"];
     if !theme["color"].as_str().and_then(|s|s.strip_prefix('#')).is_some_and(|s|s.len()==6 && s.bytes().all(|b|b.is_ascii_hexdigit()))
         || !matches!(theme["colorMode"].as_str(),Some("fixed"|"time"))
