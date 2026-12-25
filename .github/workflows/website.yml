@@ -39,7 +39,7 @@ jobs:
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         continue-on-error: true
         env:
-          SITE_URL: ${{ inputs.site_url || vars.SITE_URL }}
+          SITE_URL: ${{ inputs.site_url || vars.SITE_URL || 'https://flowstrap.app' }}
         run: npm run indexnow
       - name: Save browser screenshots on failure
         if: failure()
