@@ -10,6 +10,9 @@ const afdian = 'https://afdian.com/a/Yatmt';
 const gpl3License = 'https://www.gnu.org/licenses/gpl-3.0.html';
 const hrefs = { zh: '/', en: '/en/' };
 
+export const INDEXNOW_KEY = '4eda67e35922460faf8be6f106e6da50';
+export const INDEXNOW_ENDPOINT = 'https://api.indexnow.org/indexnow';
+
 export const SITE_PAGES = [
   { page: 'home', slug: '', area: 'home' },
   { page: 'download', slug: 'download/', area: 'desktop' },
@@ -61,6 +64,24 @@ export function getContentDates() {
   const mobile = latestDate(mobileHistory);
   const home = [desktop, mobile].filter(Boolean).sort().at(-1) || '';
   return { home, desktop, mobile };
+}
+
+export function getSiteUrls(origin) {
+  const base = normalizeOrigin(origin);
+  if (!base) return [];
+  return SITE_PAGES.flatMap(({ slug }) => [`${base}/${slug}`, `${base}/en/${slug}`]);
+}
+
+export function buildIndexNowPayload(origin, key = INDEXNOW_KEY) {
+  const base = normalizeOrigin(origin);
+  if (!base || !key) return null;
+  const { host } = new URL(base);
+  return {
+    host,
+    key,
+    keyLocation: `${base}/${key}.txt`,
+    urlList: getSiteUrls(base),
+  };
 }
 
 export function buildSitemapXml(origin) {

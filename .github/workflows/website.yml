@@ -7,6 +7,11 @@ on:
   pull_request:
     paths: ['website/**', '.github/workflows/website.yml']
   workflow_dispatch:
+    inputs:
+      site_url:
+        description: 'Production site origin for IndexNow submission (e.g. https://example.com)'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -30,6 +35,12 @@ jobs:
       - run: npm run build
       - name: Check layouts, navigation, downloads and accessibility in Chrome
         run: npm run test:ui
+      - name: Notify IndexNow (Bing)
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        env:
+          SITE_URL: ${{ inputs.site_url || vars.SITE_URL }}
+        run: npm run indexnow
       - name: Save browser screenshots on failure
         if: failure()
         uses: actions/upload-artifact@v4

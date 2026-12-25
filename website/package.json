@@ -8,6 +8,7 @@
     "preview": "vite preview --host 127.0.0.1",
     "test": "node --test tests/release.test.js tests/mobile-release.test.js tests/seo.test.js",
     "test:ui": "node tests/browser.js",
+    "indexnow": "node tools/indexnow.mjs",
     "capture": "node tools/capture.mjs",
     "fonts": "node tools/fonts.mjs"
   },

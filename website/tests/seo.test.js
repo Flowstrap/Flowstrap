@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { renderPage } from '../src/components/page.js';
 import {
+  INDEXNOW_KEY,
   SITE_PAGES,
+  buildIndexNowPayload,
   buildRobotsTxt,
   buildSitemapXml,
   resolveSiteOrigin,
@@ -47,6 +50,20 @@ test('buildSitemapXml outputs all 14 bilingual URLs with bidirectional hreflang 
   const dates = [...xml.matchAll(/<lastmod>(\d{4}-\d{2}-\d{2})<\/lastmod>/g)];
   assert.equal(dates.length, SITE_PAGES.length * 2);
   assert.equal(buildSitemapXml(''), '');
+});
+
+test('IndexNow verification file and payload match all 14 site URLs', () => {
+  const keyFile = readFileSync(new URL(`../public/${INDEXNOW_KEY}.txt`, import.meta.url), 'utf8');
+  assert.equal(keyFile, INDEXNOW_KEY);
+
+  const payload = buildIndexNowPayload(origin);
+  assert.equal(payload.host, 'flowstrap.example.com');
+  assert.equal(payload.key, INDEXNOW_KEY);
+  assert.equal(payload.keyLocation, `${origin}/${INDEXNOW_KEY}.txt`);
+  assert.equal(payload.urlList.length, SITE_PAGES.length * 2);
+  assert.ok(payload.urlList.includes(`${origin}/`));
+  assert.ok(payload.urlList.includes(`${origin}/en/mobile/download/`));
+  assert.equal(buildIndexNowPayload(''), null);
 });
 
 test('every rendered page includes SEO meta tags, canonical, hreflang, and valid JSON-LD', () => {
