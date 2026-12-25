@@ -197,6 +197,13 @@ footer { padding:2.4rem 0 1.8rem; margin-top:5rem; border-top:1px solid var(--li
 footer nav { gap:.65rem 1.75rem }
 footer nav a { min-height:2.8rem; font-weight:535; color:var(--dim); gap:.13em; font-size:.93rem }
 footer nav .ico { width:1em; height:1em }
+.foot-social { display:inline-flex; align-items:center; gap:.22rem; flex:none }
+.social-icon { display:inline-flex; align-items:center; justify-content:center; width:2.75rem; height:2.75rem; background:var(--secondary); color:var(--ink); border-radius:999px .6rem .6rem 999px; flex:none }
+.social-icon.is-sponsor { background:var(--primary-low); color:var(--primary); border-radius:.6rem 999px 999px .6rem }
+.social-icon .ico { width:1.22rem; height:1.22rem }
+.social-icon:hover { background:var(--secondary-hover); border-radius:999px; transform:translateY(-2px) }
+.social-icon.is-sponsor:hover { background:var(--primary); color:var(--on-primary) }
+.social-icon:active { transform:scale(.95); border-radius:.85rem }
 .smallprint { margin-top:1.8rem; color:var(--muted); font-size:.86rem }
 .smallprint a { color:var(--dim); text-decoration:underline; text-underline-offset:.2em }
 .smallprint a:hover { color:var(--primary) }
@@ -246,7 +253,7 @@ footer nav .ico { width:1em; height:1em }
 }
 @media(prefers-reduced-motion:no-preference) {
   html { scroll-behavior:smooth }
-  .button,.tool,.logo,.text-link .ico,footer nav a .ico,.requirement .ico,#navigation a,.segments button,.colors label span,summary .ico {
+  .button,.tool,.social-icon,.logo,.text-link .ico,footer nav a .ico,.requirement .ico,#navigation a,.segments button,.colors label span,summary .ico {
     transition:background-color .21s var(--effects),color .21s var(--effects),transform .29s var(--spring),border-radius .24s var(--spring),rotate .24s var(--spring);
   }
   .intro { animation:intro-in .5s var(--effects) both }
@@ -256,7 +263,7 @@ footer nav .ico { width:1em; height:1em }
 }
 @media(forced-colors:active) {
   :root { --ink:CanvasText!important; --primary:LinkText!important; --on-primary:Canvas!important; --body:Canvas!important; --line:CanvasText!important }
-  .button, .tool, .segments button, .window, details, .colors label span { border:1px solid ButtonText }
+  .button, .tool, .social-icon, .segments button, .window, details, .colors label span { border:1px solid ButtonText }
   .colors label span { forced-color-adjust:none; background:var(--sample) }
   .colors label:has(input:checked), .segments [aria-pressed=true], .device-tabs [aria-selected=true], .friend-modes [aria-pressed=true], #navigation a[aria-current] { outline:2px solid Highlight }
   .tide, .section-title svg, .intro h1 svg { visibility:hidden }

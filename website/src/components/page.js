@@ -59,9 +59,12 @@ function header(t, home, alternate, page) {
 function footer(t, home, page) {
   return `<footer><div class="wrap">
     <div class="foot-row">${brand(home)}<nav aria-label="${t.footer}">
-      ${link(repo,'GitHub')}${link(authorGithub,t.authorGithub)}${link(afdian,t.afdian)}${mobileNavLink(home,t,page)}${link(guide,t.guide)}${link(discussions,t.discussionsLabel)}${link(issues,t.report)}
+      ${mobileNavLink(home,t,page)}${link(guide,t.guide)}${link(discussions,t.discussionsLabel)}${link(issues,t.report)}
       ${changelogNavLink(home,t,page)}${link(releases,t.versions)}${link(`${repo}#许可`,t.license)}
-    </nav></div>
+    </nav><div class="foot-social">
+      <a class="social-icon" href="${authorGithub}" rel="noopener noreferrer" aria-label="${t.authorGithub} (@Yatmt)" title="${t.authorGithub} (@Yatmt)">${icon('github')}</a>
+      <a class="social-icon is-sponsor" href="${afdian}" rel="noopener noreferrer" aria-label="${t.afdian} (@Yatmt)" title="${t.afdian} (@Yatmt)">${icon('bolt')}</a>
+    </div></div>
     <div class="smallprint"><span>© ${new Date().getUTCFullYear()} Flowstrap · <a href="${authorGithub}" rel="noopener noreferrer">Yatmt</a></span><span>${t.disclaimer}</span></div>
   </div></footer>`;
 }
