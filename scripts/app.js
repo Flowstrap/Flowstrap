@@ -114,7 +114,9 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
       channel: 'LIVE',
       autoUpdate: true,
       pinnedPlayerVersion: '',
-      pinnedStudioVersion: ''
+      pinnedStudioVersion: '',
+      robloxNetworkMode: 'auto',
+      relayProcessName: 'RobloxPlayerLauncher.exe'
     },
     cacheItems: [],
     recentGames: [],
@@ -1275,10 +1277,80 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 
     document.getElementById('selChannel').value = state.deployment.channel;
     setSwitchState(document.getElementById('swAutoUpdate'), state.deployment.autoUpdate);
+    syncDeploymentRelayUI();
     const keepBg = document.getElementById('swKeepInBackground');
     if (keepBg) setSwitchState(keepBg, Boolean(state.keepInBackground));
     renderDeploymentStatus();
     renderCustomVersionUI();
+  }
+
+  const DEPLOY_RELAY_PRESETS = [
+    'RobloxPlayerLauncher.exe',
+    'RobloxStudioBeta.exe',
+    'msedgewebview2.exe',
+    'RobloxPlayerBeta.exe'
+  ];
+  const DEPLOY_RELAY_CUSTOM = '__custom__';
+  const DEPLOY_RELAY_RE = /^[A-Za-z0-9._-]{1,60}\.exe$/i;
+
+  function syncDeploymentRelayUI() {
+    const selMode = document.getElementById('selDeployNetMode');
+    const row = document.getElementById('deployRelayRow');
+    const customRow = document.getElementById('deployRelayCustomRow');
+    const selPreset = document.getElementById('selDeployRelayPreset');
+    const inpCustom = document.getElementById('inpDeployRelayCustom');
+    if (!selMode || !row || !customRow || !selPreset || !inpCustom) return;
+
+    const mode = ['auto', 'relay', 'system', 'direct'].includes(state.deployment.robloxNetworkMode)
+      ? state.deployment.robloxNetworkMode
+      : 'auto';
+    state.deployment.robloxNetworkMode = mode;
+    selMode.value = mode;
+
+    const proc = (state.deployment.relayProcessName || DEPLOY_RELAY_PRESETS[0]).trim() || DEPLOY_RELAY_PRESETS[0];
+    state.deployment.relayProcessName = proc;
+    const matched = DEPLOY_RELAY_PRESETS.find(item => item.toLowerCase() === proc.toLowerCase());
+    if (matched) {
+      selPreset.value = matched;
+      if (document.activeElement !== inpCustom) inpCustom.value = '';
+    } else {
+      selPreset.value = DEPLOY_RELAY_CUSTOM;
+      if (document.activeElement !== inpCustom) inpCustom.value = proc;
+    }
+
+    const usesRelay = mode === 'auto' || mode === 'relay';
+    row.hidden = !usesRelay;
+    customRow.hidden = !usesRelay || selPreset.value !== DEPLOY_RELAY_CUSTOM;
+  }
+
+  async function testDeploymentRelay() {
+    const btn = document.getElementById('testDeployRelayBtn');
+    const status = document.getElementById('deployRelayStatus');
+    const proc = (state.deployment.relayProcessName || DEPLOY_RELAY_PRESETS[0]).trim();
+    if (!DEPLOY_RELAY_RE.test(proc) || proc.includes('..')) {
+      showSnackbar('转发进程名无效，需以 .exe 结尾且不能包含路径', 'alert');
+      return;
+    }
+    if (!isTauri) {
+      if (status) status.textContent = `预览模式：将按 ${proc} 建立本地转发隧道`;
+      return;
+    }
+    if (btn) btn.disabled = true;
+    if (status) status.textContent = `正在以 ${proc} 测试转发层连接…`;
+    try {
+      const result = await tauri.call('probe_roblox_relay', { processName: proc });
+      const msg = result?.intercepted
+        ? `转发层就绪（${result.processName}）：已检测到加速器回环接管`
+        : `转发层就绪（${result?.processName || proc}）：未检测到回环接管（虚拟网卡类加速器仍可能正常生效）`;
+      if (status) status.textContent = msg;
+      showSnackbar(msg, result?.intercepted ? 'checkCircle' : 'info');
+    } catch (error) {
+      const msg = String(error?.message || error);
+      if (status) status.textContent = `转发层启动失败：${msg}`;
+      showSnackbar(msg, 'alert');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   }
 
   let versionTarget = 'player';
@@ -1442,7 +1514,11 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     splash.progress({ pct: 1, title: '正在检查 Player 版本', sub: `更新渠道 · ${channel}`, logLine: `检查 Player 更新 · ${channel}` });
     await opening;
     if (cancelRequested) return finishPlayerUpdate({ channel, message: '更新已取消' }, false);
-    await tauri.call('check_update', { channel });
+    await tauri.call('check_update', {
+      channel,
+      robloxNetworkMode: state.deployment.robloxNetworkMode || 'auto',
+      relayProcessName: state.deployment.relayProcessName || DEPLOY_RELAY_PRESETS[0]
+    });
     if (!updatingPlayer) return;
     launchReady = true;
     if (cancelRequested) void runOperation('stopLaunch');
@@ -2185,6 +2261,31 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
       state.deployment.autoUpdate = getSwitchState(e.target);
       markDirty(true);
     });
+    document.getElementById('selDeployNetMode')?.addEventListener('change', e => {
+      state.deployment.robloxNetworkMode = e.target.value || 'auto';
+      syncDeploymentRelayUI();
+      markDirty(true);
+    });
+    document.getElementById('selDeployRelayPreset')?.addEventListener('change', e => {
+      const val = e.target.value;
+      const customRow = document.getElementById('deployRelayCustomRow');
+      const inpCustom = document.getElementById('inpDeployRelayCustom');
+      if (val === DEPLOY_RELAY_CUSTOM) {
+        if (customRow) customRow.hidden = false;
+        const customVal = (inpCustom?.value || '').trim();
+        if (customVal) state.deployment.relayProcessName = customVal;
+      } else {
+        if (customRow) customRow.hidden = true;
+        state.deployment.relayProcessName = val || DEPLOY_RELAY_PRESETS[0];
+      }
+      markDirty(true);
+    });
+    document.getElementById('inpDeployRelayCustom')?.addEventListener('input', e => {
+      const val = e.target.value.trim();
+      if (val) state.deployment.relayProcessName = val;
+      markDirty(true);
+    });
+    document.getElementById('testDeployRelayBtn')?.addEventListener('click', () => void testDeploymentRelay());
     document.getElementById('swKeepInBackground').addEventListener('change', async e => {
       const control = e.currentTarget;
       const previous = state.keepInBackground;

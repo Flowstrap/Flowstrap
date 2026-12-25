@@ -133,36 +133,219 @@ pub fn list_history(
 ) -> Result<Vec<HistoryEntry>, String> {
     let channel = normalize_channel(channel)?;
     let root = storage::root(app)?.join("clients").join(target.api()).join(&channel);
-    let http = Client::builder()
-        .https_only(true)
-        .connect_timeout(Duration::from_secs(8))
-        .timeout(Duration::from_secs(20))
-        .user_agent("Flowstrap/0.1")
-        .build()
-        .map_err(|e| e.to_string())?;
+    let net = launcher_network_config(app);
+    let build_blocking = |proxy_url: Option<&str>, no_proxy: bool| -> Result<Client, String> {
+        let mut b = Client::builder()
+            .https_only(true)
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(20))
+            .user_agent("Flowstrap/0.1");
+        if let Some(url) = proxy_url {
+            let proxy = reqwest::Proxy::all(url).map_err(|e| e.to_string())?;
+            b = b.proxy(proxy);
+        } else if no_proxy {
+            b = b.no_proxy();
+        }
+        b.build().map_err(|e| e.to_string())
+    };
+    let fetch_with = |http: &Client, url: &str| -> Result<Vec<HistoryEntry>, String> {
+        let text = http
+            .get(url)
+            .send()
+            .and_then(|r| r.error_for_status())
+            .and_then(|r| r.text())
+            .map_err(|e| e.without_url().to_string())?;
+        let items = parse_deploy_history(&text, target, limit.clamp(1, 200), Some(&root));
+        if items.is_empty() {
+            Err("未解析到可用版本记录".into())
+        } else {
+            Ok(items)
+        }
+    };
+
     let mut last_err = String::new();
+    let default_http = build_blocking(None, net.mode == "direct")?;
+    if net.mode == "relay" {
+        if let Ok(endpoint) = ensure_launcher_relay(app, &net.relay_process_name) {
+            if let Ok(relay_http) = build_blocking(Some(&endpoint.proxy_url), false) {
+                match fetch_with(&relay_http, "https://setup.rbxcdn.com/DeployHistory.txt") {
+                    Ok(items) => return Ok(items),
+                    Err(e) => last_err = e,
+                }
+            }
+        }
+    }
     for url in [
         "https://setup-rbxcdn.github.io/DeployHistory.txt",
         "https://setup.rbxcdn.com/DeployHistory.txt",
     ] {
-        match http.get(url).send().and_then(|r| r.error_for_status()).and_then(|r| r.text()) {
-            Ok(text) => {
-                let items = parse_deploy_history(&text, target, limit.clamp(1, 200), Some(&root));
-                if !items.is_empty() {
-                    return Ok(items);
+        match fetch_with(&default_http, url) {
+            Ok(items) => return Ok(items),
+            Err(e) => last_err = e,
+        }
+    }
+    if net.mode == "auto" {
+        if let Ok(endpoint) = ensure_launcher_relay(app, &net.relay_process_name) {
+            if let Ok(relay_http) = build_blocking(Some(&endpoint.proxy_url), false) {
+                match fetch_with(&relay_http, "https://setup.rbxcdn.com/DeployHistory.txt") {
+                    Ok(items) => return Ok(items),
+                    Err(e) => last_err = e,
                 }
-                last_err = "未解析到可用版本记录".into();
             }
-            Err(e) => last_err = e.without_url().to_string(),
         }
     }
     Err(format!("拉取 Roblox 历史版本失败：{last_err}"))
 }
 
-fn client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder().https_only(true).connect_timeout(Duration::from_secs(8))
-        .read_timeout(Duration::from_secs(25)).timeout(Duration::from_secs(300)).user_agent("Flowstrap/0.1")
-        .build().map_err(|e|e.to_string())
+fn client_with_route(proxy_url: Option<&str>, no_proxy: bool) -> Result<reqwest::Client, String> {
+    let mut builder = reqwest::Client::builder()
+        .https_only(true)
+        .connect_timeout(Duration::from_secs(8))
+        .read_timeout(Duration::from_secs(25))
+        .timeout(Duration::from_secs(300))
+        .user_agent("Flowstrap/0.1");
+    if let Some(url) = proxy_url {
+        let proxy = reqwest::Proxy::all(url).map_err(|e| e.to_string())?;
+        builder = builder.proxy(proxy);
+    } else if no_proxy {
+        builder = builder.no_proxy();
+    }
+    builder.build().map_err(|e| e.to_string())
+}
+
+async fn ensure_relay_async(app: &AppHandle, process_name: &str) -> Result<relay::RelayEndpoint, String> {
+    ensure_not_cancelled(app)?;
+    let handle = app.clone();
+    let proc_name = process_name.to_string();
+    let endpoint = tokio::task::spawn_blocking(move || ensure_launcher_relay(&handle, &proc_name))
+        .await
+        .map_err(|_| "转发层启动任务意外中断".to_string())??;
+    ensure_not_cancelled(app)?;
+    Ok(endpoint)
+}
+
+async fn fetch_version_with_network(
+    app: &AppHandle,
+    net: &relay::NetworkConfig,
+    target: Target,
+    channel: &str,
+) -> Result<(Version, reqwest::Client), String> {
+    match net.mode.as_str() {
+        "relay" => {
+            progress(app, 3, "正在通过转发层检查版本", &net.relay_process_name)?;
+            let endpoint = ensure_relay_async(app, &net.relay_process_name).await?;
+            let http = client_with_route(Some(&endpoint.proxy_url), false)?;
+            let version = fetch_version(app, &http, target, channel).await?;
+            Ok((version, http))
+        }
+        "direct" => {
+            let http = client_with_route(None, true)?;
+            let version = fetch_version(app, &http, target, channel).await?;
+            Ok((version, http))
+        }
+        "system" => {
+            let http = client_with_route(None, false)?;
+            let version = fetch_version(app, &http, target, channel).await?;
+            Ok((version, http))
+        }
+        _ => {
+            if let Some(endpoint) = warm_launcher_relay(app, &net.relay_process_name) {
+                if let Ok(relay_http) = client_with_route(Some(&endpoint.proxy_url), false) {
+                    if let Ok(version) = fetch_version(app, &relay_http, target, channel).await {
+                        return Ok((version, relay_http));
+                    }
+                    ensure_not_cancelled(app)?;
+                }
+            }
+            let direct_http = client_with_route(None, false)?;
+            match fetch_version(app, &direct_http, target, channel).await {
+                Ok(version) => Ok((version, direct_http)),
+                Err(first_err) => {
+                    ensure_not_cancelled(app)?;
+                    let _ = progress(
+                        app,
+                        4,
+                        "直连版本接口失败，尝试启用转发层",
+                        &net.relay_process_name,
+                    );
+                    match ensure_relay_async(app, &net.relay_process_name).await {
+                        Ok(endpoint) => {
+                            let relay_http = client_with_route(Some(&endpoint.proxy_url), false)?;
+                            match fetch_version(app, &relay_http, target, channel).await {
+                                Ok(version) => Ok((version, relay_http)),
+                                Err(relay_err) => {
+                                    ensure_not_cancelled(app)?;
+                                    Err(format!("{first_err}；转发层重试失败：{relay_err}"))
+                                }
+                            }
+                        }
+                        Err(_) => Err(first_err),
+                    }
+                }
+            }
+        }
+    }
+}
+
+async fn install_with_network(
+    app: &AppHandle,
+    net: &relay::NetworkConfig,
+    preferred_http: Option<&reqwest::Client>,
+    root: &Path,
+    target: Target,
+    channel: &str,
+    version: &Version,
+) -> Result<PreparedClient, String> {
+    if let Some(http) = preferred_http {
+        return install(app, http, root, target, channel, version).await;
+    }
+    match net.mode.as_str() {
+        "relay" => {
+            let endpoint = ensure_relay_async(app, &net.relay_process_name).await?;
+            let http = client_with_route(Some(&endpoint.proxy_url), false)?;
+            install(app, &http, root, target, channel, version).await
+        }
+        "direct" => {
+            let http = client_with_route(None, true)?;
+            install(app, &http, root, target, channel, version).await
+        }
+        "system" => {
+            let http = client_with_route(None, false)?;
+            install(app, &http, root, target, channel, version).await
+        }
+        _ => {
+            if let Some(endpoint) = warm_launcher_relay(app, &net.relay_process_name) {
+                if let Ok(relay_http) = client_with_route(Some(&endpoint.proxy_url), false) {
+                    if let Ok(prepared) = install(app, &relay_http, root, target, channel, version).await {
+                        return Ok(prepared);
+                    }
+                    ensure_not_cancelled(app)?;
+                }
+            }
+            let direct_http = client_with_route(None, false)?;
+            match install(app, &direct_http, root, target, channel, version).await {
+                Ok(prepared) => Ok(prepared),
+                Err(first_err) => {
+                    ensure_not_cancelled(app)?;
+                    let _ = progress(
+                        app,
+                        5,
+                        "直连下载源失败，尝试通过转发层下载",
+                        &net.relay_process_name,
+                    );
+                    match ensure_relay_async(app, &net.relay_process_name).await {
+                        Ok(endpoint) => {
+                            let relay_http = client_with_route(Some(&endpoint.proxy_url), false)?;
+                            install(app, &relay_http, root, target, channel, version)
+                                .await
+                                .map_err(|relay_err| format!("{first_err}；转发层重试失败：{relay_err}"))
+                        }
+                        Err(_) => Err(first_err),
+                    }
+                }
+            }
+        }
+    }
 }
 
 async fn cancellable<T,F>(app:&AppHandle,future:F)->Result<T,String>
@@ -216,14 +399,23 @@ pub fn installations(app: &AppHandle) -> Result<Value, String> {
 
 // A user-requested check is an update, independent of the launch preference.
 // Fetch once and never use the offline fallback here: it cannot prove freshness.
+#[cfg(test)]
 pub async fn check_update_internal(app: &AppHandle, channel: &str) -> Result<UpdateResult, String> {
+    check_update_with_network(app, channel, None).await
+}
+
+pub async fn check_update_with_network(
+    app: &AppHandle,
+    channel: &str,
+    net_override: Option<relay::NetworkConfig>,
+) -> Result<UpdateResult, String> {
     let target = Target::Player;
     let root = storage::root(app)?.join("clients").join(target.api()).join(channel);
     guard_path(&root.join("current.json"))?;
     require_stopped(target)?;
     progress(app, 3, "正在检查 Player 版本", channel)?;
-    let http = client()?;
-    let latest = fetch_version(app, &http, target, channel).await?;
+    let net = net_override.unwrap_or_else(|| launcher_network_config(app));
+    let (latest, http) = fetch_version_with_network(app, &net, target, channel).await?;
     ensure_not_cancelled(app)?;
     let current = local(&root, target);
     let damaged = current.is_none() && installation::status(&root, target) == "damaged";
@@ -627,16 +819,24 @@ async fn install(app: &AppHandle, http: &reqwest::Client, root: &Path, target: T
     Ok(PreparedClient { dir: dest, rebuilt: !reused })
 }
 
-pub async fn prepare(app:&AppHandle,target:Target,channel:&str,auto:bool,pinned:Option<&str>,warnings:&mut Vec<String>)->Result<PreparedClient,String> {
-    let data=storage::root(app)?;
-    let root=data.join("clients").join(target.api()).join(channel);
+pub async fn prepare(
+    app: &AppHandle,
+    target: Target,
+    channel: &str,
+    auto: bool,
+    pinned: Option<&str>,
+    net: &relay::NetworkConfig,
+    warnings: &mut Vec<String>,
+) -> Result<PreparedClient, String> {
+    let data = storage::root(app)?;
+    let root = data.join("clients").join(target.api()).join(channel);
     guard_path(&root.join("current.json"))?;
     let current = installation::current(&root);
-    let http = client()?;
     ensure_not_cancelled(app)?;
     let pinned_hash = normalize_pinned_version(pinned.unwrap_or_default())?;
     // A valid pointer selects a version, never establishes that it's usable.
     // Turning updates off or pinning a custom hash keeps that version without disabling repair.
+    let mut preferred_http: Option<reqwest::Client> = None;
     let version = if !pinned_hash.is_empty() {
         let label = current
             .as_ref()
@@ -647,8 +847,11 @@ pub async fn prepare(app:&AppHandle,target:Target,channel:&str,auto:bool,pinned:
     } else {
         match current {
             Some(v) if !auto => v,
-            fallback => match fetch_version(app, &http, target, channel).await {
-                Ok(version) => version,
+            fallback => match fetch_version_with_network(app, net, target, channel).await {
+                Ok((version, http)) => {
+                    preferred_http = Some(http);
+                    version
+                }
                 Err(e) => {
                     ensure_not_cancelled(app)?;
                     let v = fallback.ok_or_else(|| e.clone())?;
@@ -659,7 +862,7 @@ pub async fn prepare(app:&AppHandle,target:Target,channel:&str,auto:bool,pinned:
         }
     };
     ensure_not_cancelled(app)?;
-    install(app, &http, &root, target, channel, &version).await
+    install_with_network(app, net, preferred_http.as_ref(), &root, target, channel, &version).await
 }
 
 pub async fn install_custom(
@@ -677,7 +880,7 @@ pub async fn install_custom(
     let data = storage::root(app)?;
     let root = data.join("clients").join(target.api()).join(&channel);
     guard_path(&root.join("current.json"))?;
-    let http = client()?;
+    let net = launcher_network_config(app);
     let label = version_label
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -687,7 +890,7 @@ pub async fn install_custom(
         version: label,
         client_version_upload: hash,
     };
-    let prepared = install(app, &http, &root, target, &channel, &version).await?;
+    let prepared = install_with_network(app, &net, None, &root, target, &channel, &version).await?;
     Ok(json!({
         "target": target.api(),
         "channel": channel,

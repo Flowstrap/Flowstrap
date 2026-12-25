@@ -21,7 +21,11 @@ pub(super) fn running(exe:&str)->Result<Vec<u32>,String> {
     let mut ids=Vec::new();
     while more!=0 {
         let end=entry.szExeFile.iter().position(|&c|c==0).unwrap_or(entry.szExeFile.len());
-        if String::from_utf16_lossy(&entry.szExeFile[..end]).eq_ignore_ascii_case(exe) {ids.push(entry.th32ProcessID);}
+        if String::from_utf16_lossy(&entry.szExeFile[..end]).eq_ignore_ascii_case(exe)
+            && !crate::relay::is_worker_pid(entry.th32ProcessID)
+        {
+            ids.push(entry.th32ProcessID);
+        }
         more=unsafe{Process32NextW(handle.as_raw_handle(),&mut entry)};
     }
     Ok(ids)

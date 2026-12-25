@@ -10,20 +10,91 @@
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashSet,
     fs,
     io::{self, BufRead, BufReader, Read, Write},
     net::{Shutdown, TcpListener, TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
-    sync::Arc,
+    sync::{Arc, Mutex, OnceLock},
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 pub const WORKER_ARG: &str = "--flowstrap-relay-worker";
+pub const DEFAULT_PROCESS_NAME: &str = "RobloxPlayerLauncher.exe";
 const MAX_HEADER_BYTES: usize = 8192;
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(4);
+
+static ACTIVE_WORKER_PIDS: OnceLock<Mutex<HashSet<u32>>> = OnceLock::new();
+
+fn worker_pids() -> &'static Mutex<HashSet<u32>> {
+    ACTIVE_WORKER_PIDS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn register_worker_pid(pid: u32) {
+    worker_pids()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(pid);
+}
+
+fn unregister_worker_pid(pid: u32) {
+    worker_pids()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&pid);
+}
+
+pub fn is_worker_pid(pid: u32) -> bool {
+    worker_pids()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(&pid)
+}
+
+pub fn normalize_network_mode(raw: &str) -> Result<String, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "" | "auto" => Ok("auto".into()),
+        "system" => Ok("system".into()),
+        "direct" => Ok("direct".into()),
+        "relay" => Ok("relay".into()),
+        _ => Err("无效的 Roblox 网络通道设置".into()),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NetworkConfig {
+    pub mode: String,
+    pub relay_process_name: String,
+}
+
+impl Default for NetworkConfig {
+    fn default() -> Self {
+        Self {
+            mode: "auto".into(),
+            relay_process_name: DEFAULT_PROCESS_NAME.into(),
+        }
+    }
+}
+
+impl NetworkConfig {
+    pub fn from_config(config: &serde_json::Value) -> Self {
+        let mode = config["deployment"]["robloxNetworkMode"]
+            .as_str()
+            .and_then(|s| normalize_network_mode(s).ok())
+            .unwrap_or_else(|| "auto".into());
+        let relay_process_name = config["deployment"]["relayProcessName"]
+            .as_str()
+            .and_then(|s| normalize_process_name(s).ok())
+            .unwrap_or_else(|| DEFAULT_PROCESS_NAME.into());
+        Self {
+            mode,
+            relay_process_name,
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct RelayStatus {
@@ -31,17 +102,87 @@ pub struct RelayStatus {
     pub intercepted: bool,
 }
 
+#[derive(Debug, Clone)]
+pub struct RelayEndpoint {
+    pub proxy_url: String,
+}
+
 pub struct RelayHandle {
     child: Child,
+    pid: u32,
     _stdin: ChildStdin,
     pub proxy_url: String,
     pub status: RelayStatus,
+}
+
+impl RelayHandle {
+    pub fn is_alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    pub fn endpoint(&self) -> RelayEndpoint {
+        RelayEndpoint {
+            proxy_url: self.proxy_url.clone(),
+        }
+    }
 }
 
 impl Drop for RelayHandle {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        unregister_worker_pid(self.pid);
+    }
+}
+
+#[derive(Default)]
+pub struct SharedRelay {
+    inner: Mutex<Option<RelayHandle>>,
+}
+
+impl SharedRelay {
+    pub fn ensure(&self, relay_dir: &Path, process_name: &str) -> Result<RelayEndpoint, String> {
+        let name = normalize_process_name(process_name)?;
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(handle) = guard.as_mut() {
+            if handle.status.process_name.eq_ignore_ascii_case(&name) && handle.is_alive() {
+                return Ok(handle.endpoint());
+            }
+        }
+        *guard = None;
+        let handle = spawn_relay(relay_dir, &name)?;
+        let endpoint = handle.endpoint();
+        *guard = Some(handle);
+        Ok(endpoint)
+    }
+
+    pub fn active_if_matching(&self, process_name: &str) -> Option<RelayEndpoint> {
+        let name = normalize_process_name(process_name).ok()?;
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(handle) = guard.as_mut() {
+            if handle.status.process_name.eq_ignore_ascii_case(&name) && handle.is_alive() {
+                return Some(handle.endpoint());
+            }
+            if !handle.is_alive() {
+                *guard = None;
+            }
+        }
+        None
+    }
+
+    pub fn probe(&self, relay_dir: &Path, process_name: &str) -> Result<RelayStatus, String> {
+        let name = normalize_process_name(process_name)?;
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = None;
+        let handle = spawn_relay(relay_dir, &name)?;
+        let status = handle.status.clone();
+        *guard = Some(handle);
+        Ok(status)
+    }
+
+    pub fn shutdown(&self) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = None;
     }
 }
 
@@ -139,19 +280,32 @@ pub fn spawn_relay(relay_dir: &Path, process_name: &str) -> Result<RelayHandle, 
     let mut child = cmd
         .spawn()
         .map_err(|_| "无法启动转发层工作进程，请检查是否被安全软件拦截")?;
+    let pid = child.id();
+    register_worker_pid(pid);
 
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| "无法与转发层进程建立通信管道".to_string())?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "无法读取转发层进程输出".to_string())?;
+    let mut stdin = match child.stdin.take() {
+        Some(s) => s,
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            unregister_worker_pid(pid);
+            return Err("无法与转发层进程建立通信管道".into());
+        }
+    };
+    let stdout = match child.stdout.take() {
+        Some(s) => s,
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            unregister_worker_pid(pid);
+            return Err("无法读取转发层进程输出".into());
+        }
+    };
 
     if writeln!(stdin, "{token}").is_err() || stdin.flush().is_err() {
         let _ = child.kill();
         let _ = child.wait();
+        unregister_worker_pid(pid);
         return Err("转发层进程初始化握手失败".into());
     }
 
@@ -160,18 +314,22 @@ pub fn spawn_relay(relay_dir: &Path, process_name: &str) -> Result<RelayHandle, 
     if reader.read_line(&mut line).is_err() || !line.starts_with("READY ") {
         let _ = child.kill();
         let _ = child.wait();
+        unregister_worker_pid(pid);
         return Err("转发层进程未能就绪".into());
     }
 
     let parts: Vec<&str> = line.trim().split_whitespace().collect();
-    let port: u16 = parts
-        .get(1)
-        .and_then(|s| s.parse().ok())
-        .ok_or_else(|| "转发层返回端口无效".to_string())?;
+    let Some(port) = parts.get(1).and_then(|s| s.parse::<u16>().ok()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        unregister_worker_pid(pid);
+        return Err("转发层返回端口无效".into());
+    };
     let intercepted = parts.get(2).copied() == Some("1");
 
     Ok(RelayHandle {
         child,
+        pid,
         _stdin: stdin,
         proxy_url: format!("http://flowstrap:{token}@127.0.0.1:{port}"),
         status: RelayStatus {
@@ -379,12 +537,32 @@ mod tests {
     fn validates_allowed_roblox_connect_targets() {
         assert!(is_allowed_target("friends.roblox.com", 443));
         assert!(is_allowed_target("users.roblox.com", 443));
+        assert!(is_allowed_target("auth.roblox.com", 443));
+        assert!(is_allowed_target("clientsettingscdn.roblox.com", 443));
         assert!(is_allowed_target("setup.rbxcdn.com", 443));
+        assert!(is_allowed_target("setup-aws.rbxcdn.com", 443));
         assert!(is_allowed_target("roblox.com", 443));
         assert!(!is_allowed_target("friends.roblox.com", 80));
         assert!(!is_allowed_target("evilroblox.com", 443));
         assert!(!is_allowed_target("127.0.0.1", 443));
         assert!(!is_allowed_target("api.bilibili.com", 443));
+    }
+
+    #[test]
+    fn validates_network_modes_and_tracks_worker_pids() {
+        assert_eq!(normalize_network_mode("").unwrap(), "auto");
+        assert_eq!(normalize_network_mode("AUTO").unwrap(), "auto");
+        assert_eq!(normalize_network_mode("relay").unwrap(), "relay");
+        assert_eq!(normalize_network_mode("system").unwrap(), "system");
+        assert_eq!(normalize_network_mode("direct").unwrap(), "direct");
+        assert!(normalize_network_mode("socks5").is_err());
+
+        let fake_pid = u32::MAX - 77;
+        assert!(!is_worker_pid(fake_pid));
+        register_worker_pid(fake_pid);
+        assert!(is_worker_pid(fake_pid));
+        unregister_worker_pid(fake_pid);
+        assert!(!is_worker_pid(fake_pid));
     }
 
     #[test]

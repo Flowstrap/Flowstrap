@@ -418,49 +418,118 @@ fn build_http_client(timeout_secs: u64, proxy_url: Option<&str>) -> Result<Clien
         .map_err(|_| "初始化 Roblox 网络客户端失败".into())
 }
 
-fn send_with_proxy_fallback<F>(
+enum AccountRoute {
+    Proxy(String),
+    Direct,
+    LazyRelay(String),
+}
+
+fn resolve_account_routes(
+    app: &AppHandle,
+    net: &crate::relay::NetworkConfig,
+) -> Vec<AccountRoute> {
+    let sys_proxy = detect_proxy_url();
+    match net.mode.as_str() {
+        "relay" => vec![AccountRoute::LazyRelay(net.relay_process_name.clone())],
+        "direct" => vec![AccountRoute::Direct],
+        "system" => {
+            let mut routes = Vec::with_capacity(2);
+            if let Some(p) = sys_proxy {
+                routes.push(AccountRoute::Proxy(p));
+            }
+            routes.push(AccountRoute::Direct);
+            routes
+        }
+        _ => {
+            let mut routes = Vec::with_capacity(3);
+            if let Some(ep) = crate::warm_launcher_relay(app, &net.relay_process_name) {
+                routes.push(AccountRoute::Proxy(ep.proxy_url));
+                if let Some(p) = sys_proxy {
+                    routes.push(AccountRoute::Proxy(p));
+                }
+                routes.push(AccountRoute::Direct);
+            } else {
+                if let Some(p) = sys_proxy {
+                    routes.push(AccountRoute::Proxy(p));
+                }
+                routes.push(AccountRoute::Direct);
+                routes.push(AccountRoute::LazyRelay(net.relay_process_name.clone()));
+            }
+            routes
+        }
+    }
+}
+
+fn client_for_route(
+    app: &AppHandle,
+    route: &AccountRoute,
     timeout_secs: u64,
+) -> Result<Client, String> {
+    match route {
+        AccountRoute::Proxy(url) => build_http_client(timeout_secs, Some(url.as_str())),
+        AccountRoute::Direct => build_http_client(timeout_secs, None),
+        AccountRoute::LazyRelay(proc_name) => {
+            let ep = crate::ensure_launcher_relay(app, proc_name)?;
+            build_http_client(timeout_secs, Some(ep.proxy_url.as_str()))
+        }
+    }
+}
+
+fn send_with_network_routes<F>(
+    app: &AppHandle,
+    net: &crate::relay::NetworkConfig,
+    timeout_secs: u64,
+    retry_on_403: bool,
     build_req: F,
 ) -> Result<reqwest::blocking::Response, String>
 where
     F: Fn(&Client) -> reqwest::blocking::RequestBuilder,
 {
-    let proxy = detect_proxy_url();
-    let mut candidates: Vec<Option<&str>> = Vec::with_capacity(2);
-    if let Some(ref p) = proxy {
-        candidates.push(Some(p.as_str()));
-    }
-    candidates.push(None);
+    let routes = resolve_account_routes(app, net);
+    let mut last_err = String::from("网络请求异常");
+    let mut fallback_403: Option<reqwest::blocking::Response> = None;
 
-    let mut last_reason = "网络请求异常";
-    for candidate in candidates {
-        let client = match build_http_client(timeout_secs, candidate) {
+    for (idx, route) in routes.iter().enumerate() {
+        let has_more = idx + 1 < routes.len();
+        let client = match client_for_route(app, route, timeout_secs) {
             Ok(client) => client,
             Err(err) => {
-                if candidate.is_some() {
-                    continue;
-                }
-                return Err(err);
+                last_err = err;
+                continue;
             }
         };
         match build_req(&client).send() {
-            Ok(resp) => return Ok(resp),
+            Ok(resp) => {
+                if retry_on_403 && resp.status() == StatusCode::FORBIDDEN && has_more {
+                    fallback_403 = Some(resp);
+                    continue;
+                }
+                return Ok(resp);
+            }
             Err(err) => {
-                last_reason = http_error_reason(&err);
+                last_err = http_error_reason(&err).to_string();
             }
         }
     }
-    let route = if proxy.is_some() {
-        "已尝试系统代理和直连"
-    } else {
-        "直连"
+    if let Some(resp) = fallback_403 {
+        return Ok(resp);
+    }
+    let route_hint = match net.mode.as_str() {
+        "relay" => format!("转发层 {}", net.relay_process_name),
+        "direct" => "直连".into(),
+        "system" => "系统代理/直连".into(),
+        _ => format!("已尝试默认线路与转发层 {}", net.relay_process_name),
     };
-    Err(format!("连接 Roblox 接口失败（{last_reason}，{route}）"))
+    Err(format!("连接 Roblox 接口失败（{last_err}，{route_hint}）"))
 }
 
-fn verify_cookie(cookie: &str) -> Result<VerifiedProfile, VerifyError> {
+fn verify_cookie(
+    app: &AppHandle,
+    net: &crate::relay::NetworkConfig,
+    cookie: &str,
+) -> Result<VerifiedProfile, VerifyError> {
     let cookie_header = format!(".ROBLOSECURITY={cookie}");
-    let resp = send_with_proxy_fallback(12, |client| {
+    let resp = send_with_network_routes(app, net, 12, true, |client| {
         client
             .get("https://users.roblox.com/v1/users/authenticated")
             .header(COOKIE, &cookie_header)
@@ -557,13 +626,17 @@ fn encode_png_data_url(bytes: &[u8]) -> Option<String> {
     Some(format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
 }
 
-fn fetch_avatar_png(user_id: u64) -> Option<Vec<u8>> {
+fn fetch_avatar_png(
+    app: &AppHandle,
+    net: &crate::relay::NetworkConfig,
+    user_id: u64,
+) -> Option<Vec<u8>> {
     let api = format!(
         "https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds={user_id}&size=150x150&format=Png&isCircular=false"
     );
     let mut img_url = None;
     for attempt in 0..2 {
-        let payload: Value = send_with_proxy_fallback(10, |client| {
+        let payload: Value = send_with_network_routes(app, net, 10, true, |client| {
             client.get(&api).header(ACCEPT, "application/json")
         })
         .ok()?
@@ -583,7 +656,7 @@ fn fetch_avatar_png(user_id: u64) -> Option<Vec<u8>> {
         }
     }
     let img_url = img_url?;
-    let resp = send_with_proxy_fallback(10, |client| client.get(&img_url))
+    let resp = send_with_network_routes(app, net, 10, false, |client| client.get(&img_url))
         .ok()?
         .error_for_status()
         .ok()?;
@@ -627,9 +700,10 @@ fn spawn_missing_avatar_fetch(app: AppHandle, dir: PathBuf, user_ids: Vec<u64>) 
         return;
     }
     std::thread::spawn(move || {
+        let net = crate::launcher_network_config(&app);
         let mut updated = false;
         for user_id in to_fetch {
-            if let Some(bytes) = fetch_avatar_png(user_id) {
+            if let Some(bytes) = fetch_avatar_png(&app, &net, user_id) {
                 if store_avatar(&app, &dir, user_id, &bytes).is_some() {
                     updated = true;
                 }
@@ -758,12 +832,13 @@ pub(crate) fn save_cookie_and_notify(
     set_default: bool,
 ) -> Result<AccountSummary, String> {
     let cookie = validate_cookie(&raw_cookie)?;
-    let profile = match verify_cookie(&cookie) {
+    let net = crate::launcher_network_config(app);
+    let profile = match verify_cookie(app, &net, &cookie) {
         Ok(profile) => profile,
         Err(VerifyError::Expired(msg)) => return Err(msg.into()),
         Err(VerifyError::Transient(msg)) => return Err(msg),
     };
-    let avatar_bytes = fetch_avatar_png(profile.user_id);
+    let avatar_bytes = fetch_avatar_png(app, &net, profile.user_id);
     let avatar_url = avatar_bytes.as_deref().and_then(encode_png_data_url);
     let now_iso = Utc::now().to_rfc3339();
     let state = app.state::<Accounts>();
@@ -901,34 +976,38 @@ fn build_launch_uri(
     ))
 }
 
-fn fetch_auth_ticket(cookie: &str) -> Result<String, VerifyError> {
-    let cookie_header = format!(".ROBLOSECURITY={cookie}");
+fn request_auth_ticket_on_client(
+    client: &Client,
+    cookie_header: &str,
+) -> Result<String, TicketRouteError> {
     let mut csrf: Option<String> = None;
     for attempt in 0..2 {
-        let csrf_clone = csrf.clone();
-        let resp = send_with_proxy_fallback(12, |client| {
-            let mut req = client
-                .post("https://auth.roblox.com/v1/authentication-ticket")
-                .header(COOKIE, &cookie_header)
-                .header(REFERER, "https://www.roblox.com/")
-                .header(ORIGIN, "https://www.roblox.com")
-                .header(CONTENT_TYPE, "application/json")
-                .header(ACCEPT, "application/json")
-                .body("{}");
-            if let Some(ref token) = csrf_clone {
-                req = req.header("x-csrf-token", token);
-            }
-            req
-        })
-        .map_err(VerifyError::Transient)?;
+        let mut req = client
+            .post("https://auth.roblox.com/v1/authentication-ticket")
+            .header(COOKIE, cookie_header)
+            .header(REFERER, "https://www.roblox.com/")
+            .header(ORIGIN, "https://www.roblox.com")
+            .header("RBX-For-Gameauth", "true")
+            .header(CONTENT_TYPE, "application/json")
+            .header(ACCEPT, "application/json")
+            .body("{}");
+        if let Some(ref token) = csrf {
+            req = req.header("x-csrf-token", token);
+        }
+        let resp = req
+            .send()
+            .map_err(|err| TicketRouteError::Network(http_error_reason(&err).to_string()))?;
         let status = resp.status();
         let next_csrf = resp
             .headers()
             .get("x-csrf-token")
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
+        let has_challenge = resp.headers().contains_key("rblx-challenge-id");
         if status == StatusCode::UNAUTHORIZED {
-            return Err(VerifyError::Expired("账号登录已失效，请重新登录或更新凭据"));
+            return Err(TicketRouteError::Expired(
+                "账号登录已失效，请重新登录或更新凭据",
+            ));
         }
         if status == StatusCode::FORBIDDEN && attempt == 0 {
             if let Some(token) = next_csrf {
@@ -936,19 +1015,88 @@ fn fetch_auth_ticket(cookie: &str) -> Result<String, VerifyError> {
                 continue;
             }
         }
+        if status == StatusCode::FORBIDDEN {
+            return Err(if has_challenge {
+                TicketRouteError::Challenge
+            } else {
+                TicketRouteError::Forbidden
+            });
+        }
         if !status.is_success() {
-            return Err(VerifyError::Transient(format!(
-                "获取启动票据失败：HTTP {status}"
-            )));
+            return Err(TicketRouteError::Status(status));
         }
         let ticket = resp
             .headers()
             .get("rbx-authentication-ticket")
             .and_then(|v| v.to_str().ok())
-            .ok_or_else(|| VerifyError::Transient("Roblox 未返回启动票据".into()))?;
-        return validate_ticket(ticket).map_err(VerifyError::Transient);
+            .ok_or_else(|| TicketRouteError::Other("Roblox 未返回启动票据".into()))?;
+        return validate_ticket(ticket).map_err(TicketRouteError::Other);
     }
-    Err(VerifyError::Transient("获取启动票据失败".into()))
+    Err(TicketRouteError::Forbidden)
+}
+
+enum TicketRouteError {
+    Expired(&'static str),
+    Challenge,
+    Forbidden,
+    Status(StatusCode),
+    Network(String),
+    Other(String),
+}
+
+fn fetch_auth_ticket(
+    app: &AppHandle,
+    net: &crate::relay::NetworkConfig,
+    cookie: &str,
+) -> Result<String, VerifyError> {
+    let cookie_header = format!(".ROBLOSECURITY={cookie}");
+    let routes = resolve_account_routes(app, net);
+    let mut saw_challenge = false;
+    let mut saw_forbidden = false;
+    let mut last_error: Option<String> = None;
+
+    for route in &routes {
+        let client = match client_for_route(app, route, 12) {
+            Ok(client) => client,
+            Err(err) => {
+                last_error = Some(err);
+                continue;
+            }
+        };
+        match request_auth_ticket_on_client(&client, &cookie_header) {
+            Ok(ticket) => return Ok(ticket),
+            Err(TicketRouteError::Expired(msg)) => return Err(VerifyError::Expired(msg)),
+            Err(TicketRouteError::Challenge) => {
+                saw_challenge = true;
+            }
+            Err(TicketRouteError::Forbidden) => {
+                saw_forbidden = true;
+            }
+            Err(TicketRouteError::Status(status)) => {
+                last_error = Some(format!("获取启动票据失败：HTTP {status}"));
+            }
+            Err(TicketRouteError::Network(reason)) => {
+                last_error = Some(format!("连接 Roblox 接口失败（{reason}）"));
+            }
+            Err(TicketRouteError::Other(msg)) => {
+                last_error = Some(msg);
+            }
+        }
+    }
+
+    if saw_challenge {
+        return Err(VerifyError::Transient(
+            "Roblox 触发了安全验证（Challenge），请通过官方登录窗口重新登录该账号".into(),
+        ));
+    }
+    if saw_forbidden {
+        return Err(VerifyError::Transient(
+            "获取启动票据失败：HTTP 403 Forbidden（凭据可能已失效或当前网络被拦截，请检查「渠道与缓存」中的加速器转发层或重新登录账号）".into(),
+        ));
+    }
+    Err(VerifyError::Transient(
+        last_error.unwrap_or_else(|| "获取启动票据失败".into()),
+    ))
 }
 
 fn mark_expired(app: &AppHandle, account_id: &str, msg: &str) {
@@ -974,9 +1122,10 @@ pub(crate) fn issue_launch_uri(
     place_id: Option<&str>,
     rejoin_uri: Option<&str>,
     channel: &str,
+    net: &crate::relay::NetworkConfig,
 ) -> Result<String, String> {
     let cookie = get_cookie(app, account_id)?;
-    let ticket = match fetch_auth_ticket(&cookie) {
+    let ticket = match fetch_auth_ticket(app, net, &cookie) {
         Ok(ticket) => ticket,
         Err(VerifyError::Expired(msg)) => {
             mark_expired(app, account_id, msg);
@@ -1139,10 +1288,11 @@ pub async fn accounts_refresh(
             return Err("未找到该启动账号".into());
         }
 
+        let net = crate::launcher_network_config(&app);
         let mut updates = Vec::with_capacity(targets.len());
         for (acc_id, user_id, cookie) in targets {
-            let verified = verify_cookie(&cookie);
-            let avatar_bytes = fetch_avatar_png(user_id);
+            let verified = verify_cookie(&app, &net, &cookie);
+            let avatar_bytes = fetch_avatar_png(&app, &net, user_id);
             updates.push((acc_id, user_id, verified, avatar_bytes));
         }
 

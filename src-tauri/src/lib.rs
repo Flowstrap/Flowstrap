@@ -16,7 +16,7 @@ mod resources;
 mod single_instance;
 mod tray;
 use chrono::Utc;
-use deployment::{normalize_channel, check_update_internal, storage, Target};
+use deployment::{normalize_channel, check_update_with_network, storage, Target};
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -404,8 +404,26 @@ fn abort_launch(state:State<'_,RuntimeState>)->Result<(),String>{
 fn stop_launch(state:State<'_,RuntimeState>)->Result<(),String>{lock(&state.launch).cancel()}
 
 #[tauri::command]
-fn check_update(app: AppHandle, channel: String) -> Result<(), String> {
+fn check_update(
+    app: AppHandle,
+    channel: String,
+    roblox_network_mode: Option<String>,
+    relay_process_name: Option<String>,
+) -> Result<(), String> {
     let channel = normalize_channel(&channel)?;
+    let net_override = match (roblox_network_mode, relay_process_name) {
+        (None, None) => None,
+        (mode_opt, proc_opt) => {
+            let mut base = launcher_network_config(&app);
+            if let Some(m) = mode_opt {
+                base.mode = relay::normalize_network_mode(&m)?;
+            }
+            if let Some(p) = proc_opt.filter(|s| !s.trim().is_empty()) {
+                base.relay_process_name = relay::normalize_process_name(&p)?;
+            }
+            Some(base)
+        }
+    };
     let handle = app.clone();
     lock(&handle.state::<RuntimeState>().launch).begin_update()?;
     thread::Builder::new().spawn(move || {
@@ -413,7 +431,7 @@ fn check_update(app: AppHandle, channel: String) -> Result<(), String> {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _files = state.files.try_lock().map_err(|_| "正在操作客户端文件，请稍后重试")?;
             let _lease = storage::lease(&app)?;
-            tauri::async_runtime::block_on(check_update_internal(&app, &channel))
+            tauri::async_runtime::block_on(check_update_with_network(&app, &channel, net_override))
         })).unwrap_or_else(|_| Err("客户端更新意外中断，请重试".into()));
         *lock(&state.launch) = Phase::Idle;
         match result {
@@ -429,6 +447,28 @@ fn check_update(app: AppHandle, channel: String) -> Result<(), String> {
         io_error(e)
     })?;
     Ok(())
+}
+
+#[tauri::command]
+async fn probe_roblox_relay(app: AppHandle, process_name: Option<String>) -> Result<Value, String> {
+    let proc_name = match process_name.filter(|s| !s.trim().is_empty()) {
+        Some(raw) => relay::normalize_process_name(&raw)?,
+        None => launcher_network_config(&app).relay_process_name,
+    };
+    let handle = app.clone();
+    let status = tokio::task::spawn_blocking(move || {
+        let Some(shared) = handle.try_state::<relay::SharedRelay>() else {
+            return Err("转发层服务未初始化".to_string());
+        };
+        let dir = launcher_relay_dir(&handle)?;
+        shared.probe(&dir, &proc_name)
+    })
+    .await
+    .map_err(|_| "转发层检测任务意外中断".to_string())??;
+    Ok(json!({
+        "processName": status.process_name,
+        "intercepted": status.intercepted,
+    }))
 }
 
 #[tauri::command]
@@ -648,6 +688,37 @@ fn restart_for_update(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn launcher_network_config(app: &AppHandle) -> relay::NetworkConfig {
+    read_config(app)
+        .map(|cfg| relay::NetworkConfig::from_config(&cfg))
+        .unwrap_or_default()
+}
+
+pub(crate) fn launcher_relay_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = data_dir(app)?.join("launcher-relay");
+    guard_path(&dir)?;
+    Ok(dir)
+}
+
+pub(crate) fn ensure_launcher_relay(
+    app: &AppHandle,
+    process_name: &str,
+) -> Result<relay::RelayEndpoint, String> {
+    let Some(shared) = app.try_state::<relay::SharedRelay>() else {
+        return Err("转发层服务未初始化".into());
+    };
+    let dir = launcher_relay_dir(app)?;
+    shared.ensure(&dir, process_name)
+}
+
+pub(crate) fn warm_launcher_relay(
+    app: &AppHandle,
+    process_name: &str,
+) -> Option<relay::RelayEndpoint> {
+    app.try_state::<relay::SharedRelay>()
+        .and_then(|shared| shared.active_if_matching(process_name))
+}
+
 pub fn maybe_run_relay_worker() -> bool {
     relay::maybe_run_worker()
 }
@@ -713,6 +784,7 @@ pub fn run() {
             launch,
             stop_launch,
             check_update,
+            probe_roblox_relay,
             storage::roblox_storage,
             storage::relocate_roblox,
             storage::cancel_roblox_move,
@@ -744,6 +816,7 @@ pub fn run() {
         .manage(accounts::Accounts::default())
         .manage(overlay::Overlay::default())
         .manage(linker::Linker::default())
+        .manage(relay::SharedRelay::default())
         .setup(|app| {
             overlay::setup(app)?;
             tray::setup(app.handle());
@@ -772,6 +845,9 @@ pub fn run() {
             if matches!(event, tauri::RunEvent::Exit) {
                 #[cfg(windows)]
                 overlay::stop_trace();
+                if let Some(shared) = app.try_state::<relay::SharedRelay>() {
+                    shared.shutdown();
+                }
                 // Only a real exit, never an intercepted close, preview or minimize.
                 app.state::<RuntimeState>().exiting.store(true, Ordering::Release);
     if let Err(error) = apply_pending_update(app, false) {
@@ -832,6 +908,7 @@ fn launch_worker(app:&AppHandle,request:LaunchRequest)->Result<LaunchResult,Stri
         config["deployment"][pinned_key].as_str().unwrap_or_default()
     )?;
     let pinned_opt = (!pinned.is_empty()).then_some(pinned.as_str());
+    let net = relay::NetworkConfig::from_config(config);
     let account_id = if !studio {
         request.account_id.as_deref().map(str::trim).filter(|s| !s.is_empty())
     } else {
@@ -841,7 +918,7 @@ fn launch_worker(app:&AppHandle,request:LaunchRequest)->Result<LaunchResult,Stri
         Some(job)=> {
             let rejoin_uri = overlay::reconnect(app,job,request.rematch)?;
             match account_id {
-                Some(acc) => Some(accounts::issue_launch_uri(app, acc, None, Some(&rejoin_uri), &channel)?),
+                Some(acc) => Some(accounts::issue_launch_uri(app, acc, None, Some(&rejoin_uri), &channel, &net)?),
                 None => Some(rejoin_uri),
             }
         }
@@ -849,7 +926,7 @@ fn launch_worker(app:&AppHandle,request:LaunchRequest)->Result<LaunchResult,Stri
             Some(Ok(uri)) => {
                 if let Some(acc) = account_id {
                     if uri.to_ascii_lowercase().contains("placeid=") {
-                        Some(accounts::issue_launch_uri(app, acc, None, Some(&uri), &channel)?)
+                        Some(accounts::issue_launch_uri(app, acc, None, Some(&uri), &channel, &net)?)
                     } else {
                         Some(uri)
                     }
@@ -861,7 +938,7 @@ fn launch_worker(app:&AppHandle,request:LaunchRequest)->Result<LaunchResult,Stri
             None => return Err("无效的协议启动请求".into()),
         },
         None=> match account_id {
-            Some(acc) => Some(accounts::issue_launch_uri(app, acc, request.game_id.as_deref(), None, &channel)?),
+            Some(acc) => Some(accounts::issue_launch_uri(app, acc, request.game_id.as_deref(), None, &channel, &net)?),
             None => launch_argument(&request.mode,request.game_id.as_deref())?,
         },
     };
@@ -870,7 +947,7 @@ fn launch_worker(app:&AppHandle,request:LaunchRequest)->Result<LaunchResult,Stri
     let multi=!rejoining && !studio && (request.mode=="multi" || enabled(config,"multiInstance"));
     if !running.is_empty() && !multi {return Err(format!("{} 已在运行，请先关闭已有客户端再应用设置",target.exe()));}
     progress(app,4,if auto {"正在检查 Roblox 版本"}else{"正在查找本地客户端"},&format!("{} · {channel}",target.api()))?;
-    let mut prepared = tauri::async_runtime::block_on(deployment::prepare(app, target, &channel, auto, pinned_opt, &mut warnings))?;
+    let mut prepared = tauri::async_runtime::block_on(deployment::prepare(app, target, &channel, auto, pinned_opt, &net, &mut warnings))?;
     let mut retry = running.is_empty() && !prepared.rebuilt;
     let settings_path = loop {
         ensure_not_cancelled(app)?;
@@ -891,7 +968,7 @@ fn launch_worker(app:&AppHandle,request:LaunchRequest)->Result<LaunchResult,Stri
                 lock(&state.launch).retry()?;
                 progress(app, 4, "客户端未能启动，正在自动修复", &reason)?;
                 warnings.truncate(prior_warnings);
-                prepared = tauri::async_runtime::block_on(deployment::prepare(app, target, &channel, false, pinned_opt, &mut warnings))?;
+                prepared = tauri::async_runtime::block_on(deployment::prepare(app, target, &channel, false, pinned_opt, &net, &mut warnings))?;
                 warnings.push("已修复客户端并重新启动".into());
             }
             StartOutcome::Broken(reason) if prepared.rebuilt => {
@@ -1033,7 +1110,14 @@ pub(crate) fn default_config() -> Value {
         "customFont": null,
         "mods": [],
         "modCatalog": { "sources": [], "autoCheck": true },
-        "deployment": { "channel": "LIVE", "autoUpdate": true, "pinnedPlayerVersion": "", "pinnedStudioVersion": "" },
+        "deployment": {
+            "channel": "LIVE",
+            "autoUpdate": true,
+            "pinnedPlayerVersion": "",
+            "pinnedStudioVersion": "",
+            "robloxNetworkMode": "auto",
+            "relayProcessName": relay::DEFAULT_PROCESS_NAME
+        },
         "recentGames": []
     })
 }
@@ -1121,6 +1205,12 @@ fn normalize_config(mut cfg:Value)->Result<Value,String>{
     game_fonts::validate_config(&cfg)?;
     let channel=normalize_channel(cfg["deployment"]["channel"].as_str().unwrap_or_default())?;
     cfg["deployment"]["channel"]=json!(channel);
+    let net_mode=relay::normalize_network_mode(cfg["deployment"]["robloxNetworkMode"].as_str().unwrap_or("auto"))?;
+    cfg["deployment"]["robloxNetworkMode"]=json!(net_mode);
+    let relay_proc=relay::normalize_process_name(
+        cfg["deployment"]["relayProcessName"].as_str().unwrap_or(relay::DEFAULT_PROCESS_NAME)
+    )?;
+    cfg["deployment"]["relayProcessName"]=json!(relay_proc);
     for key in ["pinnedPlayerVersion", "pinnedStudioVersion"] {
         let pinned = deployment::normalize_pinned_version(cfg["deployment"][key].as_str().unwrap_or_default())?;
         cfg["deployment"][key] = json!(pinned);
@@ -1378,7 +1468,8 @@ fn load_cached_allowlist(app: &AppHandle) -> (Vec<String>, Option<String>) {
 
 fn refresh_player_allowlist_background(app: AppHandle) {
     thread::spawn(move || {
-        let result = fetch_player_allowlist();
+        let net = launcher_network_config(&app);
+        let result = fetch_player_allowlist(&app, &net);
         let Ok(flags) = result else {
             return;
         };
@@ -1393,19 +1484,47 @@ fn refresh_player_allowlist_background(app: AppHandle) {
     });
 }
 
-fn fetch_player_allowlist() -> Result<Vec<String>, String> {
-    let topic: Value = Client::builder()
-        .timeout(Duration::from_secs(10))
-        .user_agent("Flowstrap/0.1 (FastFlag allowlist reader)")
-        .build()
-        .map_err(|e| e.to_string())?
-        .get("https://devforum.roblox.com/t/allowlist-for-local-client-configuration-via-fast-flags/3966569.json")
-        .send()
-        .map_err(|e| e.to_string())?
-        .error_for_status()
-        .map_err(|e| e.to_string())?
-        .json()
-        .map_err(|e| e.to_string())?;
+fn fetch_player_allowlist(app: &AppHandle, net: &relay::NetworkConfig) -> Result<Vec<String>, String> {
+    let fetch_with = |proxy_url: Option<&str>, no_proxy: bool| -> Result<Value, String> {
+        let mut builder = Client::builder()
+            .https_only(true)
+            .timeout(Duration::from_secs(10))
+            .user_agent("Flowstrap/0.1 (FastFlag allowlist reader)");
+        if let Some(url) = proxy_url {
+            let proxy = reqwest::Proxy::all(url).map_err(|e| e.to_string())?;
+            builder = builder.proxy(proxy);
+        } else if no_proxy {
+            builder = builder.no_proxy();
+        }
+        builder
+            .build()
+            .map_err(|e| e.to_string())?
+            .get("https://devforum.roblox.com/t/allowlist-for-local-client-configuration-via-fast-flags/3966569.json")
+            .send()
+            .map_err(|e| e.to_string())?
+            .error_for_status()
+            .map_err(|e| e.to_string())?
+            .json()
+            .map_err(|e| e.to_string())
+    };
+    let topic = match net.mode.as_str() {
+        "relay" => {
+            let ep = ensure_launcher_relay(app, &net.relay_process_name)?;
+            fetch_with(Some(&ep.proxy_url), false)?
+        }
+        "direct" => fetch_with(None, true)?,
+        "system" => fetch_with(None, false)?,
+        _ => match fetch_with(None, false) {
+            Ok(v) => v,
+            Err(first_err) => {
+                if let Ok(ep) = ensure_launcher_relay(app, &net.relay_process_name) {
+                    fetch_with(Some(&ep.proxy_url), false).map_err(|_| first_err)?
+                } else {
+                    return Err(first_err);
+                }
+            }
+        },
+    };
     let post = topic
         .pointer("/post_stream/posts")
         .and_then(Value::as_array)
