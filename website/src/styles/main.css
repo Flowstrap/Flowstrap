@@ -198,6 +198,8 @@ footer nav { gap:.65rem 1.75rem }
 footer nav a { min-height:2.8rem; font-weight:535; color:var(--dim); gap:.13em; font-size:.93rem }
 footer nav .ico { width:1em; height:1em }
 .smallprint { margin-top:1.8rem; color:var(--muted); font-size:.86rem }
+.smallprint a { color:var(--dim); text-decoration:underline; text-underline-offset:.2em }
+.smallprint a:hover { color:var(--primary) }
 
 @media(max-width:74rem) {
   .intro .button { font-size:1rem; min-height:3.4rem; padding:.9rem 1.29rem }

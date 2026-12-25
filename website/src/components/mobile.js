@@ -6,12 +6,14 @@ import { icon } from './icons.js';
 import { logo, tide } from './preview.js';
 
 const mobileRepo = 'https://github.com/Flowstrap/Flowstrap-Mobile';
+const authorGithub = 'https://github.com/Yatmt';
+const afdian = 'https://afdian.com/a/Yatmt';
 const mobileReleases = `${mobileRepo}/releases`;
 const mobileIssues = `${mobileRepo}/issues`;
 const mobileDiscussions = `${mobileRepo}/discussions`;
 const mobilePulls = `${mobileRepo}/pulls`;
 const desktopHref = { zh: '/download/', en: '/en/download/' };
-const extLink = (url, label, cls = '') => `<a href="${url}" class="${cls}">${label}${icon('external')}</a>`;
+const extLink = (url, label, cls = '') => `<a href="${url}" class="${cls}" rel="noopener noreferrer">${label}${icon('external')}</a>`;
 
 function phoneMockup(ui) {
   const navIcons = ['home', 'tune', 'flag', 'puzzle', 'palette'];
@@ -304,6 +306,7 @@ function mobileDownloadSection(m, language) {
         <div class="download-alt-links">
           <a class="text-link" href="${desktopHref[language]}">${m.endcapDesktop}</a>
           ${extLink(`${mobileRepo}/actions`, 'GitHub Actions', 'text-link')}
+          ${extLink(afdian, m.sponsorLabel, 'text-link')}
         </div>
       </div>
       <div class="install mobile-install">
@@ -317,9 +320,11 @@ function mobileDownloadSection(m, language) {
 
 function inlineMobileLinks(text, m) {
   const map = {
-    discussions: `<a href="${mobileDiscussions}">${m.discussionsLabel}</a>`,
-    issues: `<a href="${mobileIssues}">GitHub Issues</a>`,
-    pulls: `<a href="${mobilePulls}">Pull Request</a>`,
+    discussions: `<a href="${mobileDiscussions}" rel="noopener noreferrer">${m.discussionsLabel}</a>`,
+    issues: `<a href="${mobileIssues}" rel="noopener noreferrer">GitHub Issues</a>`,
+    pulls: `<a href="${mobilePulls}" rel="noopener noreferrer">Pull Request</a>`,
+    afdian: `<a href="${afdian}" rel="noopener noreferrer">${m.afdian}</a>`,
+    author: `<a href="${authorGithub}" rel="noopener noreferrer">GitHub (@Yatmt)</a>`,
   };
   return text.replace(/\{(\w+)\}/g, (_, key) => map[key] || '');
 }
@@ -355,6 +360,8 @@ export function mobilePage(language) {
         <p>${inlineMobileLinks(m.projectNoteBody, m)}</p>
       </div>
       <div class="actions">
+        <a class="button primary" href="${afdian}" rel="noopener noreferrer">${icon('heart')}${m.sponsorLabel}${icon('external')}</a>
+        <a class="button tonal" href="${authorGithub}" rel="noopener noreferrer">${icon('github')}${m.authorGithub}${icon('external')}</a>
         ${extLink(mobileDiscussions, m.discussionsLabel, 'button tonal')}
         ${extLink(mobileIssues, m.report, 'button tonal')}
         ${extLink(mobilePulls, m.prLabel, 'button tonal')}

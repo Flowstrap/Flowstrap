@@ -8,13 +8,15 @@ import { en } from '../locales/en.js';
 import { mobileCopy } from '../locales/mobile.js';
 
 const repo = 'https://github.com/Flowstrap/Flowstrap';
+const authorGithub = 'https://github.com/Yatmt';
+const afdian = 'https://afdian.com/a/Yatmt';
 const releases = `${repo}/releases`;
 const guide = `${repo}/blob/main/docs/GUIDE.md`;
 const issues = `${repo}/issues`;
 const discussions = `${repo}/discussions`;
 const pulls = `${repo}/pulls`;
 const hrefs = { zh: '/', en: '/en/' };
-const link = (url, label, cls = '') => `<a href="${url}" class="${cls}">${label}${icon('external')}</a>`;
+const link = (url, label, cls = '') => `<a href="${url}" class="${cls}" rel="noopener noreferrer">${label}${icon('external')}</a>`;
 const currentPage = (page, target) => page === target ? ' aria-current="page"' : '';
 const mobileNavLink = (home, t, page) => `<a href="${home}mobile/"${currentPage(page, 'mobile')}>${t.mobileNav}</a>`;
 const changelogNavLink = (home, t, page) => `<a href="${home}changelog/"${currentPage(page, 'changelog')}>${t.changelog}</a>`;
@@ -26,8 +28,9 @@ const keys = (...names) => `<span class="keys">${names.map(k=>`<kbd>${k}</kbd>`)
 function inline(text, t, home) {
   const values = {
     overlay: keys('Alt','F'), save: keys('Alt','Shift','S'), fallback: keys('Alt','Shift','F'),
-    guide: `<a href="${guide}">${t.guide}</a>`, issues: `<a href="${issues}">GitHub Issues</a>`,
-    discussions: `<a href="${discussions}">GitHub Discussions</a>`, pulls: `<a href="${pulls}">Pull Request</a>`,
+    guide: `<a href="${guide}" rel="noopener noreferrer">${t.guide}</a>`, issues: `<a href="${issues}" rel="noopener noreferrer">GitHub Issues</a>`,
+    discussions: `<a href="${discussions}" rel="noopener noreferrer">GitHub Discussions</a>`, pulls: `<a href="${pulls}" rel="noopener noreferrer">Pull Request</a>`,
+    afdian: `<a href="${afdian}" rel="noopener noreferrer">${t.afdian}</a>`, author: `<a href="${authorGithub}" rel="noopener noreferrer">GitHub (@Yatmt)</a>`,
     download: `<a href="${home}download/">${t.downloadLink}</a>`,
   };
   return text.replace(/\{(\w+)\}/g, (_, key) => values[key]);
@@ -42,7 +45,7 @@ function header(t, home, alternate, page) {
         <ul id="navigation" popover="auto">
           <li><a href="${home}#features">${t.features}</a></li><li>${mobileNavLink(home,t,page)}</li><li><a href="${home}#faq">${t.faq}</a></li>
           <li>${changelogNavLink(home,t,page)}</li>
-          <li>${link(guide,t.guide)}</li><li>${link(repo,'GitHub')}</li>
+          <li>${link(guide,t.guide)}</li><li>${link(repo,'GitHub')}</li><li>${link(afdian,t.afdian)}</li>
           <li class="mobile-download"><a href="${home}download/"${currentPage(page, 'download')}>${t.download}${icon('download')}</a></li>
         </ul>
       </nav>
@@ -56,10 +59,10 @@ function header(t, home, alternate, page) {
 function footer(t, home, page) {
   return `<footer><div class="wrap">
     <div class="foot-row">${brand(home)}<nav aria-label="${t.footer}">
-      ${link(repo,'GitHub')}${mobileNavLink(home,t,page)}${link(guide,t.guide)}${link(discussions,t.discussionsLabel)}${link(issues,t.report)}
+      ${link(repo,'GitHub')}${link(authorGithub,t.authorGithub)}${link(afdian,t.afdian)}${mobileNavLink(home,t,page)}${link(guide,t.guide)}${link(discussions,t.discussionsLabel)}${link(issues,t.report)}
       ${changelogNavLink(home,t,page)}${link(releases,t.versions)}${link(`${repo}#许可`,t.license)}
     </nav></div>
-    <div class="smallprint"><span>© ${new Date().getUTCFullYear()} Flowstrap</span><span>${t.disclaimer}</span></div>
+    <div class="smallprint"><span>© ${new Date().getUTCFullYear()} Flowstrap · <a href="${authorGithub}" rel="noopener noreferrer">Yatmt</a></span><span>${t.disclaimer}</span></div>
   </div></footer>`;
 }
 
@@ -110,6 +113,8 @@ function landing(t, home) {
         <p>${inline(t.projectNoteBody,t,home)}</p>
       </div>
       <div class="actions">
+        <a class="button primary" href="${afdian}" rel="noopener noreferrer">${icon('heart')}${t.sponsorLabel}${icon('external')}</a>
+        <a class="button tonal" href="${authorGithub}" rel="noopener noreferrer">${icon('github')}${t.authorGithub}${icon('external')}</a>
         ${link(discussions,t.discussionsLabel,'button tonal')}
         ${link(issues,t.report,'button tonal')}
         ${link(pulls,t.prLabel,'button tonal')}
@@ -154,6 +159,7 @@ function downloadPage(t, home) {
       <div class="download-alt-links">
         <a class="text-link" href="${home}changelog/">${t.changelog}</a>
         <a class="text-link" href="${home}mobile/#mobile-download">${t.mobileDownloadLink}</a>
+        ${link(afdian, t.sponsorLabel, 'text-link')}
       </div>
     </div>
     <div class="setup-illustration">${tide()}${shot('installer',d.installerAlt)}</div></section>
