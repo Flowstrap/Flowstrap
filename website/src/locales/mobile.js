@@ -1,5 +1,14 @@
 export const mobileCopy = {
   zh: {
+    seo: {
+      downloadTitle: '下载 Android APK 安装包 | Flowstrap Mobile',
+      downloadDescription: '下载 Flowstrap Mobile Android 7.0+ 正式版、测试版 APK 与每日构建安装包，支持 arm64 与通用版、GitHub 直连或 GH Proxy 加速及 SHA-256 校验。',
+      guideTitle: '权限说明与常见问题（基础 / Shizuku / Root）| Flowstrap Mobile',
+      guideDescription: '对比 Flowstrap Mobile 的基础模式、Shizuku / 无线 ADB 与 Root 权限能力，解答 60Hz 解锁、FastFlags 同步、悬浮窗与好友监测常见问题。',
+      changelogTitle: '更新日志 | Flowstrap Mobile',
+      changelogDescription: '查看 Flowstrap Mobile Android 端的版本更新与主分支开发记录，包括好友请求监测、悬浮窗快捷操作、帧率采样与系统莫奈取色。',
+      ogImageAlt: 'Flowstrap Mobile — Android 版 Roblox 启动器',
+    },
     logNote: '以下为 Android 主分支的开发记录，实际可用功能取决于安装的版本。',
     heading: 'Flowstrap Mobile',
     eyebrow: 'Android 版',
@@ -134,6 +143,15 @@ export const mobileCopy = {
     endcapDesktop: '查看 Windows 版',
   },
   en: {
+    seo: {
+      downloadTitle: 'Download Android APK | Flowstrap Mobile',
+      downloadDescription: 'Download Flowstrap Mobile for Android 7.0+ (arm64 and universal APK) across stable, preview, and daily builds with SHA-256 checksums and install guide.',
+      guideTitle: 'Permissions & FAQ (Basic / Shizuku / Root) | Flowstrap Mobile',
+      guideDescription: 'Compare Basic, Shizuku / ADB, and Root modes in Flowstrap Mobile, plus FAQs on 60Hz unlock, FastFlags sync, floating HUD, HyperOS Super Island, and daily builds.',
+      changelogTitle: 'Changelog | Flowstrap Mobile',
+      changelogDescription: 'Track Flowstrap Mobile Android updates and main-branch changes, including Root friend request monitoring, floating overlay controls, FPS sampling, and Monet theming.',
+      ogImageAlt: 'Flowstrap Mobile — Android Roblox launcher',
+    },
     logNote: 'These changes track Android development on the main branch. Availability depends on your installed build.',
     heading: 'Flowstrap Mobile',
     eyebrow: 'Android',

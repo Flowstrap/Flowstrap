@@ -1,4 +1,5 @@
 import { seeds } from '../seeds.js';
+import { buildStructuredData, escapeAttr, serializeJsonLd } from '../seo.js';
 import { changelogPage, mobileChangelog } from './changelog.js';
 import { mobilePage, mobileRepo } from './mobile.js';
 import { icon } from './icons.js';
@@ -200,14 +201,16 @@ export function renderPage(language, page, origin) {
   const { title, description, render } = {
     home: { title: t.homeTitle, description: t.description, render: () => landing(t, home) },
     mobile: { title: t.mobileTitle, description: t.mobileDescription, render: mobileContent },
-    'mobile/download': { title: m.downloads.title, description: m.downloads.subtitle, render: mobileContent },
-    'mobile/guide': { title: t.guide + ' | Flowstrap Mobile', description: m.permissionsLead, render: mobileContent },
-    'mobile/changelog': { title: t.changelog + ' | Flowstrap Mobile', description: m.logNote, render: () => mobileChangelog(language) },
+    'mobile/download': { title: m.seo.downloadTitle, description: m.seo.downloadDescription, render: mobileContent },
+    'mobile/guide': { title: m.seo.guideTitle, description: m.seo.guideDescription, render: mobileContent },
+    'mobile/changelog': { title: m.seo.changelogTitle, description: m.seo.changelogDescription, render: () => mobileChangelog(language) },
     download: { title: t.downloadTitle, description: t.downloadDescription, render: () => downloadPage(t, home) },
     changelog: { title: t.changelogTitle, description: t.changelogDescription, render: () => changelogPage(language) },
   }[page];
   const other=language==='zh'?'en':'zh', alternate=hrefs[other]+slug;
   const url=origin+home+slug;
+  const ogImageAlt=mobile ? m.seo.ogImageAlt : t.ogImageAlt;
+  const structuredData=buildStructuredData(language, page, origin, { title, description, url });
   return `<!doctype html>
 <html lang="${t.lang}">
 <head>
@@ -227,17 +230,27 @@ export function renderPage(language, page, origin) {
       document.getElementById('site-icon').href='/screenshots/'+root.dataset.seed.slice(1).toLowerCase()+'-'+root.dataset.mode+'/icon.svg';
     })();
   </script>
-  <title>${title}</title>
-  <meta name="description" content="${description}">
+  <title>${escapeAttr(title)}</title>
+  <meta name="description" content="${escapeAttr(description)}">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
+  <meta name="author" content="Yatmt">
+  <meta name="application-name" content="${mobile ? 'Flowstrap Mobile' : 'Flowstrap'}">
   ${origin?`<link rel="canonical" href="${url}"><meta property="og:url" content="${url}">`:''}
   <link vite-ignore rel="alternate" hreflang="zh-CN" href="${origin}/${slug}">
   <link vite-ignore rel="alternate" hreflang="en" href="${origin}/en/${slug}">
   <link vite-ignore rel="alternate" hreflang="x-default" href="${origin}/${slug}">
   <meta property="og:type" content="website"><meta property="og:site_name" content="Flowstrap">
-  <meta property="og:title" content="${title}"><meta property="og:description" content="${description}">
-  <meta property="og:locale" content="${t.locale}"><meta property="og:image" content="${origin}/brand/share.png">
+  <meta property="og:title" content="${escapeAttr(title)}"><meta property="og:description" content="${escapeAttr(description)}">
+  <meta property="og:locale" content="${t.locale}"><meta property="og:locale:alternate" content="${language==='zh'?'en_US':'zh_CN'}">
+  <meta property="og:image" content="${origin}/brand/share.png">
   <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="${escapeAttr(ogImageAlt)}">
   <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="${escapeAttr(title)}">
+  <meta name="twitter:description" content="${escapeAttr(description)}">
+  <meta name="twitter:image" content="${origin}/brand/share.png">
+  <meta name="twitter:image:alt" content="${escapeAttr(ogImageAlt)}">
+  <script type="application/ld+json">${serializeJsonLd(structuredData)}</script>
   <link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
   ${language==='zh'?'<link rel="preload" href="/fonts/notosanssc.woff2" as="font" type="font/woff2" crossorigin>':''}
   <link rel="stylesheet" href="/src/styles/main.css">

@@ -32,7 +32,7 @@ npm run preview
 
 1. 将包含本目录的 Git 仓库导入 Vercel，设置 **Root Directory** 为 `website`。不要选用仓库根目录的桌面端构建。
 2. Framework 选 **Vite**，Install Command 为 `npm ci`，Build Command 为 `npm run build`，Output Directory 为 `dist`。使用 Node.js 24；普通构建无需安装 Chrome、Rust、桌面端依赖或读取父目录。
-3. 如已确定正式域名，将 `SITE_URL` 设置为带 `https://` 的站点根地址，并重新构建。未设置时，使用 `VERCEL_PROJECT_PRODUCTION_URL` 生成 canonical、双语替代链接和分享图地址。两者皆无时本地使用相对站点路径且不输出 canonical。
+3. 如已确定正式域名，将 `SITE_URL` 设置为带 `https://` 的站点根地址，并重新构建。未设置时，使用 `VERCEL_PROJECT_PRODUCTION_URL` 生成 canonical、双语替代链接、分享图地址、结构化数据（JSON-LD）、`robots.txt` 与 `sitemap.xml`。两者皆无时本地使用相对站点路径且不输出 canonical 与 `sitemap.xml`。
 4. 先检查 Preview 的十四个页面、语言切换、`/api/release` 和 `/api/mobile-release`，再按需发布。`api/release.js` 与 `api/mobile-release.js` 作为 Vercel Function 与静态页面一起部署；只上传 `dist` 不会部署版本接口。无需 SPA 重写或 GitHub 密钥。
 
 ## 维护更新日志

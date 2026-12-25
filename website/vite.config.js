@@ -2,31 +2,50 @@ import { defineConfig, loadEnv } from 'vite';
 import release from './api/release.js';
 import mobileRelease from './api/mobile-release.js';
 import { renderPage } from './src/components/page.js';
+import { buildRobotsTxt, buildSitemapXml, resolveSiteOrigin } from './src/seo.js';
 
-function localRelease(server) {
-  server.middlewares.use((req, res, next) => {
-    const pathname = req.url.split('?')[0];
-    if (pathname === '/api/release') return release(req, res);
-    if (pathname === '/api/mobile-release') return mobileRelease(req, res);
-    next();
-  });
+function localMiddleware(origin) {
+  return server => {
+    server.middlewares.use((req, res, next) => {
+      const pathname = req.url.split('?')[0];
+      if (pathname === '/api/release') return release(req, res);
+      if (pathname === '/api/mobile-release') return mobileRelease(req, res);
+      const fallbackOrigin = req.headers.host ? `http://${req.headers.host}` : '';
+      if (pathname === '/robots.txt') {
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.end(buildRobotsTxt(origin || fallbackOrigin));
+        return;
+      }
+      if (pathname === '/sitemap.xml') {
+        res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+        res.end(buildSitemapXml(origin || fallbackOrigin));
+        return;
+      }
+      next();
+    });
+  };
 }
 
 export default defineConfig(({ mode }) => {
-  const { SITE_URL, VERCEL_PROJECT_PRODUCTION_URL } = loadEnv(mode, process.cwd(), '');
-  const origin = SITE_URL || (VERCEL_PROJECT_PRODUCTION_URL && `https://${VERCEL_PROJECT_PRODUCTION_URL}`);
+  const origin = resolveSiteOrigin(loadEnv(mode, process.cwd(), ''));
   return {
     appType: 'mpa',
     plugins: [{
       name: 'flowstrap-pages',
-      configureServer: localRelease,
-      configurePreviewServer: localRelease,
+      configureServer: localMiddleware(origin),
+      configurePreviewServer: localMiddleware(origin),
       transformIndexHtml: {
         order: 'pre',
         handler(html) {
           const entry = html.match(/<!-- page:(zh|en):(home|mobile(?:\/(?:guide|download|changelog))?|download|changelog) -->/);
-          return entry ? renderPage(entry[1], entry[2], origin ? new URL(origin).origin : '') : html;
+          return entry ? renderPage(entry[1], entry[2], origin) : html;
         },
+      },
+      generateBundle() {
+        this.emitFile({ type: 'asset', fileName: 'robots.txt', source: buildRobotsTxt(origin) });
+        if (origin) {
+          this.emitFile({ type: 'asset', fileName: 'sitemap.xml', source: buildSitemapXml(origin) });
+        }
       },
     }],
     build: {
