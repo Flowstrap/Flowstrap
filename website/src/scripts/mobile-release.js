@@ -3,11 +3,17 @@ const panel = $('#mobile-release-panel');
 const messages = panel && JSON.parse($('#mobile-messages').textContent);
 
 const hasValidHash = sha => /^[a-f0-9]{64}$/i.test(sha);
-const canMirrorApk = data =>
-  !data.archive &&
-  hasValidHash(data.sha256) &&
-  /^v?\d[\w.+-]{0,79}$/i.test(data.tag) &&
-  new RegExp(`^https://github\\.com/Flowstrap/Flowstrap-Mobile/releases/download/${data.tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/flowstrap-[\\w.+-]+\\.apk$`, 'i').test(data.url);
+const dailyArtifactId = url => /^https:\/\/nightly\.link\/Flowstrap\/Flowstrap-Mobile\/actions\/artifacts\/([1-9]\d*)\.zip$/i.exec(url || '')?.[1] || null;
+const mirrorUrlFor = data => {
+  if (!hasValidHash(data.sha256)) return null;
+  if (data.archive) {
+    const id = dailyArtifactId(data.url);
+    return id ? `https://gh-proxy.org/https://api.github.com/repos/Flowstrap/Flowstrap-Mobile/actions/artifacts/${id}/zip` : null;
+  }
+  if (!/^v?\d[\w.+-]{0,79}$/i.test(data.tag)) return null;
+  const ok = new RegExp(`^https://github\\.com/Flowstrap/Flowstrap-Mobile/releases/download/${data.tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/flowstrap-[\\w.+-]+\\.apk$`, 'i').test(data.url);
+  return ok ? `https://gh-proxy.org/${data.url}` : null;
+};
 
 function fillBlock(block, data, kind) {
   const { status, tag, published, bytes, sha256 } = data;
@@ -29,9 +35,9 @@ function fillBlock(block, data, kind) {
   const proxy = block.querySelector('.proxy-asset');
   const proxyNote = block.querySelector('.proxy-note');
   if (proxy && proxyNote) {
-    const mirror = ready && canMirrorApk(data);
-    proxy.hidden = proxyNote.hidden = !mirror;
-    if (mirror) proxy.href = `https://gh-proxy.org/${data.url}`;
+    const mirrorUrl = ready ? mirrorUrlFor(data) : null;
+    proxy.hidden = proxyNote.hidden = !mirrorUrl;
+    if (mirrorUrl) proxy.href = mirrorUrl;
     else proxy.removeAttribute('href');
   }
 

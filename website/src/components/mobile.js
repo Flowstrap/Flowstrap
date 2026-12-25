@@ -281,9 +281,9 @@ function mobileReleaseBlock(d, kind) {
         <a id="mobile-build-guide" class="button primary" href="${mobileRepo}#本地构建" hidden>${icon('book')}${d.build}</a>` : ''}
       ${isPreview ? `<a id="mobile-preview-asset" class="button primary" aria-describedby="mobile-preview-warning" hidden>${icon('download')}${d.previewDirect}</a>` : ''}
       ${isDaily ? `<a id="mobile-daily-asset" class="button primary" aria-describedby="mobile-daily-warning" hidden>${icon('download')}${d.dailyDirect}</a>` : ''}
-      ${!isDaily ? `<a class="button tonal proxy-asset" hidden rel="noreferrer noopener" referrerpolicy="no-referrer" aria-describedby="${titleId} mobile-${kind}-proxy-note">${icon('gauge')}${d.proxy}</a>` : ''}
+      <a class="button tonal proxy-asset" hidden rel="noreferrer noopener" referrerpolicy="no-referrer" aria-describedby="${titleId} mobile-${kind}-proxy-note">${icon('gauge')}${d.proxy}</a>
     </div>
-    ${!isDaily ? `<p class="proxy-note" id="mobile-${kind}-proxy-note" hidden>${d.proxyNote}</p>` : ''}
+    <p class="proxy-note" id="mobile-${kind}-proxy-note" hidden>${d.proxyNote}</p>
     <div class="hash" hidden><b>SHA-256</b><code></code><button type="button" class="tool" aria-label="${d.copy}" aria-describedby="${titleId}">${icon('copy')}</button><span role="status"></span></div>
     <div class="release-links">
       <a hidden class="text-link release-notes" aria-describedby="${titleId}">${isDaily ? d.actionsRun : d.release}${icon('external')}</a>

@@ -458,7 +458,8 @@ try {
       assert.equal(await page.isVisible('#mobile-stable-release'),false);
       assert.equal(await page.isVisible('#mobile-daily-release'),true);
       assert.equal(await page.locator('#mobile-daily-asset').getAttribute('href'),mobileDaily.url);
-      assert.equal(await page.locator('#mobile-release-panel .proxy-asset:visible').count(),0);
+      assert.equal(await page.locator('#mobile-daily-release .proxy-asset').getAttribute('href'),`https://gh-proxy.org/https://api.github.com/repos/Flowstrap/Flowstrap-Mobile/actions/artifacts/17709807891/zip`);
+      assert.equal(await page.locator('#mobile-daily-release .proxy-asset').getAttribute('referrerpolicy'),'no-referrer');
       await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async v=>window.testDigest=v}}));
       await page.click('#mobile-daily-release .hash button');
       assert.equal(await page.evaluate(()=>window.testDigest),mobileDaily.sha256);
@@ -469,7 +470,7 @@ try {
       assert.equal(await page.locator('#mobile-stable-release .proxy-asset').getAttribute('href'),`https://gh-proxy.org/${mobileStable.url}`);
       assert.equal(await page.locator('#mobile-preview-release .proxy-asset').getAttribute('href'),`https://gh-proxy.org/${mobilePreview.url}`);
       assert.equal(await page.locator('#mobile-preview-release .proxy-asset').getAttribute('referrerpolicy'),'no-referrer');
-      assert.equal(await page.locator('#mobile-daily-release .proxy-asset').count(),0);
+      assert.equal(await page.locator('#mobile-daily-release .proxy-asset').getAttribute('href'),`https://gh-proxy.org/https://api.github.com/repos/Flowstrap/Flowstrap-Mobile/actions/artifacts/17709807891/zip`);
     } else if (state==='unpublished') {
       assert.equal(await page.isVisible('#mobile-build-guide'),true);
       assert.equal(await page.isVisible('#mobile-asset'),false);
