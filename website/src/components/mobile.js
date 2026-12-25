@@ -216,7 +216,7 @@ function featureArt(id, ui, alt) {
   return `<div class="art">${art[id]}</div>`;
 }
 
-function mobileFeatures(m) {
+function mobileFeatures(m, home) {
   const badges = {
     launch: ['play', 'slanted'],
     engine: ['tune', '7-sided-cookie'],
@@ -231,6 +231,7 @@ function mobileFeatures(m) {
         <div class="eyeline"><m3e-shape name="${shape}">${icon(glyph)}</m3e-shape>${label}</div>
         <h3>${title}</h3>
         <p>${body}</p>
+        ${id === 'friends' ? `<a class="text-link guide-link" href="${home}guide/">${icon('book')}${m.permissionsTitle} · ${m.faq}</a>` : ''}
       </div>
       ${featureArt(id, m.ui, alt)}
     </article>`;
@@ -355,8 +356,7 @@ export function mobilePage(language, page, home) {
       </div>
       ${devicePreview(m, t)}
     </section>
-    ${mobileFeatures(m)}
-    <div class="guide-link wrap"><a class="button tonal" href="${home}guide/">${icon('book')}${m.permissionsTitle} · ${m.faq}</a></div>
+    ${mobileFeatures(m, home)}
     <section class="project-note wrap" aria-labelledby="mobile-note-title">
       <div class="project-note-copy">
         <h2 id="mobile-note-title">${m.projectNoteTitle}</h2>

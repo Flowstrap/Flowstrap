@@ -38,6 +38,20 @@ function showRelease(data) {
     version.textContent = featured.tag;
     version.href = featured.page;
   }
+  const updates = $('.log-new');
+  if (updates) {
+    for (const release of [data, data.preview]) {
+      if (release?.status !== 'ready' || !/^v?\d[\w.+-]{0,79}$/.test(release.tag)) continue;
+      const tag = release.tag;
+      if (document.getElementById('v' + tag.replace(/^v/, '')) ||
+          !(Date.parse(release.published) >= Date.parse(updates.dataset.since))) continue;
+      const link = document.createElement('a');
+      link.href = 'https://github.com/Flowstrap/Flowstrap/releases/tag/' + tag;
+      link.textContent = tag;
+      updates.append(link);
+      updates.hidden = false;
+    }
+  }
   if (!panel) return;
   panel.dataset.status = previewOnly ? 'preview' : data.status;
   $('#stable-release').hidden = previewOnly;

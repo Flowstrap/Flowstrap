@@ -536,6 +536,7 @@
   .device-tabs [role="tab"], .friend-modes button, .perm-pill, .table-wrapper tr, .android-download .release-block { border:1px solid CanvasText }
 }
 
-.guide-link { text-align:center }
+.mobile-features + .project-note { margin-block-start:clamp(3rem,6vw,6rem) }
+.mobile-features .guide-link { margin-top:.75rem; min-height:2.75rem }
 .permissions-head h1 { font-size:clamp(2rem,4vw,3.5rem); line-height:1.15 }
 .permissions { margin-block-start:clamp(2.5rem,6vw,5rem) }

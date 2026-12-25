@@ -37,7 +37,7 @@ npm run preview
 
 ## 维护更新日志
 
-在仓库的 `website/src/locales/changelog.js` 中维护中英文日志。同一版本在两种语言下应使用相同的锚点 ID，方便读者切换语言后继续查看该版本。站内日志随官网构建更新，不依赖 `/api/release`。`run` 仅用于每日构建并指向相应的 Actions 记录，其余条目链接至对应 GitHub Release。中文长图按出图日期存放在 `public/changelog/`，更新图片时同步修改 `src/components/changelog.js` 的下载链接。下载页仍提供 GitHub 原始发布说明和安装包链接。
+在仓库的 `website/src/locales/changelog.js` 中维护中英文日志。同一版本在两种语言下应使用相同的锚点 ID，方便读者切换语言后继续查看该版本。站内日志随官网构建更新，不依赖 `/api/release`。`run` 仅用于每日构建并指向相应的 Actions 记录，其余条目链接至对应 GitHub Release。长图链接使用最新收录版本的 GitHub Release 附件。若版本接口返回尚未收录的新正式版或测试版，日志页会先显示发布说明链接，双语摘要仍需手动撰写。下载页仍提供 GitHub 原始发布说明和安装包链接。
 
 ## 发布安装包
 

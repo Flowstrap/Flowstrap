@@ -69,6 +69,7 @@ function entry(row, language, t, dateFormat) {
 
 export function changelogPage(language) {
   const t = labels[language];
+  const latest = history.find(row => !row.run);
   const dates = new Intl.DateTimeFormat(language === 'zh' ? 'zh-CN' : 'en-US', {dateStyle:'long', timeZone:'UTC'});
   return `<div class="changelog wrap">
     ${masthead(t)}
@@ -76,9 +77,12 @@ export function changelogPage(language) {
       <nav class="log-index" aria-labelledby="versions">
         <h2 id="versions">${t.index}</h2>
         <ol>${history.map(row=>`<li data-channel="${channel(row)}"><a href="#${anchor(row)}">${badge(channel(row))}${text(row.version)}</a></li>`).join('')}</ol>
-        <div class="log-posters">${['light','dark'].map(mode=>`<a href="/changelog/Flowstrap-2026-12-21-${mode}.png" download>${icon('download')}${t[mode]}</a>`).join('')}</div>
+        <div class="log-posters">${['light','dark'].map(mode=>`<a href="https://github.com/Flowstrap/Flowstrap/releases/download/v${latest.version}/flowstrap-update-${mode}.png" download>${icon('download')}${t[mode]}</a>`).join('')}</div>
       </nav>
       <div class="log-feed">
+        <div class="log-new" data-since="${latest.date}" hidden>
+          ${language === 'zh' ? '新版本已发布，查看发布说明' : 'New releases on GitHub'}
+        </div>
         ${history.map(row=>entry(row,language,t,dates)).join('')}
         <p class="log-note">${t.note}</p>
       </div>

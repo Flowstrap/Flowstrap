@@ -216,6 +216,13 @@ try {
   {
     const page=await create(390,844);
     const [zh,en]=changelogPaths;
+    const upcoming = await create(360,800,'dark','reduce','unpublished',{
+      ...alpha, tag:'v0.2.0-alpha', published:'2099-01-01T00:00:00Z',
+    });
+    await open(upcoming,zh);
+    assert.equal(await upcoming.locator('.log-new a').getAttribute('href'),'https://github.com/Flowstrap/Flowstrap/releases/tag/v0.2.0-alpha');
+    await checkLayout(upcoming);
+    await upcoming.close();
     await open(page,'/download/');
     await page.click('.menu-trigger');
     await page.locator(`#navigation a[href="${zh}"]`).click();
@@ -417,7 +424,9 @@ try {
     assert.equal(await page.isVisible('[data-friend-state="manual"]'),true);
     assert.equal(await page.locator('[data-friend-shape]').getAttribute('name'),'8-leaf-clover');
 
-    await page.click('.guide-link a');
+    const gap = await page.evaluate(() => document.querySelector('.project-note').getBoundingClientRect().top - document.querySelector('#m-friends').getBoundingClientRect().bottom);
+    assert.ok(gap >= 48);
+    await page.click('#m-friends .feature-copy a.guide-link');
     await page.waitForURL(origin+'/mobile/guide/');
     await screenshot(page,'mobile-permissions-1440');
     await page.click('.nav-download');

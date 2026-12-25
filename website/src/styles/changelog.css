@@ -172,3 +172,9 @@
 }
 
 .log-feed > .log-note:first-child { margin:0 0 1rem }
+
+.log-new:not([hidden]) {
+  display:flex; align-items:center; flex-wrap:wrap; gap:.5rem 1rem; margin-bottom:1rem;
+  background:var(--primary-low); color:var(--primary); border-radius:1.5rem; padding:1rem 1.4rem;
+}
+.log-new a { text-decoration:underline; font-weight:700; overflow-wrap:anywhere }

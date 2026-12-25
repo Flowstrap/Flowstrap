@@ -3,6 +3,40 @@
 // Each localized section contains its heading followed by the corresponding sentences.
 export const history = [
   {
+    version: '0.1.8-alpha', date: '2026-12-24', icon: 'users',
+    sections: [
+      {
+        zh: ['启动账号管理', '在独立的账号页筛选 Roblox 账号、查看 RB-Linker 关联状态，回到主页即可选择启动账号。凭据由 Windows DPAPI 加密保存，头像会缓存在本机。修复了部分登录窗口无法读取登录状态，以及启动时返回 HTTP 415 的问题。'],
+        en: ['Launch accounts', 'Filter Roblox accounts and check RB-Linker connections on the new Accounts page, then choose an account on Home. Windows DPAPI protects saved credentials. Avatars are cached locally. Fixed sign-in detection and an HTTP 415 error when launching.'],
+      },
+      {
+        zh: ['社区 Mods', '在社区目录浏览 GameBanana 的 Roblox 资源，点开缩略图可预览多张图片。下载时可查看进度，安装前会校验文件的 MD5。国内用户也可通过镜像查询和下载资源。'],
+        en: ['Community mods', 'Browse Roblox resources from GameBanana and open thumbnails to preview multiple images. Track downloads on each card. Flowstrap checks the MD5 digest before installation. A mirror is available for browsing and downloading in China.'],
+      },
+      {
+        zh: ['更新与外观', '更新提示和下载进度合并到同一张卡片，颜色跟随当前主题。每日构建支持分段并行下载和断点续传。外观页改为双栏布局，并改进了自定义莫奈取色。'],
+        en: ['Updates and appearance', 'One card now shows update notices and download progress in your theme colors. Daily builds support parallel downloads and resume. Appearance now uses two columns and improves custom Monet color selection.'],
+      },
+      {
+        zh: ['游戏链接与延迟', '打开 roblox:// 链接时，已运行的启动器会接手处理，避免重复打开窗口。修复了游戏内状态胶囊的 Ping 值不变的问题。'],
+        en: ['Game links and latency', 'An open launcher now handles roblox:// links without starting another instance. Fixed a stuck ping reading in the in-game status pill.'],
+      },
+    ],
+  },
+  {
+    version: '0.1.7-alpha', date: '2026-12-21', icon: 'replay',
+    sections: [
+      {
+        zh: ['直播弹幕与回复', '主播可在游戏内菜单查看开播状态、开关哔哩哔哩弹幕。按 Alt + J 切换回复模式，退出回复时保留草稿。新增展示模式，修复弹幕窗口出现白块和连续回复中断的问题。'],
+        en: ['Live chat and replies', 'Streamers can check live status and toggle Bilibili chat from the in-game menu. Press Alt + J to switch reply mode without losing your draft. Added a presentation mode and fixed white patches and interrupted replies.'],
+      },
+      {
+        zh: ['更新频道与时段配色', '可在 Daily、Alpha 和 Stable 之间切换。每日构建下载遇到 HTTP 500 时会尝试其他下载线路。新增按时段切换的莫奈配色，后台驻留设置也会立即保存。'],
+        en: ['Update channels and scheduled colors', 'Choose Daily, Alpha or Stable. Daily downloads try another source after an HTTP 500 error. Monet colors can now change with the time of day. Tray preferences are saved immediately.'],
+      },
+    ],
+  },
+  {
     version: 'Daily #66', run: '50710015380', date: '2026-12-21', icon: 'replay',
     sections: [
       {
