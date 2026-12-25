@@ -8,6 +8,7 @@ import { logo, tide } from './preview.js';
 const mobileRepo = 'https://github.com/Flowstrap/Flowstrap-Mobile';
 const authorGithub = 'https://github.com/Yatmt';
 const afdian = 'https://afdian.com/a/Yatmt';
+const afdianLeaflet = 'https://afdian.com/leaflet?slug=Yatmt';
 const mobileReleases = `${mobileRepo}/releases`;
 const mobileIssues = `${mobileRepo}/issues`;
 const mobileDiscussions = `${mobileRepo}/discussions`;
@@ -358,6 +359,9 @@ export function mobilePage(language) {
       <div class="project-note-copy">
         <h2 id="mobile-note-title">${m.projectNoteTitle}</h2>
         <p>${inlineMobileLinks(m.projectNoteBody, m)}</p>
+      </div>
+      <div class="afdian-embed">
+        <iframe src="${afdianLeaflet}" title="${m.afdianEmbedTitle}" width="640" height="200" scrolling="no" loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe>
       </div>
       <div class="actions">
         <a class="button primary" href="${afdian}" rel="noopener noreferrer">${icon('heart')}${m.sponsorLabel}${icon('external')}</a>

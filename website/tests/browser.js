@@ -67,6 +67,10 @@ async function create(width, height, colorScheme='light', reducedMotion='reduce'
     if(mobileState==='error')mobileState='ready';
     return route.fulfill({json:response,status:response.status==='error'?502:200});
   });
+  await page.route('https://afdian.com/leaflet*',route=>route.fulfill({
+    contentType:'text/html; charset=utf-8',
+    body:'<!doctype html><title>Afdian</title><body style="margin:0;height:200px;background:#fff"></body>',
+  }));
   return page;
 }
 async function open(page,path) {

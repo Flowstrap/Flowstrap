@@ -10,6 +10,7 @@ import { mobileCopy } from '../locales/mobile.js';
 const repo = 'https://github.com/Flowstrap/Flowstrap';
 const authorGithub = 'https://github.com/Yatmt';
 const afdian = 'https://afdian.com/a/Yatmt';
+const afdianLeaflet = 'https://afdian.com/leaflet?slug=Yatmt';
 const releases = `${repo}/releases`;
 const guide = `${repo}/blob/main/docs/GUIDE.md`;
 const issues = `${repo}/issues`;
@@ -114,6 +115,9 @@ function landing(t, home) {
       <div class="project-note-copy">
         <h2 id="project-note-title">${t.projectNoteTitle}</h2>
         <p>${inline(t.projectNoteBody,t,home)}</p>
+      </div>
+      <div class="afdian-embed">
+        <iframe src="${afdianLeaflet}" title="${t.afdianEmbedTitle}" width="640" height="200" scrolling="no" loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe>
       </div>
       <div class="actions">
         <a class="button primary" href="${afdian}" rel="noopener noreferrer">${icon('heart')}${t.sponsorLabel}${icon('external')}</a>

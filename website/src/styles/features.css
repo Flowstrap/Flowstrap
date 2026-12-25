@@ -93,17 +93,24 @@ summary:hover { color:var(--primary) }
 details[open] summary .ico { rotate:0deg }
 .faq p { font-size:1rem; padding:0 2.1rem 1.6rem 4rem; margin-top:-.2rem }
 .faq p a { color:var(--primary); text-decoration:underline; text-underline-offset:.2rem }
-.project-note { display:grid; gap:1.35rem; background:var(--secondary); padding:clamp(1.75rem,3.5vw,2.75rem) clamp(1.5rem,4vw,3.25rem); border-radius:2.25rem; max-width:78rem; margin-block:0 clamp(2.25rem,4vw,3.5rem) }
+.project-note { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,40rem); align-items:center; gap:1.5rem clamp(1.5rem,3vw,2.5rem); background:var(--secondary); padding:clamp(1.75rem,3.5vw,2.75rem) clamp(1.5rem,4vw,3.25rem); border-radius:2.25rem; max-width:78rem; margin-block:0 clamp(2.25rem,4vw,3.5rem) }
 .project-note h2 { font-size:clamp(1.45rem,2.2vw,1.95rem); letter-spacing:-.02em; margin-bottom:.65rem }
 .project-note p { color:var(--dim); font-size:1rem; line-height:1.75; max-width:60rem }
 .project-note p a { color:var(--primary); text-decoration:underline; text-underline-offset:.2rem }
+.project-note .actions { grid-column:1 / -1 }
 .project-note .button { min-height:3rem; padding:.65rem 1.35rem; font-size:.96rem }
 .project-note .button.tonal { background:var(--surface) }
 .project-note .button.tonal:hover { background:var(--primary-low); color:var(--primary) }
+.afdian-embed { width:min(100%,40rem); justify-self:end; border-radius:1.5rem; overflow:hidden; background:#fff; color:#101e22; color-scheme:light }
+.afdian-embed iframe { display:block; width:100%; height:200px; border:0 }
 .endcap { display:flex; align-items:center; gap:1rem; background:var(--primary-low); padding:clamp(2rem,4vw,4.5rem) clamp(2rem,5vw,6rem); border-radius:3rem; max-width:78rem }
 .endcap .logo { width:clamp(3rem,5.5vw,5rem) }
 .endcap b { font-size:clamp(2.25rem,4.2vw,4rem); font-weight:805; letter-spacing:-.05em; font-optical-sizing:none }
 .endcap .button { margin-left:auto }
+@media(max-width:72rem) {
+  .project-note { grid-template-columns:100% }
+  .afdian-embed { justify-self:start }
+}
 @media(max-width:60rem) {
   .feature,.feature:nth-of-type(even) { grid-template-columns:100%; gap:1.65rem; max-width:39rem; margin-inline:auto }
   .feature:nth-of-type(odd) .feature-copy { order:initial }
@@ -127,6 +134,8 @@ details[open] summary .ico { rotate:0deg }
   .replay .art { aspect-ratio:1.25/1 }
   summary { padding:1.22rem 1.08rem; gap:.6rem }
   .faq p { padding:0 1.28rem 1.3rem 1.28rem; font-size:.965rem }
+  .project-note { padding:1.35rem 1.15rem; border-radius:1.75rem }
+  .project-note .button { padding:.6rem 1.05rem; font-size:.92rem; max-width:100% }
   .endcap { flex-direction:column; gap:.25rem }
   .endcap .logo { width:4.3rem }
   .endcap .button { margin:1rem 0 0 }

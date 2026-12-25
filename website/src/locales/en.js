@@ -41,7 +41,7 @@ export const en = {
     ['How can I report a problem?', 'Check the {guide} first. If you still need help, open a ticket on {issues} with your Windows and Flowstrap versions and steps to reproduce. Remove personal information and credentials before posting.'],
   ],
   downloadLink: 'download page', report: 'Report an issue', discussionsLabel: 'Discussions', prLabel: 'Submit a PR', versions: 'GitHub Releases', license: 'Licenses',
-  afdian: 'Afdian', sponsorLabel: 'Support on Afdian', authorGithub: 'Developer GitHub',
+  afdian: 'Afdian', sponsorLabel: 'Support on Afdian', authorGithub: 'Developer GitHub', afdianEmbedTitle: 'Afdian · Yatmt',
   projectNoteTitle: 'About this project',
   projectNoteBody: 'Flowstrap is a personal aesthetic project that started simply because I wanted a Material 3 Expressive Roblox launcher. Regular or stable updates aren’t guaranteed, and most features may remain experimental long-term. Have an idea for a feature? Share it in {discussions} (I review and collect ideas there), or open {issues} or a {pulls}. If you enjoy Flowstrap, you can support the developer on {afdian} or follow {author}.',
   disclaimer: 'Flowstrap is an independent third-party project, not affiliated with Roblox Corporation.',
