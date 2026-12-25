@@ -6,9 +6,9 @@ const version = $('.version');
 function fillBlock(block, data, preview = false) {
   const {status, tag, published, bytes, sha256} = data;
   const ready = status === 'ready';
-  block.querySelector('h2').textContent = messages[preview ? 'preview' : status] + (tag ? ` · ${tag}` : '');
+  block.querySelector('h2').textContent = messages[preview ? 'preview' : status] + (tag ? ` ${tag}` : '');
   block.querySelector('.release-description').textContent = ready ?
-    `${(bytes / 1048576).toFixed(2)} MiB · ${new Date(published).toLocaleDateString(document.documentElement.lang, { dateStyle:'long' })}`
+    `${(bytes / 1048576).toFixed(2)} MiB  ${new Date(published).toLocaleDateString(document.documentElement.lang, { dateStyle:'long' })}`
     : messages[status+'Body'] || '';
   const asset = block.querySelector(preview ? '#preview-asset' : '#asset');
   asset.hidden = !ready;

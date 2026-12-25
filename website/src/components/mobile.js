@@ -25,7 +25,7 @@ function phoneMockup(ui) {
         <span class="phone-chip">${ui.client}</span>
       </div>
       <div class="phone-hero-card">
-        <div class="phone-badges"><span>${ui.client} · ${ui.version}</span><span class="tone">Root</span></div>
+        <div class="phone-badges"><span>${ui.client} ${ui.version}</span><span class="tone">Root</span></div>
         <strong>${ui.edition}</strong>
         <small>${ui.summary}</small>
         <div class="launch-action"><b>${icon('play')}${ui.launch}</b><span>${icon('chevronDown')}</span></div>
@@ -73,7 +73,7 @@ function tabletMockup(ui) {
       </div>
       <div class="tablet-hero-card">
         <div>
-          <div class="phone-badges"><span>${ui.client} · ${ui.version}</span><span class="tone">Root</span></div>
+          <div class="phone-badges"><span>${ui.client} ${ui.version}</span><span class="tone">Root</span></div>
           <strong>${ui.edition}</strong>
           <small>${ui.summary}</small>
         </div>
@@ -231,7 +231,7 @@ function mobileFeatures(m, home) {
         <div class="eyeline"><m3e-shape name="${shape}">${icon(glyph)}</m3e-shape>${label}</div>
         <h3>${title}</h3>
         <p>${body}</p>
-        ${id === 'friends' ? `<a class="text-link guide-link" href="${home}guide/">${icon('book')}${m.permissionsTitle} · ${m.faq}</a>` : ''}
+        ${id === 'friends' ? `<a class="text-link guide-link" href="${home}guide/">${icon('book')}${m.guideLink}</a>` : ''}
       </div>
       ${featureArt(id, m.ui, alt)}
     </article>`;

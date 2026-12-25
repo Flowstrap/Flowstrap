@@ -60,7 +60,7 @@ function entry(row, language, t, dateFormat) {
       ${badge(key,row.icon)}
       <h2>${text(version)} <span>${text(label)}</span></h2>
       <div class="log-meta"><time datetime="${date}">${dateFormat.format(new Date(date))}</time>
-        <a class="log-source" href="https://github.com/Flowstrap/Flowstrap/${source}">${run ? t.build : t.release}<span class="sr"> · ${text(version)}</span>${icon('external')}</a>
+        <a class="log-source" href="https://github.com/Flowstrap/Flowstrap/${source}">${run ? t.build : t.release}<span class="sr"> ${text(version)}</span>${icon('external')}</a>
       </div>
     </div>
     ${sections.map(section=>sectionContent(section,language,compact)).join('')}

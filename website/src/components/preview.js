@@ -39,8 +39,8 @@ function dashboard(t) {
   return `<div class="dashboard window">
     <div class="rail">${logo()}${['dashboard','hub','tune','flag','puzzle','palette','cloud'].map(i=>`<span>${icon(i)}</span>`).join('')}${icon('layout')}</div>
     <div class="pane">
-      <div class="bar"><b>${t.overview}</b><span class="status">LIVE · ${t.ready}</span>${icon('moon','light-only')}${icon('sun','dark-only')}${icon('code')}<span class="controls">${icon('windowMinimize')}${icon('windowMaximize')}${icon('close')}</span></div>
-      <div class="launch-banner"><div><span class="tag">${t.installed}</span> <span class="tag">${t.live}</span><strong>Flowstrap</strong><small>LIVE · 144 FPS · ${t.renderer}</small></div>
+      <div class="bar"><b>${t.overview}</b><span class="status">${t.ready}</span>${icon('moon','light-only')}${icon('sun','dark-only')}${icon('code')}<span class="controls">${icon('windowMinimize')}${icon('windowMaximize')}${icon('close')}</span></div>
+      <div class="launch-banner"><div><span class="tag">${t.installed}</span> <span class="tag">${t.live}</span><strong>Flowstrap</strong><small>144 FPS ${t.renderer}</small></div>
         <div class="launch-action"><b>${icon('play')}${t.launch}</b><span>${icon('chevronDown')}</span></div>
       </div>
       <div class="stats">${tiles.map(([title,i,note,sub,shape])=>`<div><span>${title}<m3e-shape name="${shape}">${icon(i)}</m3e-shape></span><strong>${note}</strong><small>${sub}</small></div>`).join('')}</div>

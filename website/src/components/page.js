@@ -80,14 +80,14 @@ function footer(t, home, page, mobile) {
       <a class="social-icon" href="${authorGithub}" rel="noopener noreferrer" aria-label="${t.authorGithub} (@Yatmt)" title="${t.authorGithub} (@Yatmt)">${icon('github')}</a>
       <a class="social-icon is-sponsor" href="${afdian}" rel="noopener noreferrer" aria-label="${t.afdian} (@Yatmt)" title="${t.afdian} (@Yatmt)">${icon('afdian')}</a>
     </div></div>
-    <div class="smallprint"><span>© ${new Date().getUTCFullYear()} Flowstrap · <a href="${authorGithub}" rel="noopener noreferrer">Yatmt</a></span><span>${t.disclaimer}</span></div>
+    <div class="smallprint"><span>© ${new Date().getUTCFullYear()} Flowstrap by <a href="${authorGithub}" rel="noopener noreferrer">Yatmt</a></span><span>${t.disclaimer}</span></div>
   </div></footer>`;
 }
 
 function featureArt(id, t, alt) {
   const styles = [['m3e','M3E'],['fluent','Fluent'],['vista','Vista'],['minimal',t.minimal]];
   const art = {
-    style: `<div class="launch-shots">${styles.map(([key,label],i)=>`<div data-window="${key}" ${i?'hidden':''}>${shot(key,`${label} · ${alt}`)}</div>`).join('')}</div>
+    style: `<div class="launch-shots">${styles.map(([key,label],i)=>`<div data-window="${key}" ${i?'hidden':''}>${shot(key,`${label} ${alt}`)}</div>`).join('')}</div>
       <div class="segments" role="group" aria-label="${alt}" hidden>${styles.map(([key,label],i)=>`<button type="button" data-style="${key}" aria-pressed="${!i}">${icon('check')}${label}</button>`).join('')}</div>`,
     launch: `<div class="join-frame" role="img" aria-label="${alt}">${shot('join')}<div class="recents">${t.recent}${recentGame(t)}${recentGame(t,true)}</div></div>`,
     mods: `<div class="mods-frame" role="img" aria-label="${alt}">${shot('fonts')}${shot('flags')}</div>`,
@@ -119,7 +119,7 @@ function landing(t, home) {
     <h1 id="content" tabindex="-1">Flowstrap<svg aria-hidden="true" viewBox="0 0 232 26" fill="none"><path d="M4 20C28 10 70 11 99 15C144 22 177 18 228 5" stroke="currentColor" stroke-width="8" stroke-linecap="round"/></svg></h1>
     <p>${t.intro.map(line=>`<span>${line}</span>`).join('')}</p>
     <div class="actions">${downloadLink(home,t)}<a class="button tonal" href="${repo}">${icon('github')}GitHub</a></div>
-    <div class="platform">${t.platform} · <a class="platform-link" href="${home}mobile/">${t.alsoAndroid}</a></div>
+    <div class="platform">${t.platform} <a class="platform-link" href="${home}mobile/">${t.alsoAndroid}</a></div>
     </div>${preview(t)}</section>
     ${features(t,home)}
     <section class="faq wrap" id="faq" aria-labelledby="questions"><div><h2 id="questions">${t.faq}</h2>${link(issues,t.report,'text-link')}</div>

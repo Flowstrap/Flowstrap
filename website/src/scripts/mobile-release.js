@@ -13,9 +13,9 @@ function fillBlock(block, data, kind) {
   const { status, tag, published, bytes, sha256 } = data;
   const ready = status === 'ready';
   const headingKey = kind === 'preview' ? 'preview' : kind === 'daily' ? 'daily' : status;
-  block.querySelector('h2').textContent = messages[headingKey] + (tag ? ` · ${tag}` : '');
+  block.querySelector('h2').textContent = messages[headingKey] + (tag ? ` ${tag}` : '');
   block.querySelector('.release-description').textContent = ready
-    ? `${(bytes / 1048576).toFixed(2)} MiB · ${new Date(published).toLocaleDateString(document.documentElement.lang, { dateStyle: 'long' })}`
+    ? `${(bytes / 1048576).toFixed(2)} MiB  ${new Date(published).toLocaleDateString(document.documentElement.lang, { dateStyle: 'long' })}`
     : messages[`${status}Body`] || '';
 
   const assetSelector = kind === 'preview' ? '#mobile-preview-asset' : kind === 'daily' ? '#mobile-daily-asset' : '#mobile-asset';
