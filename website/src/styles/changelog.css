@@ -170,3 +170,5 @@
   .log-ribbon, .log-field > svg, .log-mark, .log-chat::after, .log-storage::after { display:none }
   .log-index a, .log-source { text-decoration:underline }
 }
+
+.log-feed > .log-note:first-child { margin:0 0 1rem }

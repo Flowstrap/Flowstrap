@@ -12,7 +12,7 @@ await mkdir(output,{recursive:true});
 let browser;
 const errors = [];
 const changelogPaths = ['/changelog/', '/en/changelog/'];
-const mobilePaths = ['/mobile/', '/en/mobile/'];
+const mobilePaths = ['/mobile/', '/en/mobile/'].flatMap(base => ['', 'guide/', 'download/', 'changelog/'].map(part => base+part));
 const paths = ['/','/en/',...mobilePaths,'/download/','/en/download/',...changelogPaths];
 const entryId = ({version,run}) => run ? `daily-${version.split('#').at(-1)}` : `v${version}`;
 const fixtures = {
@@ -170,6 +170,24 @@ async function screenshot(page,name,fullPage=false) {
 }
 try {
   browser=await chromium.launch(process.env.CHROME_BIN?{executablePath:process.env.CHROME_BIN}:{channel:'chrome'});
+  {
+    const page = await create(360,800,'dark');
+    await open(page,'/mobile/');
+    assert.equal(await page.locator('#mobile-release-panel, #permissions, #mobile-faq').count(),0);
+    await page.click('.menu-trigger');
+    await page.click('#navigation a[href="/mobile/changelog/"]');
+    await page.click('.log-index a[href="#friends"]');
+    await page.click('#language');
+    await page.waitForURL(origin+'/en/mobile/changelog/#friends');
+    await page.click('.menu-trigger');
+    await page.click('#navigation a[href="/en/mobile/download/"]');
+    await page.waitForSelector('#mobile-release-panel[data-status=daily]');
+    await page.goto(origin+'/mobile/#mobile-download');
+    await page.waitForURL(origin+'/mobile/download/#mobile-download');
+    await page.waitForSelector('#mobile-daily-asset');
+    await page.locator('footer .foot-social').screenshot({path:output+'/afdian-dark.png'});
+    await page.close();
+  }
   for(const [w,h] of [[1920,1080],[1440,940],[1280,830],[1024,820],[960,970],[768,1024],[390,844],[360,800],[320,720]]) {
     const mode=w===1280||w===360?'dark':'light';
     const page=await create(w,h,mode);
@@ -177,6 +195,7 @@ try {
       await open(page,path);
       assert.equal(await page.locator('html').getAttribute('lang'),path.startsWith('/en/')?'en':'zh-CN');
       assert.equal(await page.locator('h1').count(),1);
+      assert.equal(await page.locator('footer .is-sponsor .afdian-icon').count(),1);
       if(changelogPaths.includes(path)) await checkChangelog(page,path,mode);
       if(mobilePaths.includes(path)) {
         assert.equal(await page.locator(`#navigation a[href="${path}"]`).getAttribute('aria-current'),'page');
@@ -398,16 +417,19 @@ try {
     assert.equal(await page.isVisible('[data-friend-state="manual"]'),true);
     assert.equal(await page.locator('[data-friend-shape]').getAttribute('name'),'8-leaf-clover');
 
-    await page.locator('#permissions').scrollIntoViewIfNeeded();
+    await page.click('.guide-link a');
+    await page.waitForURL(origin+'/mobile/guide/');
     await screenshot(page,'mobile-permissions-1440');
-    await page.locator('#mobile-download').scrollIntoViewIfNeeded();
+    await page.click('.nav-download');
+    await page.waitForURL(origin+'/mobile/download/');
     await screenshot(page,'mobile-download-1440');
 
     await page.goto(origin+'/mobile/#permissions');
+    await page.waitForURL(origin+'/mobile/guide/#permissions');
     await page.waitForSelector('.theme-toggle');
     await page.click('#language');
-    await page.waitForURL(origin+'/en/mobile/#permissions');
-    assert.equal(await page.locator('#navigation a[href="/en/mobile/"]').getAttribute('aria-current'),'page');
+    await page.waitForURL(origin+'/en/mobile/guide/#permissions');
+    assert.equal(await page.locator('#navigation a[href="/en/mobile/guide/"]').getAttribute('aria-current'),'page');
     await page.close();
 
     const motionPage=await create(1440,940,'light','no-preference');
@@ -419,7 +441,7 @@ try {
   }
   for (const state of ['dailyOnly','all','unpublished','error']) {
     const page=await create(390,844,'light','reduce','unpublished',undefined,state);
-    await open(page,'/mobile/');
+    await open(page,'/mobile/download/');
     const expectedStatus=state==='dailyOnly'?'daily':state==='all'?'ready':state;
     await page.waitForSelector(`#mobile-release-panel[data-status=${expectedStatus}]`);
     await checkLayout(page);

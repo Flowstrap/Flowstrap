@@ -1,5 +1,6 @@
 export const mobileCopy = {
   zh: {
+    logNote: '以下为 Android 主分支的开发记录，实际可用功能取决于安装的版本。',
     heading: 'Flowstrap Mobile',
     eyebrow: 'Android · Jetpack Compose',
     intro: ['原生 Android 端的 Roblox 启动器。', '手机与平板分别适配，延续莫奈与 M3E 设计。'],
@@ -132,6 +133,7 @@ export const mobileCopy = {
     endcapDesktop: '查看 Windows 版',
   },
   en: {
+    logNote: 'These changes track Android development on the main branch. Availability depends on your installed build.',
     heading: 'Flowstrap Mobile',
     eyebrow: 'Android · Jetpack Compose',
     intro: ['A native Roblox launcher for Android.', 'Built for phones and tablets with Monet color and Material 3 Expressive.'],
@@ -264,3 +266,21 @@ export const mobileCopy = {
     endcapDesktop: 'Windows edition',
   },
 };
+
+export const mobileHistory = [
+  {
+    id: 'friends', date: '2026-12-24', commit: '37e7de85d42148134d850e1f14a147123d556f35',
+    zh: ['好友请求', '授予 Root 权限后，可以监测 Roblox 好友请求，选择手动处理或自动接受。'],
+    en: ['Friend requests', 'With Root access, you can monitor Roblox friend requests and accept them manually or automatically.'],
+  },
+  {
+    id: 'overlay', date: '2026-12-23', commit: '9538e7517d2869d564e4393aa9137a969fef747f',
+    zh: ['悬浮窗快捷操作', '可从快捷设置控制悬浮窗。临时隐藏后，点按通知即可重新打开。'],
+    en: ['Overlay controls', 'Control the overlay from Quick Settings. After hiding it temporarily, tap the notification to bring it back.'],
+  },
+  {
+    id: 'fps', date: '2026-12-23', commit: 'eefe9504617711a783c4d8119300bec3aef9df26',
+    zh: ['帧率显示', '新增 BLAST 和 DRM 帧率采样方式，支持在 HyperOS 超级岛显示解锁通知。'],
+    en: ['Frame rate', 'Added BLAST and DRM frame sampling and an unlock notification for HyperOS Super Island.'],
+  },
+];

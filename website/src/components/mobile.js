@@ -5,7 +5,7 @@ import { en } from '../locales/en.js';
 import { icon } from './icons.js';
 import { logo, tide } from './preview.js';
 
-const mobileRepo = 'https://github.com/Flowstrap/Flowstrap-Mobile';
+export const mobileRepo = 'https://github.com/Flowstrap/Flowstrap-Mobile';
 const authorGithub = 'https://github.com/Yatmt';
 const afdian = 'https://afdian.com/a/Yatmt';
 const afdianLeaflet = 'https://afdian.com/leaflet?slug=Yatmt';
@@ -14,7 +14,7 @@ const mobileIssues = `${mobileRepo}/issues`;
 const mobileDiscussions = `${mobileRepo}/discussions`;
 const mobilePulls = `${mobileRepo}/pulls`;
 const desktopHref = { zh: '/download/', en: '/en/download/' };
-const extLink = (url, label, cls = '') => `<a href="${url}" class="${cls}" rel="noopener noreferrer">${label}${icon('external')}</a>`;
+const extLink = (url, label, cls = '') => `<a href="${url}" class="${cls}" rel="noopener noreferrer">${url === afdian ? icon('afdian') : ''}${label}${icon('external')}</a>`;
 
 function phoneMockup(ui) {
   const navIcons = ['home', 'tune', 'flag', 'puzzle', 'palette'];
@@ -248,12 +248,12 @@ function permissionsMatrix(m, language) {
   const rows = m.permissionsRows.map(([capability, basic, shizuku, root]) =>
     `<tr><th scope="row">${capability}</th>${cell(basic)}${cell(shizuku)}${cell(root)}</tr>`
   ).join('');
-  return `<section class="permissions wrap" id="permissions" aria-labelledby="permissions-title">
+  return `<section class="permissions wrap" id="permissions" aria-labelledby="content">
     <div class="permissions-head">
-      <h2 id="permissions-title">${m.permissionsTitle}</h2>
+      <h1 id="content" tabindex="-1">${m.permissionsTitle}</h1>
       <p>${m.permissionsLead}</p>
     </div>
-    <div tabindex="0" role="region" aria-labelledby="permissions-title" class="table-wrapper">
+    <div tabindex="0" role="region" aria-labelledby="content" class="table-wrapper">
       <table style="--col-1:'${basicCol}';--col-2:'${shizukuCol}';--col-3:'${rootCol}'">
         <caption class="sr">${m.permissionsTitle}</caption>
         <thead><tr><th scope="col">${capCol}</th><th scope="col">${basicCol}</th><th scope="col">${shizukuCol}</th><th scope="col">${rootCol}</th></tr></thead>
@@ -269,7 +269,7 @@ function mobileReleaseBlock(d, kind) {
   const isDaily = kind === 'daily';
   const titleId = `mobile-${kind}-title`;
   return `<section id="mobile-${kind}-release" class="release-block" aria-labelledby="${titleId}" ${isStable ? '' : 'hidden'}>
-    <h3 aria-live="polite" id="${titleId}">${isStable ? d.loading : ''}</h3>
+    <h2 aria-live="polite" id="${titleId}">${isStable ? d.loading : ''}</h2>
     <p class="release-description"></p>
     ${isPreview ? `<p class="channel-warning" id="mobile-preview-warning">${d.previewWarning}</p>` : ''}
     ${isDaily ? `<p class="channel-warning" id="mobile-daily-warning">${d.dailyWarning}</p>` : ''}
@@ -293,10 +293,10 @@ function mobileReleaseBlock(d, kind) {
 
 function mobileDownloadSection(m, language) {
   const d = m.downloads;
-  return `<section class="mobile-download-section wrap" id="mobile-download" aria-labelledby="mobile-download-heading">
+  return `<section class="mobile-download-section wrap" id="mobile-download" aria-labelledby="content">
     <div class="download-hero android-download">
       <div class="release">
-        <h2 id="mobile-download-heading">${d.title}</h2>
+        <h1 id="content" tabindex="-1">${d.title}</h1>
         <div class="system">${icon('android')}${d.subtitle}</div>
         <div id="mobile-release-panel" data-status="loading">
           ${mobileReleaseBlock(d, 'stable')}
@@ -305,14 +305,15 @@ function mobileDownloadSection(m, language) {
         </div>
         <noscript><style>#mobile-release-panel{display:none}</style><a class="text-link" href="${mobileReleases}">${d.offline}</a></noscript>
         <div class="download-alt-links">
+          <a class="text-link" href="../guide/">${m.permissionsTitle}</a>
           <a class="text-link" href="${desktopHref[language]}">${m.endcapDesktop}</a>
           ${extLink(`${mobileRepo}/actions`, 'GitHub Actions', 'text-link')}
           ${extLink(afdian, m.sponsorLabel, 'text-link')}
         </div>
       </div>
       <div class="install mobile-install">
-        <h3>${d.instructions}</h3>
-        <ol>${d.steps.map(([title, description]) => `<li><div><h4>${title}</h4><p>${description}</p></div></li>`).join('')}</ol>
+        <h2>${d.instructions}</h2>
+        <ol>${d.steps.map(([title, description]) => `<li><div><h3>${title}</h3><p>${description}</p></div></li>`).join('')}</ol>
         ${extLink(`${mobileRepo}#本地构建`, d.more, 'text-link')}
       </div>
     </div>
@@ -330,9 +331,15 @@ function inlineMobileLinks(text, m) {
   return text.replace(/\{(\w+)\}/g, (_, key) => map[key] || '');
 }
 
-export function mobilePage(language) {
+export function mobilePage(language, page, home) {
   const m = mobileCopy[language];
   const t = language === 'zh' ? zh : en;
+  if (page === 'mobile/download') return mobileDownloadSection(m, language);
+  if (page === 'mobile/guide') return `${permissionsMatrix(m, language)}
+    <section class="faq wrap" id="mobile-faq" aria-labelledby="mobile-questions">
+      <div><h2 id="mobile-questions">${m.faq}</h2>${extLink(mobileIssues, m.report, 'text-link')}</div>
+      <div class="questions">${m.questions.map(([q, a], i) => `<details ${!i ? 'open' : ''}><summary>${icon('chevronDown')}${q}</summary><p>${a}</p></details>`).join('')}</div>
+    </section>`;
   const [titleFirst, ...titleRest] = m.heading.split(' ');
   const titleAccent = titleRest.join(' ');
   return `<section class="hero mobile-hero wrap">
@@ -341,7 +348,7 @@ export function mobilePage(language) {
         <h1 id="content" tabindex="-1">${titleFirst} <span class="title-accent">${titleAccent}<svg aria-hidden="true" viewBox="0 0 232 26" fill="none"><path d="M4 20C28 10 70 11 99 15C144 22 177 18 228 5" stroke="currentColor" stroke-width="8" stroke-linecap="round"/></svg></span></h1>
         <p>${m.intro.map(line => `<span>${line}</span>`).join('')}</p>
         <div class="actions">
-          <a class="button primary" href="#mobile-download">${icon('android')}${m.cta}</a>
+          <a class="button primary" href="${home}download/">${icon('android')}${m.cta}</a>
           <a class="button tonal" href="${mobileRepo}">${icon('github')}GitHub</a>
         </div>
         <div class="platform">${m.platform}</div>
@@ -349,12 +356,7 @@ export function mobilePage(language) {
       ${devicePreview(m, t)}
     </section>
     ${mobileFeatures(m)}
-    ${permissionsMatrix(m, language)}
-    ${mobileDownloadSection(m, language)}
-    <section class="faq wrap" id="mobile-faq" aria-labelledby="mobile-questions">
-      <div><h2 id="mobile-questions">${m.faq}</h2>${extLink(mobileIssues, m.report, 'text-link')}</div>
-      <div class="questions">${m.questions.map(([q, a], i) => `<details ${!i ? 'open' : ''}><summary>${icon('chevronDown')}${q}</summary><p>${a}</p></details>`).join('')}</div>
-    </section>
+    <div class="guide-link wrap"><a class="button tonal" href="${home}guide/">${icon('book')}${m.permissionsTitle} · ${m.faq}</a></div>
     <section class="project-note wrap" aria-labelledby="mobile-note-title">
       <div class="project-note-copy">
         <h2 id="mobile-note-title">${m.projectNoteTitle}</h2>
@@ -364,7 +366,7 @@ export function mobilePage(language) {
         <iframe src="${afdianLeaflet}" title="${m.afdianEmbedTitle}" width="640" height="200" scrolling="no" loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe>
       </div>
       <div class="actions">
-        <a class="button primary" href="${afdian}" rel="noopener noreferrer">${icon('heart')}${m.sponsorLabel}${icon('external')}</a>
+        <a class="button primary" href="${afdian}" rel="noopener noreferrer">${icon('afdian')}${m.sponsorLabel}${icon('external')}</a>
         <a class="button tonal" href="${authorGithub}" rel="noopener noreferrer">${icon('github')}${m.authorGithub}${icon('external')}</a>
         ${extLink(mobileDiscussions, m.discussionsLabel, 'button tonal')}
         ${extLink(mobileIssues, m.report, 'button tonal')}
@@ -375,7 +377,7 @@ export function mobilePage(language) {
       ${logo()}<b>Flowstrap Mobile</b>
       <div class="endcap-actions">
         <a class="button tonal" href="${desktopHref[language]}">${m.endcapDesktop}</a>
-        <a class="button primary" href="#mobile-download">${icon('android')}${m.endcapCta}</a>
+        <a class="button primary" href="${home}download/">${icon('android')}${m.endcapCta}</a>
       </div>
     </div>`;
 }

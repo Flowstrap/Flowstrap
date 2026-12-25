@@ -1,6 +1,6 @@
 import { seeds } from '../seeds.js';
-import { changelogPage } from './changelog.js';
-import { mobilePage } from './mobile.js';
+import { changelogPage, mobileChangelog } from './changelog.js';
+import { mobilePage, mobileRepo } from './mobile.js';
 import { icon } from './icons.js';
 import { logo, preview, recentGame, tide } from './preview.js';
 import { zh } from '../locales/zh.js';
@@ -17,12 +17,12 @@ const issues = `${repo}/issues`;
 const discussions = `${repo}/discussions`;
 const pulls = `${repo}/pulls`;
 const hrefs = { zh: '/', en: '/en/' };
-const link = (url, label, cls = '') => `<a href="${url}" class="${cls}" rel="noopener noreferrer">${label}${icon('external')}</a>`;
+const link = (url, label, cls = '') => `<a href="${url}" class="${cls}" rel="noopener noreferrer">${url === afdian ? icon('afdian') : ''}${label}${icon('external')}</a>`;
 const currentPage = (page, target) => page === target ? ' aria-current="page"' : '';
 const mobileNavLink = (home, t, page) => `<a href="${home}mobile/"${currentPage(page, 'mobile')}>${t.mobileNav}</a>`;
 const changelogNavLink = (home, t, page) => `<a href="${home}changelog/"${currentPage(page, 'changelog')}>${t.changelog}</a>`;
 const downloadLink = (home, t) => `<a class="button primary" href="${home}download/">${icon('windows')}${t.get}</a>`;
-const brand = home => `<a class="wordmark" href="${home}">${logo()}Flowstrap</a>`;
+const brand = (home, mobile) => `<a class="wordmark" href="${home}">${logo()}Flowstrap${mobile ? '<span class="mobile-brand">Mobile</span>' : ''}</a>`;
 const shot = (id, label = '') => `<span class="shot shot-${id}" ${label ? `role="img" aria-label="${label}"` : 'aria-hidden="true"'}></span>`;
 const keys = (...names) => `<span class="keys">${names.map(k=>`<kbd>${k}</kbd>`).join(' + ')}</span>`;
 
@@ -37,34 +37,48 @@ function inline(text, t, home) {
   return text.replace(/\{(\w+)\}/g, (_, key) => values[key]);
 }
 
-function header(t, home, alternate, page) {
+function mobileLinks(t, home, page) {
+  const base = home + 'mobile/';
+  const item = (slug, label) => `<a href="${base}${slug ? slug+'/' : ''}"${currentPage(page, slug ? 'mobile/'+slug : 'mobile')}>${label}</a>`;
+  return [
+    item('', t === zh ? '概览' : 'Overview'),
+    `<a href="${base}#mobile-features">${t.features}</a>`,
+    item('guide', t.guide), item('changelog', t.changelog),
+    `<a href="${home}">Windows</a>`,
+  ];
+}
+
+function header(t, home, alternate, page, mobile) {
+  const download = mobile ? 'mobile/download' : 'download';
   return `<a class="skip" href="#content">${t.skip}</a>
     <header class="top"><div class="nav-wrap">
-      <div class="identity">${brand(home)}<a class="version" hidden href="${releases}"></a></div>
+      <div class="identity">${brand(mobile ? home + 'mobile/' : home, mobile)}${mobile ? '' : `<a class="version" hidden href="${releases}"></a>`}</div>
       <nav aria-label="${t.navigation}">
         <button class="tool menu-trigger" type="button" popovertarget="navigation" aria-controls="navigation" aria-label="${t.menu}">${icon('menu')}</button>
         <ul id="navigation" popover="auto">
+          ${mobile ? [...mobileLinks(t, home, page), link(mobileRepo,'GitHub'), link(afdian,t.afdian)].map(a => `<li>${a}</li>`).join('') : `
           <li><a href="${home}#features">${t.features}</a></li><li>${mobileNavLink(home,t,page)}</li><li><a href="${home}#faq">${t.faq}</a></li>
           <li>${changelogNavLink(home,t,page)}</li>
-          <li>${link(guide,t.guide)}</li><li>${link(repo,'GitHub')}</li><li>${link(afdian,t.afdian)}</li>
-          <li class="mobile-download"><a href="${home}download/"${currentPage(page, 'download')}>${t.download}${icon('download')}</a></li>
+          <li>${link(guide,t.guide)}</li><li>${link(repo,'GitHub')}</li><li>${link(afdian,t.afdian)}</li>`}
+          <li class="mobile-download"><a href="${home}${download}/"${currentPage(page, download)}>${t.download}${icon('download')}</a></li>
         </ul>
       </nav>
       <div class="nav-tools"><a id="language" class="tool" aria-label="${t.other}" href="${alternate}" hreflang="${t===zh?'en':'zh-CN'}">${icon('globe')}<span>${t.short}</span></a>
         <button class="tool theme-toggle" type="button" hidden><span class="light-only">${icon('moon')}<span class="sr">${t.toDark}</span></span><span class="dark-only">${icon('sun')}<span class="sr">${t.toLight}</span></span></button>
-        <a class="button primary nav-download" href="${home}download/"${currentPage(page, 'download')}>${icon('download')}${t.download}</a>
+        <a class="button primary nav-download" href="${home}${download}/"${currentPage(page, download)}>${icon('download')}${t.download}</a>
       </div>
     </div></header>`;
 }
 
-function footer(t, home, page) {
+function footer(t, home, page, mobile) {
   return `<footer><div class="wrap">
-    <div class="foot-row">${brand(home)}<nav aria-label="${t.footer}">
+    <div class="foot-row">${brand(mobile ? home + 'mobile/' : home, mobile)}<nav aria-label="${t.footer}">
+      ${mobile ? `${mobileLinks(t, home, page).join('')}${link(mobileRepo+'/discussions',t.discussionsLabel)}${link(mobileRepo+'/issues',t.report)}${link(mobileRepo+'/releases',t.versions)}` : `
       ${mobileNavLink(home,t,page)}${link(guide,t.guide)}${link(discussions,t.discussionsLabel)}${link(issues,t.report)}
-      ${changelogNavLink(home,t,page)}${link(releases,t.versions)}${link(`${repo}#许可`,t.license)}
+      ${changelogNavLink(home,t,page)}${link(releases,t.versions)}${link(`${repo}#许可`,t.license)}`}
     </nav><div class="foot-social">
       <a class="social-icon" href="${authorGithub}" rel="noopener noreferrer" aria-label="${t.authorGithub} (@Yatmt)" title="${t.authorGithub} (@Yatmt)">${icon('github')}</a>
-      <a class="social-icon is-sponsor" href="${afdian}" rel="noopener noreferrer" aria-label="${t.afdian} (@Yatmt)" title="${t.afdian} (@Yatmt)">${icon('bolt')}</a>
+      <a class="social-icon is-sponsor" href="${afdian}" rel="noopener noreferrer" aria-label="${t.afdian} (@Yatmt)" title="${t.afdian} (@Yatmt)">${icon('afdian')}</a>
     </div></div>
     <div class="smallprint"><span>© ${new Date().getUTCFullYear()} Flowstrap · <a href="${authorGithub}" rel="noopener noreferrer">Yatmt</a></span><span>${t.disclaimer}</span></div>
   </div></footer>`;
@@ -120,7 +134,7 @@ function landing(t, home) {
         <iframe src="${afdianLeaflet}" title="${t.afdianEmbedTitle}" width="640" height="200" scrolling="no" loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe>
       </div>
       <div class="actions">
-        <a class="button primary" href="${afdian}" rel="noopener noreferrer">${icon('heart')}${t.sponsorLabel}${icon('external')}</a>
+        <a class="button primary" href="${afdian}" rel="noopener noreferrer">${icon('afdian')}${t.sponsorLabel}${icon('external')}</a>
         <a class="button tonal" href="${authorGithub}" rel="noopener noreferrer">${icon('github')}${t.authorGithub}${icon('external')}</a>
         ${link(discussions,t.discussionsLabel,'button tonal')}
         ${link(issues,t.report,'button tonal')}
@@ -165,7 +179,7 @@ function downloadPage(t, home) {
       <noscript><style>#release-panel{display:none}</style><a class="text-link" href="${releases}">${d.offline}</a></noscript>
       <div class="download-alt-links">
         <a class="text-link" href="${home}changelog/">${t.changelog}</a>
-        <a class="text-link" href="${home}mobile/#mobile-download">${t.mobileDownloadLink}</a>
+        <a class="text-link" href="${home}mobile/download/">${t.mobileDownloadLink}</a>
         ${link(afdian, t.sponsorLabel, 'text-link')}
       </div>
     </div>
@@ -179,10 +193,16 @@ function downloadPage(t, home) {
 export function renderPage(language, page, origin) {
   const t = language==='zh' ? zh : en;
   const home = hrefs[language];
+  const mobile = page === 'mobile' || page.startsWith('mobile/');
+  const m = mobileCopy[language];
+  const mobileContent = () => mobilePage(language, page, home + 'mobile/');
   const slug = page === 'home' ? '' : `${page}/`;
   const { title, description, render } = {
     home: { title: t.homeTitle, description: t.description, render: () => landing(t, home) },
-    mobile: { title: t.mobileTitle, description: t.mobileDescription, render: () => mobilePage(language) },
+    mobile: { title: t.mobileTitle, description: t.mobileDescription, render: mobileContent },
+    'mobile/download': { title: m.downloads.title, description: m.downloads.subtitle, render: mobileContent },
+    'mobile/guide': { title: t.guide + ' | Flowstrap Mobile', description: m.permissionsLead, render: mobileContent },
+    'mobile/changelog': { title: t.changelog + ' | Flowstrap Mobile', description: m.logNote, render: () => mobileChangelog(language) },
     download: { title: t.downloadTitle, description: t.downloadDescription, render: () => downloadPage(t, home) },
     changelog: { title: t.changelogTitle, description: t.changelogDescription, render: () => changelogPage(language) },
   }[page];
@@ -221,15 +241,15 @@ export function renderPage(language, page, origin) {
   <link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
   ${language==='zh'?'<link rel="preload" href="/fonts/notosanssc.woff2" as="font" type="font/woff2" crossorigin>':''}
   <link rel="stylesheet" href="/src/styles/main.css">
-  ${page === 'mobile' ? '<link rel="stylesheet" href="/src/styles/mobile.css">' : ''}
-  ${page === 'changelog' ? '<link rel="stylesheet" href="/src/styles/changelog.css">' : ''}
+  ${mobile ? '<link rel="stylesheet" href="/src/styles/mobile.css">' : ''}
+  ${page.endsWith('changelog') ? '<link rel="stylesheet" href="/src/styles/changelog.css">' : ''}
   <script type="module" src="/src/scripts/site.js"></script>
 </head>
-<body>
-  ${header(t,home,alternate,page)}
+<body data-page="${page}">
+  ${header(t,home,alternate,page,mobile)}
   <main>${render()}</main>
-  ${footer(t,home,page)}
+  ${footer(t,home,page,mobile)}
   ${page === 'download' ? `<script type="application/json" id="messages">${JSON.stringify(t.downloads)}</script>` : ''}
-  ${page === 'mobile' ? `<script type="application/json" id="mobile-messages">${JSON.stringify(mobileCopy[language].downloads)}</script>` : ''}
+  ${page === 'mobile/download' ? `<script type="application/json" id="mobile-messages">${JSON.stringify(mobileCopy[language].downloads)}</script>` : ''}
 </body></html>`;
 }

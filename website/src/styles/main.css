@@ -268,3 +268,8 @@ footer nav .ico { width:1em; height:1em }
   .colors label:has(input:checked), .segments [aria-pressed=true], .device-tabs [aria-selected=true], .friend-modes [aria-pressed=true], #navigation a[aria-current] { outline:2px solid Highlight }
   .tide, .section-title svg, .intro h1 svg { visibility:hidden }
 }
+
+.afdian-icon { background:currentColor; mask:url("/brand/afdian.svg") center / contain no-repeat }
+.mobile-brand { color:var(--primary); font-size:.76em }
+@media(max-width:380px) { .nav-wrap .mobile-brand { display:none } }
+.social-icon .afdian-icon { width:1.48rem; height:1.48rem }

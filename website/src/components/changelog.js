@@ -1,3 +1,5 @@
+import { mobileHistory, mobileCopy } from '../locales/mobile.js';
+import { mobileRepo } from './mobile.js';
 import { history } from '../locales/changelog.js';
 import { icon } from './icons.js';
 
@@ -20,7 +22,7 @@ const badge = (key, glyph) => `<m3e-shape aria-hidden="true" name="${shapes[key]
 const text = value => value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 
 // Same stagger and five tonal steps as the release kit. The title stays live text.
-function masthead(t) {
+function masthead(t, product = 'Flowstrap') {
   const tiles = Array.from({length: 40}, (_, i) => {
     const row = Math.floor(i / 10), col = i % 10, step = (row * 7 + col * 13 + 1) % 5;
     const color = Math.max(0, Math.round(col * 3.2 / 9) + (step === 0 ? -1 : step === 4 ? 1 : 0));
@@ -30,7 +32,7 @@ function masthead(t) {
     <div class="log-ribbon" aria-hidden="true">${'<span>更新日志 &nbsp; CHANGELOG</span>'.repeat(4)}</div>
     <div class="log-field">
       <svg viewBox="0 0 1280 582" aria-hidden="true" preserveAspectRatio="xMidYMid slice">${tiles.join('')}</svg>
-      <h1 id="content" tabindex="-1">Flowstrap <span>${t.title}</span></h1>
+      <h1 id="content" tabindex="-1">${product} <span>${t.title}</span></h1>
       <span class="log-mark" aria-hidden="true"></span>
     </div>
   </div>`;
@@ -79,6 +81,30 @@ export function changelogPage(language) {
       <div class="log-feed">
         ${history.map(row=>entry(row,language,t,dates)).join('')}
         <p class="log-note">${t.note}</p>
+      </div>
+    </div>
+  </div>`;
+}
+
+export function mobileChangelog(language) {
+  const zh = language === 'zh';
+  return `<div class="changelog wrap">
+    ${masthead(labels[language], 'Flowstrap Mobile')}
+    <div class="log-layout">
+      <nav class="log-index" aria-labelledby="changes">
+        <h2 id="changes">${zh ? '开发记录' : 'Development'}</h2>
+        <ol>${mobileHistory.map(row => `<li data-channel="daily"><a href="#${row.id}">${badge('daily')}${row[language][0]}</a></li>`).join('')}</ol>
+      </nav>
+      <div class="log-feed">
+        <p class="log-note">${mobileCopy[language].logNote}</p>
+        ${mobileHistory.map(row => `<article class="log-entry log-compact" data-channel="daily" id="${row.id}">
+          <div class="log-heading"><h2>${row[language][0]}</h2>
+            <div class="log-meta"><time datetime="${row.date}">${row.date}</time>
+              <a class="log-source" href="${mobileRepo}/commit/${row.commit}">${row.commit.slice(0,7)}${icon('external')}</a>
+            </div>
+          </div>
+          <div class="log-section"><p>${row[language][1]}</p></div>
+        </article>`).join('')}
       </div>
     </div>
   </div>`;

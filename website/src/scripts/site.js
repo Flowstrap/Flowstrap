@@ -109,6 +109,14 @@ menu.addEventListener('click', event => {
   else trigger.click();
 });
 function syncHash() {
+  if (document.body.dataset.page === 'mobile') {
+    const target = location.hash === '#mobile-download' ? 'download' :
+      ['#permissions', '#mobile-faq'].includes(location.hash) ? 'guide' : '';
+    if (target) {
+      location.replace(location.pathname.replace(/\/?$/, '/') + target + '/' + location.search + location.hash);
+      return;
+    }
+  }
   const language = $('#language');
   language.hash = location.hash;
   for (const a of document.querySelectorAll('#navigation a, .log-index a[href^="#"]')) {
@@ -250,4 +258,4 @@ motion.addEventListener('change',()=>{
   for (const ripple of document.querySelectorAll('m3e-ripple')) ripple.disabled = motion.matches;
 });
 if ($('#mobile-release-panel')) checkMobileRelease();
-else checkRelease();
+else if (!document.body.dataset.page.startsWith('mobile')) checkRelease();
