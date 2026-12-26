@@ -13,7 +13,7 @@ use std::{
     collections::HashSet,
     fs,
     io::{self, BufRead, BufReader, Read, Write},
-    net::{Shutdown, TcpListener, TcpStream, ToSocketAddrs},
+    net::{IpAddr, Shutdown, TcpListener, TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{Arc, Mutex, OnceLock},
@@ -23,6 +23,7 @@ use std::{
 
 pub const WORKER_ARG: &str = "--flowstrap-relay-worker";
 pub const DEFAULT_PROCESS_NAME: &str = "RobloxPlayerLauncher.exe";
+pub const GAME_PROCESS_NAME: &str = "RobloxPlayerBeta.exe";
 const MAX_HEADER_BYTES: usize = 8192;
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(4);
@@ -105,6 +106,7 @@ pub struct RelayStatus {
 #[derive(Debug, Clone)]
 pub struct RelayEndpoint {
     pub proxy_url: String,
+    pub process_name: String,
 }
 
 pub struct RelayHandle {
@@ -123,8 +125,22 @@ impl RelayHandle {
     pub fn endpoint(&self) -> RelayEndpoint {
         RelayEndpoint {
             proxy_url: self.proxy_url.clone(),
+            process_name: self.status.process_name.clone(),
         }
     }
+}
+
+pub fn candidate_process_names(preferred: &str) -> Vec<String> {
+    let mut out = Vec::with_capacity(3);
+    if let Ok(name) = normalize_process_name(preferred) {
+        out.push(name);
+    }
+    for fallback in [GAME_PROCESS_NAME, DEFAULT_PROCESS_NAME] {
+        if !out.iter().any(|existing| existing.eq_ignore_ascii_case(fallback)) {
+            out.push(fallback.to_string());
+        }
+    }
+    out
 }
 
 impl Drop for RelayHandle {
@@ -156,11 +172,104 @@ impl SharedRelay {
         Ok(endpoint)
     }
 
+    /// Ensures a relay worker is running, preferring one that is actively
+    /// intercepted by a game accelerator. If `preferred_process` is not
+    /// intercepted and differs from `RobloxPlayerBeta.exe`, also probes
+    /// `RobloxPlayerBeta.exe` so game-process-only accelerators work automatically.
+    pub fn ensure_for_accelerator(
+        &self,
+        relay_dir: &Path,
+        preferred_process: &str,
+    ) -> Result<RelayEndpoint, String> {
+        let name = normalize_process_name(preferred_process)?;
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(handle) = guard.as_mut() {
+            if handle.is_alive()
+                && (handle.status.intercepted
+                    || handle.status.process_name.eq_ignore_ascii_case(&name))
+            {
+                if handle.status.intercepted || name.eq_ignore_ascii_case(GAME_PROCESS_NAME) {
+                    return Ok(handle.endpoint());
+                }
+            }
+        }
+
+        *guard = None;
+        let primary = spawn_relay(relay_dir, &name)?;
+        if primary.status.intercepted || name.eq_ignore_ascii_case(GAME_PROCESS_NAME) {
+            let endpoint = primary.endpoint();
+            *guard = Some(primary);
+            return Ok(endpoint);
+        }
+
+        // Preferred process was not intercepted; check the actual game process name.
+        drop(primary);
+        match spawn_relay(relay_dir, GAME_PROCESS_NAME) {
+            Ok(game_handle) if game_handle.status.intercepted => {
+                let endpoint = game_handle.endpoint();
+                *guard = Some(game_handle);
+                Ok(endpoint)
+            }
+            Ok(game_handle) => {
+                // Neither reported loopback/TUN interception; keep the user's preferred name
+                // so virtual-NIC/opaque accelerators still see the chosen name if needed,
+                // or keep game_handle if spawning preferred again fails.
+                drop(game_handle);
+                let fallback = spawn_relay(relay_dir, &name)?;
+                let endpoint = fallback.endpoint();
+                *guard = Some(fallback);
+                Ok(endpoint)
+            }
+            Err(_) => {
+                let fallback = spawn_relay(relay_dir, &name)?;
+                let endpoint = fallback.endpoint();
+                *guard = Some(fallback);
+                Ok(endpoint)
+            }
+        }
+    }
+
+    /// Probes whether a game accelerator is intercepting either `preferred_process`
+    /// or `RobloxPlayerBeta.exe`. Returns `Some(endpoint)` only when interception
+    /// is confirmed; otherwise leaves no idle worker running.
+    pub fn detect_intercepted(
+        &self,
+        relay_dir: &Path,
+        preferred_process: &str,
+    ) -> Option<RelayEndpoint> {
+        let candidates = candidate_process_names(preferred_process);
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(handle) = guard.as_mut() {
+            if handle.is_alive() && handle.status.intercepted {
+                return Some(handle.endpoint());
+            }
+            if !handle.is_alive() {
+                *guard = None;
+            }
+        }
+
+        for candidate in candidates.into_iter().take(2) {
+            *guard = None;
+            if let Ok(handle) = spawn_relay(relay_dir, &candidate) {
+                if handle.status.intercepted {
+                    let endpoint = handle.endpoint();
+                    *guard = Some(handle);
+                    return Some(endpoint);
+                }
+            }
+        }
+        *guard = None;
+        None
+    }
+
     pub fn active_if_matching(&self, process_name: &str) -> Option<RelayEndpoint> {
         let name = normalize_process_name(process_name).ok()?;
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(handle) = guard.as_mut() {
-            if handle.status.process_name.eq_ignore_ascii_case(&name) && handle.is_alive() {
+            if handle.is_alive()
+                && (handle.status.intercepted
+                    || handle.status.process_name.eq_ignore_ascii_case(&name))
+            {
                 return Some(handle.endpoint());
             }
             if !handle.is_alive() {
@@ -178,6 +287,16 @@ impl SharedRelay {
         let status = handle.status.clone();
         *guard = Some(handle);
         Ok(status)
+    }
+
+    pub fn shutdown_if_process(&self, exe_name: &str) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if guard
+            .as_ref()
+            .is_some_and(|h| h.status.process_name.eq_ignore_ascii_case(exe_name))
+        {
+            *guard = None;
+        }
     }
 
     pub fn shutdown(&self) {
@@ -361,14 +480,28 @@ fn connect_upstream(host: &str, port: u16, timeout: Duration) -> Option<TcpStrea
     None
 }
 
+fn is_fake_ip_tun(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            a == 198 && (b == 18 || b == 19)
+        }
+        IpAddr::V6(_) => false,
+    }
+}
+
+fn is_accelerator_socket(local: IpAddr, peer: IpAddr) -> bool {
+    local.is_loopback() || peer.is_loopback() || is_fake_ip_tun(peer)
+}
+
 fn probe_accelerator_interception() -> bool {
     let Some(stream) = connect_upstream("setup.rbxcdn.com", 443, PROBE_TIMEOUT) else {
         return false;
     };
-    stream
-        .local_addr()
-        .map(|local| local.ip().is_loopback())
-        .unwrap_or(false)
+    let (Ok(local), Ok(peer)) = (stream.local_addr(), stream.peer_addr()) else {
+        return false;
+    };
+    is_accelerator_socket(local.ip(), peer.ip())
 }
 
 fn parse_connect_head(head: &str, expected_auth: &str) -> Result<(String, u16), &'static str> {
@@ -563,6 +696,37 @@ mod tests {
         assert!(is_worker_pid(fake_pid));
         unregister_worker_pid(fake_pid);
         assert!(!is_worker_pid(fake_pid));
+
+        assert_eq!(
+            candidate_process_names("RobloxPlayerLauncher.exe"),
+            vec![
+                "RobloxPlayerLauncher.exe".to_string(),
+                "RobloxPlayerBeta.exe".to_string()
+            ]
+        );
+        assert_eq!(
+            candidate_process_names("RobloxPlayerBeta.exe"),
+            vec![
+                "RobloxPlayerBeta.exe".to_string(),
+                "RobloxPlayerLauncher.exe".to_string()
+            ]
+        );
+        assert!(is_accelerator_socket(
+            "127.0.0.1".parse().unwrap(),
+            "128.116.1.1".parse().unwrap()
+        ));
+        assert!(is_accelerator_socket(
+            "192.168.1.5".parse().unwrap(),
+            "127.0.0.1".parse().unwrap()
+        ));
+        assert!(is_accelerator_socket(
+            "198.18.0.1".parse().unwrap(),
+            "198.18.0.42".parse().unwrap()
+        ));
+        assert!(!is_accelerator_socket(
+            "192.168.1.5".parse().unwrap(),
+            "128.116.1.1".parse().unwrap()
+        ));
     }
 
     #[test]

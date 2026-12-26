@@ -166,7 +166,7 @@ pub fn list_history(
     let mut last_err = String::new();
     let default_http = build_blocking(None, net.mode == "direct")?;
     if net.mode == "relay" {
-        if let Ok(endpoint) = ensure_launcher_relay(app, &net.relay_process_name) {
+        if let Ok(endpoint) = ensure_accelerator_relay(app, &net.relay_process_name) {
             if let Ok(relay_http) = build_blocking(Some(&endpoint.proxy_url), false) {
                 match fetch_with(&relay_http, "https://setup.rbxcdn.com/DeployHistory.txt") {
                     Ok(items) => return Ok(items),
@@ -185,7 +185,7 @@ pub fn list_history(
         }
     }
     if net.mode == "auto" {
-        if let Ok(endpoint) = ensure_launcher_relay(app, &net.relay_process_name) {
+        if let Ok(endpoint) = ensure_accelerator_relay(app, &net.relay_process_name) {
             if let Ok(relay_http) = build_blocking(Some(&endpoint.proxy_url), false) {
                 match fetch_with(&relay_http, "https://setup.rbxcdn.com/DeployHistory.txt") {
                     Ok(items) => return Ok(items),
@@ -217,7 +217,7 @@ async fn ensure_relay_async(app: &AppHandle, process_name: &str) -> Result<relay
     ensure_not_cancelled(app)?;
     let handle = app.clone();
     let proc_name = process_name.to_string();
-    let endpoint = tokio::task::spawn_blocking(move || ensure_launcher_relay(&handle, &proc_name))
+    let endpoint = tokio::task::spawn_blocking(move || ensure_accelerator_relay(&handle, &proc_name))
         .await
         .map_err(|_| "转发层启动任务意外中断".to_string())??;
     ensure_not_cancelled(app)?;

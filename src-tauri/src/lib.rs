@@ -711,12 +711,38 @@ pub(crate) fn ensure_launcher_relay(
     shared.ensure(&dir, process_name)
 }
 
+pub(crate) fn ensure_accelerator_relay(
+    app: &AppHandle,
+    process_name: &str,
+) -> Result<relay::RelayEndpoint, String> {
+    let Some(shared) = app.try_state::<relay::SharedRelay>() else {
+        return Err("转发层服务未初始化".into());
+    };
+    let dir = launcher_relay_dir(app)?;
+    shared.ensure_for_accelerator(&dir, process_name)
+}
+
+pub(crate) fn detect_intercepted_launcher_relay(
+    app: &AppHandle,
+    process_name: &str,
+) -> Option<relay::RelayEndpoint> {
+    let shared = app.try_state::<relay::SharedRelay>()?;
+    let dir = launcher_relay_dir(app).ok()?;
+    shared.detect_intercepted(&dir, process_name)
+}
+
 pub(crate) fn warm_launcher_relay(
     app: &AppHandle,
     process_name: &str,
 ) -> Option<relay::RelayEndpoint> {
     app.try_state::<relay::SharedRelay>()
         .and_then(|shared| shared.active_if_matching(process_name))
+}
+
+pub(crate) fn shutdown_launcher_relay_if_process(app: &AppHandle, exe_name: &str) {
+    if let Some(shared) = app.try_state::<relay::SharedRelay>() {
+        shared.shutdown_if_process(exe_name);
+    }
 }
 
 pub fn maybe_run_relay_worker() -> bool {
@@ -914,33 +940,22 @@ fn launch_worker(app:&AppHandle,request:LaunchRequest)->Result<LaunchResult,Stri
     } else {
         None
     };
-    let arg=match request.rejoin_job.as_deref() {
-        Some(job)=> {
-            let rejoin_uri = overlay::reconnect(app,job,request.rematch)?;
-            match account_id {
-                Some(acc) => Some(accounts::issue_launch_uri(app, acc, None, Some(&rejoin_uri), &channel, &net)?),
-                None => Some(rejoin_uri),
-            }
-        }
+    enum LaunchTargetArg {
+        Rejoin(String),
+        Protocol(String),
+        Standard(Option<String>),
+    }
+    let launch_target = match request.rejoin_job.as_deref() {
+        Some(job) => LaunchTargetArg::Rejoin(overlay::reconnect(app, job, request.rematch)?),
         None if request.from_protocol => match lock(&state.pending_protocol).take() {
-            Some(Ok(uri)) => {
-                if let Some(acc) = account_id {
-                    if uri.to_ascii_lowercase().contains("placeid=") {
-                        Some(accounts::issue_launch_uri(app, acc, None, Some(&uri), &channel, &net)?)
-                    } else {
-                        Some(uri)
-                    }
-                } else {
-                    Some(uri)
-                }
-            }
+            Some(Ok(uri)) => LaunchTargetArg::Protocol(uri),
             Some(Err(err)) => return Err(err),
             None => return Err("无效的协议启动请求".into()),
         },
-        None=> match account_id {
-            Some(acc) => Some(accounts::issue_launch_uri(app, acc, request.game_id.as_deref(), None, &channel, &net)?),
-            None => launch_argument(&request.mode,request.game_id.as_deref())?,
-        },
+        None => {
+            let plain = launch_argument(&request.mode, request.game_id.as_deref())?;
+            LaunchTargetArg::Standard(plain)
+        }
     };
     let mut warnings=Vec::new();
     let running=activity::running(target.exe())?;
@@ -958,6 +973,36 @@ fn launch_worker(app:&AppHandle,request:LaunchRequest)->Result<LaunchResult,Stri
             warnings.push("已有 Player 正在运行，未改写使用中的设置或资源。新窗口由客户端决定是否保留。".into());
             None
         };
+        let arg = match (&launch_target, account_id) {
+            (LaunchTargetArg::Rejoin(rejoin_uri), Some(acc)) => {
+                progress(app, 92, "正在获取账号启动票据", "重连当前房间")?;
+                Some(accounts::issue_launch_uri(app, acc, None, Some(rejoin_uri), &channel, &net)?)
+            }
+            (LaunchTargetArg::Rejoin(rejoin_uri), None) => Some(rejoin_uri.clone()),
+            (LaunchTargetArg::Protocol(uri), Some(acc))
+                if uri.to_ascii_lowercase().contains("placeid=") =>
+            {
+                progress(app, 92, "正在获取账号启动票据", "处理体验启动链接")?;
+                Some(accounts::issue_launch_uri(app, acc, None, Some(uri), &channel, &net)?)
+            }
+            (LaunchTargetArg::Protocol(uri), _) => Some(uri.clone()),
+            (LaunchTargetArg::Standard(_), Some(acc)) => {
+                progress(app, 92, "正在获取账号启动票据", "匹配当前网络通道")?;
+                Some(accounts::issue_launch_uri(
+                    app,
+                    acc,
+                    request.game_id.as_deref(),
+                    None,
+                    &channel,
+                    &net,
+                )?)
+            }
+            (LaunchTargetArg::Standard(plain), None) => plain.clone(),
+        };
+        // If the relay worker ran under the game's own executable name (e.g.
+        // RobloxPlayerBeta.exe) for game-process-only accelerators, stop it
+        // cleanly right before launching the real Roblox client.
+        shutdown_launcher_relay_if_process(app, target.exe());
         match start_client(app, target, &prepared.dir, arg.as_deref(), &running)? {
             StartOutcome::Started => break path,
             StartOutcome::Broken(reason) if retry => {
@@ -1509,7 +1554,7 @@ fn fetch_player_allowlist(app: &AppHandle, net: &relay::NetworkConfig) -> Result
     };
     let topic = match net.mode.as_str() {
         "relay" => {
-            let ep = ensure_launcher_relay(app, &net.relay_process_name)?;
+            let ep = ensure_accelerator_relay(app, &net.relay_process_name)?;
             fetch_with(Some(&ep.proxy_url), false)?
         }
         "direct" => fetch_with(None, true)?,
@@ -1517,7 +1562,7 @@ fn fetch_player_allowlist(app: &AppHandle, net: &relay::NetworkConfig) -> Result
         _ => match fetch_with(None, false) {
             Ok(v) => v,
             Err(first_err) => {
-                if let Ok(ep) = ensure_launcher_relay(app, &net.relay_process_name) {
+                if let Ok(ep) = ensure_accelerator_relay(app, &net.relay_process_name) {
                     fetch_with(Some(&ep.proxy_url), false).map_err(|_| first_err)?
                 } else {
                     return Err(first_err);

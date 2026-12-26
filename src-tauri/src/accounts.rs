@@ -419,41 +419,94 @@ fn build_http_client(timeout_secs: u64, proxy_url: Option<&str>) -> Result<Clien
 }
 
 enum AccountRoute {
-    Proxy(String),
+    Proxy { url: String, label: String },
     Direct,
     LazyRelay(String),
+}
+
+impl AccountRoute {
+    fn label(&self) -> String {
+        match self {
+            Self::Proxy { label, .. } => label.clone(),
+            Self::Direct => "直连".into(),
+            Self::LazyRelay(proc_name) => format!("转发层 {proc_name}"),
+        }
+    }
+}
+
+fn push_relay_candidates(routes: &mut Vec<AccountRoute>, preferred: &str, skip_proc: Option<&str>) {
+    for candidate in crate::relay::candidate_process_names(preferred).into_iter().take(2) {
+        if skip_proc.is_some_and(|s| s.eq_ignore_ascii_case(&candidate)) {
+            continue;
+        }
+        routes.push(AccountRoute::LazyRelay(candidate));
+    }
 }
 
 fn resolve_account_routes(
     app: &AppHandle,
     net: &crate::relay::NetworkConfig,
+    prefer_accelerator: bool,
 ) -> Vec<AccountRoute> {
     let sys_proxy = detect_proxy_url();
     match net.mode.as_str() {
-        "relay" => vec![AccountRoute::LazyRelay(net.relay_process_name.clone())],
+        "relay" => {
+            let mut routes = Vec::with_capacity(2);
+            if let Some(ep) = crate::warm_launcher_relay(app, &net.relay_process_name) {
+                routes.push(AccountRoute::Proxy {
+                    url: ep.proxy_url,
+                    label: format!("转发层 {}", ep.process_name),
+                });
+                push_relay_candidates(&mut routes, &net.relay_process_name, Some(&ep.process_name));
+            } else {
+                push_relay_candidates(&mut routes, &net.relay_process_name, None);
+            }
+            routes
+        }
         "direct" => vec![AccountRoute::Direct],
         "system" => {
             let mut routes = Vec::with_capacity(2);
             if let Some(p) = sys_proxy {
-                routes.push(AccountRoute::Proxy(p));
+                routes.push(AccountRoute::Proxy {
+                    url: p,
+                    label: "系统代理".into(),
+                });
             }
             routes.push(AccountRoute::Direct);
             routes
         }
         _ => {
-            let mut routes = Vec::with_capacity(3);
-            if let Some(ep) = crate::warm_launcher_relay(app, &net.relay_process_name) {
-                routes.push(AccountRoute::Proxy(ep.proxy_url));
+            let mut routes = Vec::with_capacity(4);
+            let active_relay = if prefer_accelerator {
+                crate::detect_intercepted_launcher_relay(app, &net.relay_process_name)
+            } else {
+                crate::warm_launcher_relay(app, &net.relay_process_name)
+            };
+            if let Some(ep) = active_relay {
+                let proc_name = ep.process_name.clone();
+                routes.push(AccountRoute::Proxy {
+                    url: ep.proxy_url,
+                    label: format!("转发层 {proc_name}"),
+                });
+                if prefer_accelerator {
+                    push_relay_candidates(&mut routes, &net.relay_process_name, Some(&proc_name));
+                }
                 if let Some(p) = sys_proxy {
-                    routes.push(AccountRoute::Proxy(p));
+                    routes.push(AccountRoute::Proxy {
+                        url: p,
+                        label: "系统代理".into(),
+                    });
                 }
                 routes.push(AccountRoute::Direct);
             } else {
                 if let Some(p) = sys_proxy {
-                    routes.push(AccountRoute::Proxy(p));
+                    routes.push(AccountRoute::Proxy {
+                        url: p,
+                        label: "系统代理".into(),
+                    });
                 }
                 routes.push(AccountRoute::Direct);
-                routes.push(AccountRoute::LazyRelay(net.relay_process_name.clone()));
+                push_relay_candidates(&mut routes, &net.relay_process_name, None);
             }
             routes
         }
@@ -466,7 +519,7 @@ fn client_for_route(
     timeout_secs: u64,
 ) -> Result<Client, String> {
     match route {
-        AccountRoute::Proxy(url) => build_http_client(timeout_secs, Some(url.as_str())),
+        AccountRoute::Proxy { url, .. } => build_http_client(timeout_secs, Some(url.as_str())),
         AccountRoute::Direct => build_http_client(timeout_secs, None),
         AccountRoute::LazyRelay(proc_name) => {
             let ep = crate::ensure_launcher_relay(app, proc_name)?;
@@ -485,7 +538,7 @@ fn send_with_network_routes<F>(
 where
     F: Fn(&Client) -> reqwest::blocking::RequestBuilder,
 {
-    let routes = resolve_account_routes(app, net);
+    let routes = resolve_account_routes(app, net, false);
     let mut last_err = String::from("网络请求异常");
     let mut fallback_403: Option<reqwest::blocking::Response> = None;
 
@@ -981,13 +1034,12 @@ fn request_auth_ticket_on_client(
     cookie_header: &str,
 ) -> Result<String, TicketRouteError> {
     let mut csrf: Option<String> = None;
-    for attempt in 0..2 {
+    for attempt in 0..3 {
         let mut req = client
             .post("https://auth.roblox.com/v1/authentication-ticket")
             .header(COOKIE, cookie_header)
             .header(REFERER, "https://www.roblox.com/")
             .header(ORIGIN, "https://www.roblox.com")
-            .header("RBX-For-Gameauth", "true")
             .header(CONTENT_TYPE, "application/json")
             .header(ACCEPT, "application/json")
             .body("{}");
@@ -1009,8 +1061,8 @@ fn request_auth_ticket_on_client(
                 "账号登录已失效，请重新登录或更新凭据",
             ));
         }
-        if status == StatusCode::FORBIDDEN && attempt == 0 {
-            if let Some(token) = next_csrf {
+        if status == StatusCode::FORBIDDEN && attempt < 2 {
+            if let Some(token) = next_csrf.filter(|t| csrf.as_deref() != Some(t.as_str())) {
                 csrf = Some(token);
                 continue;
             }
@@ -1050,12 +1102,14 @@ fn fetch_auth_ticket(
     cookie: &str,
 ) -> Result<String, VerifyError> {
     let cookie_header = format!(".ROBLOSECURITY={cookie}");
-    let routes = resolve_account_routes(app, net);
+    let routes = resolve_account_routes(app, net, true);
     let mut saw_challenge = false;
     let mut saw_forbidden = false;
     let mut last_error: Option<String> = None;
+    let mut tried = Vec::with_capacity(routes.len());
 
     for route in &routes {
+        tried.push(route.label());
         let client = match client_for_route(app, route, 12) {
             Ok(client) => client,
             Err(err) => {
@@ -1084,18 +1138,19 @@ fn fetch_auth_ticket(
         }
     }
 
+    let summary = tried.join(" → ");
     if saw_challenge {
-        return Err(VerifyError::Transient(
-            "Roblox 触发了安全验证（Challenge），请通过官方登录窗口重新登录该账号".into(),
-        ));
+        return Err(VerifyError::Transient(format!(
+            "Roblox 触发了安全验证（Challenge），请通过官方登录窗口重新登录该账号（已尝试：{summary}）"
+        )));
     }
     if saw_forbidden {
-        return Err(VerifyError::Transient(
-            "获取启动票据失败：HTTP 403 Forbidden（凭据可能已失效或当前网络被拦截，请检查「渠道与缓存」中的加速器转发层或重新登录账号）".into(),
-        ));
+        return Err(VerifyError::Transient(format!(
+            "获取启动票据失败：HTTP 403 Forbidden（已尝试：{summary}；请确认加速器已加速 Roblox，或重新登录该账号）"
+        )));
     }
     Err(VerifyError::Transient(
-        last_error.unwrap_or_else(|| "获取启动票据失败".into()),
+        last_error.unwrap_or_else(|| format!("获取启动票据失败（已尝试：{summary}）")),
     ))
 }
 
