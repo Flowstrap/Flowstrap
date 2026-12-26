@@ -223,6 +223,7 @@ function makeDesktopApp(language, origin, t) {
 
 function makeMobileApp(language, origin, t, m) {
   const home = hrefs[language];
+  const latestRelease = mobileHistory.find(item => item.version);
   return compact({
     '@type': 'SoftwareApplication',
     '@id': `${mobileRepo}#software`,
@@ -233,6 +234,7 @@ function makeMobileApp(language, origin, t, m) {
     inLanguage: t.lang,
     isAccessibleForFree: true,
     license: gpl3License,
+    softwareVersion: latestRelease?.version,
     url: origin ? `${origin}${home}mobile/` : mobileRepo,
     downloadUrl: origin ? `${origin}${home}mobile/download/` : `${mobileRepo}/releases`,
     image: origin ? `${origin}/brand/share.png` : undefined,

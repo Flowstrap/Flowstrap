@@ -9,7 +9,7 @@ export const mobileCopy = {
       changelogDescription: '查看 Flowstrap Mobile Android 端的版本更新与主分支开发记录，包括好友请求监测、悬浮窗快捷操作、帧率采样与系统莫奈取色。',
       ogImageAlt: 'Flowstrap Mobile — Android 版 Roblox 启动器',
     },
-    logNote: '以下为 Android 主分支的开发记录，实际可用功能取决于安装的版本。',
+    logNote: '正式版按 GitHub Releases 记录整理，更早的条目为首个正式版发布前的主分支开发记录。',
     heading: 'Flowstrap Mobile',
     eyebrow: 'Android 版',
     guideLink: '查看权限说明和常见问题',
@@ -152,7 +152,7 @@ export const mobileCopy = {
       changelogDescription: 'Track Flowstrap Mobile Android updates and main-branch changes, including Root friend request monitoring, floating overlay controls, FPS sampling, and Monet theming.',
       ogImageAlt: 'Flowstrap Mobile — Android Roblox launcher',
     },
-    logNote: 'These changes track Android development on the main branch. Availability depends on your installed build.',
+    logNote: 'Tagged releases follow GitHub Releases. Earlier entries track pre-release development on the main branch.',
     heading: 'Flowstrap Mobile',
     eyebrow: 'Android',
     guideLink: 'View permissions and FAQs',
@@ -288,6 +288,41 @@ export const mobileCopy = {
 };
 
 export const mobileHistory = [
+  {
+    version: '0.1.2', date: '2026-12-26', icon: 'shield',
+    sections: [
+      {
+        zh: ['Shizuku 自动重连与 HyperOS 144Hz', '跨次启动自动重连 Shizuku，持续保持 HyperOS 设备上的 144Hz 高刷新率生效。'],
+        en: ['Shizuku auto-reconnect and HyperOS 144Hz', 'Automatically reconnects Shizuku across launches and keeps 144Hz active on HyperOS devices.'],
+      },
+    ],
+  },
+  {
+    version: '0.1.1', date: '2026-12-26', icon: 'gauge',
+    sections: [
+      {
+        zh: ['帧率解限与高刷兼容', '游戏帧率上限新增「无限制（9999）」选项。支持通过 Root-Shizuku 写入 FramerateCap 与 HyperOS 120–144 FPS 刷新率保持，新增 GameCategoryHint、Shizuku 快捷入口与帧率诊断，并对非 Root Shizuku 用户明确提示限帧生效条件。'],
+        en: ['Frame rate cap and high refresh support', 'Added an Unlimited (9999) FPS cap option. Supports Root-Shizuku FramerateCap patching and sustained 120–144 FPS on HyperOS, plus GameCategoryHint, an Open Shizuku shortcut, FPS diagnostics, and clearer non-Root notices.'],
+      },
+      {
+        zh: ['非 Root 重打包与安装器适配', '新增附带风险说明与确认流程的非 Root APK 重打包、签名、导出、可选卸载及实验性帧率解锁。在 OEM 系统上自动优先调用 InstallerX 或 InstallerX Revived 完成安装。'],
+        en: ['Non-root repacking and OEM installer support', 'Added non-root APK repacking, signing, export, selective uninstall, and opt-in experimental FPS unlock with explicit ban-risk confirmation. Automatically prefers InstallerX or InstallerX Revived on OEM ROMs.'],
+      },
+      {
+        zh: ['图标、莫奈取色与 Daily 加速', '修复 ColorOS 17 灵感主题图标变方块的问题并完善系统莫奈取色联动。Daily 更新接入 GH Proxy 节点、4 线程分段并发下载与缓存复用，应用内更新说明支持以 M3E 样式解析渲染 Markdown。'],
+        en: ['Adaptive icon, Monet theming, and faster Daily downloads', 'Fixed ColorOS 17 themed icon clipping and improved system Monet color syncing. Daily updates now use GH Proxy mirrors, 4-thread ranged downloads, and receipt caching, and in-app release notes render Markdown in M3E styling.'],
+      },
+    ],
+  },
+  {
+    version: '0.1.0', date: '2026-12-25', icon: 'android',
+    sections: [
+      {
+        zh: ['首个正式版', '基于 Jetpack Compose 与 Material 3 Expressive 打造的原生 Android 启动器，分别适配手机竖屏与平板双栏。支持国际版与 VNG 双服启动、FastFlags 双向联动、社区 Mods / 字体 / 音效下载、游戏内悬浮窗与超级岛联动，以及 Root 好友请求监测。'],
+        en: ['First release', 'Native Android launcher built with Jetpack Compose and Material 3 Expressive for phones and two-column tablets. Includes Global/VNG switching, two-way FastFlags sync, community Mods, fonts and audio packs, floating HUD and HyperOS Super Island controls, and Root friend request monitoring.'],
+      },
+    ],
+  },
   {
     id: 'friends', date: '2026-12-24', commit: '37e7de85d42148134d850e1f14a147123d556f35',
     zh: ['好友请求', '授予 Root 权限后，可以监测 Roblox 好友请求，选择手动处理或自动接受。'],

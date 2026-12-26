@@ -90,25 +90,53 @@ export function changelogPage(language) {
   </div>`;
 }
 
+function mobileEntry(row, language, t, dateFormat) {
+  if (row.version) {
+    const key = channel(row);
+    const compact = row.sections.length === 1;
+    const label = compact ? row.sections[0][language][0] : t[key];
+    return `<article class="log-entry${compact ? ' log-compact' : ''}" data-channel="${key}" id="${anchor(row)}">
+      <div class="log-heading">
+        ${badge(key, row.icon)}
+        <h2>${text(row.version)} <span>${text(label)}</span></h2>
+        <div class="log-meta"><time datetime="${row.date}">${dateFormat.format(new Date(row.date))}</time>
+          <a class="log-source" href="${mobileRepo}/releases/tag/v${row.version}">${t.release}<span class="sr"> ${text(row.version)}</span>${icon('external')}</a>
+        </div>
+      </div>
+      ${row.sections.map(section => sectionContent(section, language, compact)).join('')}
+    </article>`;
+  }
+  return `<article class="log-entry log-compact" data-channel="daily" id="${row.id}">
+    <div class="log-heading"><h2>${text(row[language][0])}</h2>
+      <div class="log-meta"><time datetime="${row.date}">${dateFormat.format(new Date(row.date))}</time>
+        <a class="log-source" href="${mobileRepo}/commit/${row.commit}">${row.commit.slice(0, 7)}${icon('external')}</a>
+      </div>
+    </div>
+    <div class="log-section"><p>${text(row[language][1])}</p></div>
+  </article>`;
+}
+
 export function mobileChangelog(language) {
+  const t = labels[language];
   const zh = language === 'zh';
+  const dates = new Intl.DateTimeFormat(zh ? 'zh-CN' : 'en-US', { dateStyle: 'long', timeZone: 'UTC' });
+  const navItem = row => {
+    if (row.version) {
+      const key = channel(row);
+      return `<li data-channel="${key}"><a href="#${anchor(row)}">${badge(key)}${text(row.version)}</a></li>`;
+    }
+    return `<li data-channel="daily"><a href="#${row.id}">${badge('daily')}${text(row[language][0])}</a></li>`;
+  };
   return `<div class="changelog wrap">
-    ${masthead(labels[language], 'Flowstrap Mobile')}
+    ${masthead(t, 'Flowstrap Mobile')}
     <div class="log-layout">
       <nav class="log-index" aria-labelledby="changes">
-        <h2 id="changes">${zh ? '开发记录' : 'Development'}</h2>
-        <ol>${mobileHistory.map(row => `<li data-channel="daily"><a href="#${row.id}">${badge('daily')}${row[language][0]}</a></li>`).join('')}</ol>
+        <h2 id="changes">${zh ? '版本与记录' : 'Releases'}</h2>
+        <ol>${mobileHistory.map(navItem).join('')}</ol>
       </nav>
       <div class="log-feed">
         <p class="log-note">${mobileCopy[language].logNote}</p>
-        ${mobileHistory.map(row => `<article class="log-entry log-compact" data-channel="daily" id="${row.id}">
-          <div class="log-heading"><h2>${row[language][0]}</h2>
-            <div class="log-meta"><time datetime="${row.date}">${row.date}</time>
-              <a class="log-source" href="${mobileRepo}/commit/${row.commit}">${row.commit.slice(0,7)}${icon('external')}</a>
-            </div>
-          </div>
-          <div class="log-section"><p>${row[language][1]}</p></div>
-        </article>`).join('')}
+        ${mobileHistory.map(row => mobileEntry(row, language, t, dates)).join('')}
       </div>
     </div>
   </div>`;

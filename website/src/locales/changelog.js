@@ -3,6 +3,36 @@
 // Each localized section contains its heading followed by the corresponding sentences.
 export const history = [
   {
+    version: 'Daily #149', run: '51900887304', date: '2026-12-26', icon: 'gauge',
+    sections: [
+      {
+        zh: ['后台与叠加层性能', '修复切出 Roblox 后游戏内菜单 WebView2 反复创建销毁导致的高 CPU 占用问题。隐藏到托盘时自动挂起主窗口渲染进程，并降低后台进程快照与磁盘扫描频率。硬件编码录制加入低负载预设，展示层在无可见叠加元素时跳过全画幅清零。'],
+        en: ['Background and overlay performance', 'Fixed an infinite create-and-destroy loop on the in-game menu WebView2 when switching away from Roblox. Hiding to the system tray now suspends the main renderer, while background process snapshots and disk checks run far less frequently. Hardware capture now uses low-overhead presets, and showcase skips full-frame clears when no overlay layer is visible.'],
+      },
+      {
+        zh: ['账号启动修复', 'LIVE 正式分支生成账号启动链接时不再附带 +channel:LIVE，修复 Roblox 客户端请求无效配置桶返回 HTTP 403 的问题。'],
+        en: ['Account launch fix', 'Account launch URIs on the LIVE channel now omit +channel:LIVE, fixing an HTTP 403 error when Roblox Player fetches production client settings.'],
+      },
+    ],
+  },
+  {
+    version: '0.1.9-alpha', date: '2026-12-26', icon: 'hub',
+    sections: [
+      {
+        zh: ['加速器转发层复用', '将进程名转发层扩展到 Roblox 客户端版本检测、安装包下载、历史版本拉取与账号启动票据获取。自动模式在直连失败时自动回退转发层，可在「渠道与缓存」切换网络通道、选择或自定义转发进程名，并一键测试接管状态。'],
+        en: ['Shared accelerator relay', 'Extended the process-name TCP relay to Roblox update checks, client downloads, version history, and account launch tickets. Auto mode falls back to the relay when direct requests fail, and Deployment settings now include network mode selection, custom relay process names, and a one-click probe.'],
+      },
+      {
+        zh: ['账号票据与游戏进程回退', '使用启动账号获取票据时优先走已由加速器接管的转发层，并在需要时自动回退至 RobloxPlayerBeta.exe（拉起真实客户端前退出工作进程），减少仅加速游戏进程时出现的 403 问题。'],
+        en: ['Account tickets and game-process fallback', 'Launch ticket requests now prefer an accelerator-intercepted relay and fall back to RobloxPlayerBeta.exe when needed (exiting before the real client starts), preventing 403 failures under game-process-only accelerators.'],
+      },
+      {
+        zh: ['游戏帧率无限制', '引擎设置中的游戏帧率上限新增「无限制（9999）」选项。'],
+        en: ['Unlimited FPS cap', 'Added an Unlimited (9999) option to the in-game frame rate cap in Engine settings.'],
+      },
+    ],
+  },
+  {
     version: '0.1.8-alpha', date: '2026-12-24', icon: 'users',
     sections: [
       {
