@@ -9,8 +9,43 @@ use tauri::{
 
 const ID: &str = "main";
 
+#[cfg(windows)]
+fn set_webview_suspended(window: &tauri::WebviewWindow, suspend: bool) {
+    use webview2_com::{
+        Microsoft::Web::WebView2::Win32::ICoreWebView2_3, TrySuspendCompletedHandler,
+    };
+    use windows::core::Interface;
+
+    let _ = window.with_webview(move |webview| {
+        let controller = webview.controller();
+        if suspend {
+            let _ = unsafe { controller.SetIsVisible(false) };
+            if let Ok(core) = unsafe { controller.CoreWebView2() } {
+                if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
+                    let handler = TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
+                    let _ = unsafe { core3.TrySuspend(&handler) };
+                }
+            }
+        } else {
+            if let Ok(core) = unsafe { controller.CoreWebView2() } {
+                if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
+                    let _ = unsafe { core3.Resume() };
+                }
+            }
+            let _ = unsafe { controller.SetIsVisible(true) };
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn set_webview_suspended(_window: &tauri::WebviewWindow, _suspend: bool) {}
+
 pub(crate) fn show(app: &AppHandle) {
+    let state = app.state::<RuntimeState>();
+    state.main_visible.store(true, Ordering::Release);
+    state.installations_dirty.store(true, Ordering::Release);
     if let Some(main) = app.get_webview_window("main") {
+        set_webview_suspended(&main, false);
         let _ = main.show();
         let _ = main.unminimize();
         let _ = main.set_focus();
@@ -89,6 +124,11 @@ pub(crate) fn setup(app: &AppHandle) {
                         &app,
                         &format!("无法最小化到托盘，请重试或关闭后台驻留：{error}"),
                     );
+                } else {
+                    state.main_visible.store(false, Ordering::Release);
+                    if *lock(&state.launch) == crate::Phase::Idle {
+                        set_webview_suspended(&main, true);
+                    }
                 }
             }
         }

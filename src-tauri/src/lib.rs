@@ -63,6 +63,9 @@ pub struct RuntimeState {
     files: Mutex<()>,
     keep_in_background: AtomicBool,
     exiting: AtomicBool,
+    pub(crate) player_running: AtomicBool,
+    pub(crate) main_visible: AtomicBool,
+    pub(crate) installations_dirty: AtomicBool,
     pub(crate) pending_protocol: Mutex<Option<Result<String, String>>>,
 }
 
@@ -382,7 +385,10 @@ fn launch(app:AppHandle,mut request:LaunchRequest)->Result<(),String>{
             .unwrap_or_else(|_|Err("启动任务意外中断，请重试".into()));
         *lock(&app.state::<RuntimeState>().launch)=Phase::Idle;
         match result {
-            Ok(result)=>{let _=app.emit("flowstrap:launch-result",result);}
+            Ok(result)=>{
+                app.state::<RuntimeState>().installations_dirty.store(true, Ordering::Release);
+                let _=app.emit("flowstrap:launch-result",result);
+            }
             Err(error)=>{let _=app.emit("flowstrap:launch-result",json!({"started":false,"mode":mode,"error":error}));}
         }
     });
@@ -436,6 +442,7 @@ fn check_update(
         *lock(&state.launch) = Phase::Idle;
         match result {
             Ok(update) => {
+                state.installations_dirty.store(true, Ordering::Release);
                 let _ = app.emit("flowstrap:update-result", update);
             }
             Err(error) => {
@@ -770,6 +777,8 @@ pub fn run() {
         return;
     };
     let runtime_state = RuntimeState {
+        main_visible: AtomicBool::new(true),
+        installations_dirty: AtomicBool::new(true),
         pending_protocol: Mutex::new(protocol::startup().transpose()),
         ..RuntimeState::default()
     };
@@ -884,28 +893,76 @@ pub fn run() {
 }
 
 fn watch_clients(app: AppHandle) {
+    let state = app.state::<RuntimeState>();
     let mut was_player_running = false;
+    let mut was_studio_running = false;
+    let mut cached_installations: Option<Value> = None;
+    let mut last_install_scan = std::time::Instant::now() - Duration::from_secs(30);
+    let mut last_emitted: Option<Value> = None;
+    let mut was_visible = true;
+
     loop {
-        let mut snapshot = json!({});
-        if let Ok(installations) = deployment::installations(&app) {
-            snapshot["installations"] = installations;
+        if state.exiting.load(Ordering::Acquire) {
+            break;
         }
-        let mut player_running = false;
-        for (target, key) in [(Target::Player, "playerRunning"), (Target::Studio, "studioRunning")] {
-            if let Ok(ids) = activity::running(target.exe()) {
-                let running = !ids.is_empty();
-                snapshot[key] = json!(running);
-                if matches!(target, Target::Player) {
-                    player_running = running;
-                }
-            }
-        }
+        let visible = state.main_visible.load(Ordering::Acquire)
+            && app
+                .get_webview_window("main")
+                .is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false));
+
+        let (player_running, studio_running) =
+            match activity::running_pair(Target::Player.exe(), Target::Studio.exe()) {
+                Ok((p, s)) => (!p.is_empty(), !s.is_empty()),
+                Err(_) => (was_player_running, was_studio_running),
+            };
+        state.player_running.store(player_running, Ordering::Release);
+
+        let process_changed =
+            player_running != was_player_running || studio_running != was_studio_running;
         if player_running != was_player_running {
             was_player_running = player_running;
             overlay::notify_update(&app);
+            activity::wake();
         }
-        let _ = app.emit("flowstrap:client-state", snapshot);
-        thread::sleep(Duration::from_secs(1));
+        was_studio_running = studio_running;
+
+        // Avoid expensive PE header / disk / Defender-triggering installation
+        // checks while the launcher is hidden in the tray or minimized.
+        if visible {
+            let dirty = state.installations_dirty.swap(false, Ordering::AcqRel);
+            let became_visible = !was_visible;
+            if cached_installations.is_none()
+                || dirty
+                || process_changed
+                || became_visible
+                || last_install_scan.elapsed() >= Duration::from_secs(10)
+            {
+                if let Ok(installations) = deployment::installations(&app) {
+                    cached_installations = Some(installations);
+                }
+                last_install_scan = std::time::Instant::now();
+            }
+
+            let mut snapshot = json!({
+                "playerRunning": player_running,
+                "studioRunning": studio_running,
+            });
+            if let Some(ref installations) = cached_installations {
+                snapshot["installations"] = installations.clone();
+            }
+            if became_visible || last_emitted.as_ref() != Some(&snapshot) {
+                let _ = app.emit_to("main", "flowstrap:client-state", &snapshot);
+                last_emitted = Some(snapshot);
+            }
+        }
+        was_visible = visible;
+
+        let interval = if visible || player_running || studio_running {
+            Duration::from_millis(1500)
+        } else {
+            Duration::from_secs(3)
+        };
+        thread::sleep(interval);
     }
 }
 

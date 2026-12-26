@@ -94,6 +94,11 @@ html[data-motion="standard"] .fs-banner-stage .fs-banner-ribbon {
   transition-duration: 0.14s !important;
 }
 
+html.is-bg-paused .fs-banner-stage *,
+.page-view:not(.active) .fs-banner-stage * {
+  animation-play-state: paused !important;
+}
+
 @media (forced-colors: active) {
   .fs-banner-stage svg rect { fill: Canvas; }
   .fs-banner-stage svg text, .fs-banner-stage svg path { fill: CanvasText; }

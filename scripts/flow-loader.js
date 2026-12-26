@@ -88,23 +88,39 @@ export function createFlowLoader(host) {
     });
   }
 
-  let frame, previous, elapsed;
+  let frame, previous, elapsed, running = false;
   function tick(now) {
+    if (!running || document.hidden) {
+      frame = undefined;
+      return;
+    }
     elapsed += Math.min(50, now - (previous ?? now));
     previous = now;
     render(elapsed / 1000);
     frame = requestAnimationFrame(tick);
   }
+  document.addEventListener('visibilitychange', () => {
+    if (!running) return;
+    if (document.hidden) {
+      cancelAnimationFrame(frame);
+      frame = undefined;
+    } else if (!frame) {
+      previous = undefined;
+      frame = requestAnimationFrame(tick);
+    }
+  });
   return function setRunning(active) {
-    if (active === host.classList.contains('animating')) return;
+    if (active === running) return;
+    running = active;
     host.classList.toggle('animating', active);
     if (active) {
       previous = undefined;
       elapsed = 0;
       render(0);
-      frame = requestAnimationFrame(tick);
+      if (!document.hidden) frame = requestAnimationFrame(tick);
     } else {
       cancelAnimationFrame(frame);
+      frame = undefined;
     }
   };
 }

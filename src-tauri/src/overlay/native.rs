@@ -423,7 +423,7 @@ pub(super) fn start(app: AppHandle) {
         }
         state.thread.store(GetCurrentThreadId(), Ordering::Release);
         let mut settle = 0;
-        let watch = SetTimer(null_mut(), 0, WATCH_TICK_MS, None);
+        let mut watch = 0usize;
         let mut keys = Keys::default();
         let mut notified_nvidia = false;
         let mut sharing = false;
@@ -638,6 +638,20 @@ pub(super) fn start(app: AppHandle) {
                 ),
                 &hud,
             );
+            // Keep the 1s reconciliation timer armed only while overlay is enabled
+            // and a Roblox Player is running or active; otherwise sleep in GetMessageW.
+            let need_watch = prefs.enabled
+                && (target.is_some()
+                    || app
+                        .state::<crate::RuntimeState>()
+                        .player_running
+                        .load(Ordering::Acquire));
+            if need_watch && watch == 0 {
+                watch = SetTimer(null_mut(), 0, WATCH_TICK_MS, None);
+            } else if !need_watch && watch != 0 {
+                KillTimer(null_mut(), watch);
+                watch = 0;
+            }
         }
         if settle != 0 {
             KillTimer(null_mut(), settle);

@@ -2522,8 +2522,15 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     if (title) control.setAttribute('aria-label', title.textContent);
   });
   initRender();
-  setInterval(checkTimePalette, 60_000);
-  document.addEventListener('visibilitychange', checkTimePalette);
+  function syncDocumentVisibility() {
+    document.documentElement.classList.toggle('is-bg-paused', document.hidden);
+    if (!document.hidden) checkTimePalette();
+  }
+  syncDocumentVisibility();
+  setInterval(() => {
+    if (!document.hidden) checkTimePalette();
+  }, 60_000);
+  document.addEventListener('visibilitychange', syncDocumentVisibility);
   if (isTauri) {
     setAppLoading(true);
     void tauri.bindEvents().then(() => tauri.hydrate()).then(() => { void checkAppUpdate(true); }).catch(showStartupError);

@@ -9,26 +9,51 @@ use std::sync::mpsc;
 use std::time::{Instant, SystemTime};
 
 #[cfg(windows)]
-pub(super) fn running(exe:&str)->Result<Vec<u32>,String> {
+pub(super) fn running_pair(first: &str, second: &str) -> Result<(Vec<u32>, Vec<u32>), String> {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-    use windows_sys::Win32::{Foundation::INVALID_HANDLE_VALUE, System::Diagnostics::ToolHelp::*};
-    // The snapshot is read-only. It contains process names and IDs, not process memory.
-    let raw=unsafe{CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0)};
-    if raw==INVALID_HANDLE_VALUE {return Err(io_error(std::io::Error::last_os_error()));}
-    let handle=unsafe{OwnedHandle::from_raw_handle(raw)};
-    let mut entry=PROCESSENTRY32W{dwSize:std::mem::size_of::<PROCESSENTRY32W>() as u32,..Default::default()};
-    let mut more=unsafe{Process32FirstW(handle.as_raw_handle(),&mut entry)};
-    let mut ids=Vec::new();
-    while more!=0 {
-        let end=entry.szExeFile.iter().position(|&c|c==0).unwrap_or(entry.szExeFile.len());
-        if String::from_utf16_lossy(&entry.szExeFile[..end]).eq_ignore_ascii_case(exe)
-            && !crate::relay::is_worker_pid(entry.th32ProcessID)
-        {
-            ids.push(entry.th32ProcessID);
-        }
-        more=unsafe{Process32NextW(handle.as_raw_handle(),&mut entry)};
+    use windows_sys::Win32::{
+        Foundation::INVALID_HANDLE_VALUE, System::Diagnostics::ToolHelp::*,
+    };
+    // Single read-only process snapshot for both targets instead of two snapshots.
+    let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if raw == INVALID_HANDLE_VALUE {
+        return Err(io_error(std::io::Error::last_os_error()));
     }
-    Ok(ids)
+    let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    let mut more = unsafe { Process32FirstW(handle.as_raw_handle(), &mut entry) };
+    let mut first_ids = Vec::new();
+    let mut second_ids = Vec::new();
+    while more != 0 {
+        let end = entry
+            .szExeFile
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(entry.szExeFile.len());
+        let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
+        if !crate::relay::is_worker_pid(entry.th32ProcessID) {
+            if name.eq_ignore_ascii_case(first) {
+                first_ids.push(entry.th32ProcessID);
+            } else if name.eq_ignore_ascii_case(second) {
+                second_ids.push(entry.th32ProcessID);
+            }
+        }
+        more = unsafe { Process32NextW(handle.as_raw_handle(), &mut entry) };
+    }
+    Ok((first_ids, second_ids))
+}
+
+#[cfg(windows)]
+pub(super) fn running(exe:&str)->Result<Vec<u32>,String> {
+    Ok(running_pair(exe, "")?.0)
+}
+
+#[cfg(not(windows))]
+pub(super) fn running_pair(_: &str, _: &str) -> Result<(Vec<u32>, Vec<u32>), String> {
+    Err("仅支持 Windows".into())
 }
 
 #[cfg(not(windows))]
@@ -62,11 +87,49 @@ pub(super) struct Preferences {
     join: bool,
 }
 
+static WATCH_SIGNAL: std::sync::OnceLock<(std::sync::Mutex<u64>, std::sync::Condvar)> =
+    std::sync::OnceLock::new();
+
+fn watch_signal() -> &'static (std::sync::Mutex<u64>, std::sync::Condvar) {
+    WATCH_SIGNAL.get_or_init(|| (std::sync::Mutex::new(0), std::sync::Condvar::new()))
+}
+
+pub(super) fn wake() {
+    let (lock, cv) = watch_signal();
+    let mut gen = lock.lock().unwrap_or_else(|e| e.into_inner());
+    *gen = gen.wrapping_add(1);
+    cv.notify_all();
+}
+
+fn wait_watch(last_gen: &mut u64, timeout: Option<Duration>) {
+    let (lock, cv) = watch_signal();
+    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    if *guard != *last_gen {
+        *last_gen = *guard;
+        return;
+    }
+    match timeout {
+        Some(dur) => {
+            let (next, _) = cv
+                .wait_timeout(guard, dur)
+                .unwrap_or_else(|e| e.into_inner());
+            *last_gen = *next;
+        }
+        None => {
+            while *guard == *last_gen {
+                guard = cv.wait(guard).unwrap_or_else(|e| e.into_inner());
+            }
+            *last_gen = *guard;
+        }
+    }
+}
+
 pub(super) fn configure(app:&AppHandle,config:&Value){
     overlay::tracking(app,config);
     let state=app.state::<RuntimeState>();
     if !enabled(config,"activityTracking") {
         *lock(&state.tracking)=Preferences::default();
+        wake();
         let _=app.emit("flowstrap:activity",ActivityEvent{active:false,changed:false,title:String::new(),region:String::new()});
         return;
     }
@@ -81,6 +144,7 @@ pub(super) fn configure(app:&AppHandle,config:&Value){
         } else {None};
         prefs.join=enabled(config,"discordJoin");
     }
+    wake();
     if !state.watcher.swap(true,Ordering::AcqRel) {
         let app=app.clone();
         thread::spawn(move ||watch(app));
@@ -517,8 +581,9 @@ fn watch(app:AppHandle){
     let mut session:Option<Session>=None;
     let mut previous=None;
     let mut last_poll=Instant::now();
+    let mut last_dir_scan=Instant::now() - Duration::from_secs(10);
+    let mut signal_gen=0u64;
     loop {
-        thread::sleep(Duration::from_millis(900));
         let prefs=lock(&state.tracking).clone();
         let preference_changed=prefs.since!=previous;
         if preference_changed {
@@ -528,6 +593,18 @@ fn watch(app:AppHandle){
             catalog=Catalog::default();
             signals=Signals::new();
             tail=Tail::default();
+            last_dir_scan=Instant::now() - Duration::from_secs(10);
+        }
+        let Some(since)=prefs.since else{
+            // Activity tracking is off: park cleanly with zero CPU usage until re-enabled.
+            wait_watch(&mut signal_gen, None);
+            continue;
+        };
+        let player_active = state.player_running.load(Ordering::Acquire);
+        if !player_active && session.is_none() && !preference_changed {
+            // No Roblox Player running: avoid scanning hundreds of log files on disk.
+            wait_watch(&mut signal_gen, Some(Duration::from_secs(5)));
+            continue;
         }
         let next_root=roblox_root().map(|p|p.join("logs"));
         let root_changed=next_root!=root;
@@ -536,9 +613,12 @@ fn watch(app:AppHandle){
             root=next_root;
             signals=Signals::new();
             tail=Tail::default();
+            last_dir_scan=Instant::now() - Duration::from_secs(10);
         }
-        let Some(root)=root.as_deref() else{continue;};
-        let Some(since)=prefs.since else{continue;};
+        let Some(root)=root.as_deref() else{
+            wait_watch(&mut signal_gen, Some(Duration::from_secs(3)));
+            continue;
+        };
 
         // If tracking is enabled after Player already opened its log, bootstrap its current
         // confirmed join instead of waiting for the next game. This only reads the recent tail.
@@ -546,6 +626,7 @@ fn watch(app:AppHandle){
             .and_then(|ids| match ids.as_slice() { [pid]=>process_started(*pid), _=>None });
         if let Some(started)=bootstrap {
             if let Some(path)=Tail::newest(root,Some(started)) {
+                last_dir_scan=Instant::now();
                 if let Ok((_,bytes))=tail.read(path,8*1024*1024) {
                     let mut active=None;
                     let now = Utc::now().timestamp_millis();
@@ -563,7 +644,18 @@ fn watch(app:AppHandle){
             }
         }
 
-        if let Some((rotated,bytes))=Tail::newest(root,Some(since)).and_then(|p|tail.read(p,1024*1024).ok()) {
+        // Reuse the active log file between directory scans so we do not stat
+        // hundreds of historical log files every 900 ms while playing.
+        let need_scan = tail.path.as_os_str().is_empty()
+            || !tail.path.is_file()
+            || last_dir_scan.elapsed() >= Duration::from_secs(3);
+        let active_log = if need_scan {
+            last_dir_scan = Instant::now();
+            Tail::newest(root, Some(since))
+        } else {
+            Some(tail.path.clone())
+        };
+        if let Some((rotated,bytes))=active_log.and_then(|p|tail.read(p,1024*1024).ok()) {
             if rotated {
                 signals=Signals::new();
                 if session.take().is_some(){discord.clear();publish(&app,None,Change::Other);}
@@ -590,6 +682,7 @@ fn watch(app:AppHandle){
             }
         }
         if let Some(game)=session.as_mut(){game.tick(&app,&prefs,&mut discord,http.as_ref(),&mut catalog);}
+        wait_watch(&mut signal_gen, Some(Duration::from_millis(900)));
     }
 }
 

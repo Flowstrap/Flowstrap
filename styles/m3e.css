@@ -1833,6 +1833,15 @@ img.account-avatar {
   *, *::before, *::after { animation: none !important; transition-duration: 0s !important; }
 }
 
+html.is-bg-paused *,
+html.is-bg-paused *::before,
+html.is-bg-paused *::after,
+.page-view:not(.active) *,
+.page-view:not(.active) *::before,
+.page-view:not(.active) *::after {
+  animation-play-state: paused !important;
+}
+
 @media (max-width: 1024px) {
   .shape-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .preset-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

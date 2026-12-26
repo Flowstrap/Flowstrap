@@ -79,9 +79,14 @@ impl Trace {
     fn poll(&mut self, path: &Path) -> bool {
         // Validate the live process even if the log is silent (abnormal exit).
         // Its presence alone, a hotkey, or an active NVENC session proves nothing.
+        let check_interval = if self.started.is_some() {
+            Duration::from_secs(2)
+        } else {
+            Duration::from_secs(3)
+        };
         if self
             .last_check
-            .is_none_or(|t| t.elapsed() >= Duration::from_secs(1))
+            .is_none_or(|t| t.elapsed() >= check_interval)
         {
             let Ok(processes) = crate::activity::running("NVIDIA Overlay.exe") else {
                 return self.events.recording;
@@ -108,6 +113,12 @@ impl Trace {
             let _ = self.read_segment(&backup, 0, started);
             self.events.partial.clear();
             self.bootstrapped = true;
+        }
+        // Skip opening console.log if its length is unchanged since the last read.
+        if self.offset > 0
+            && std::fs::metadata(path).is_ok_and(|meta| meta.len() == self.offset)
+        {
+            return self.events.recording;
         }
         // Missing files during rotation are not stop events. Keep the last
         // confirmed state until a stop event or an actual process change.
@@ -162,7 +173,12 @@ impl Watch {
             let mut current = None;
             loop {
                 let requested = if current.is_some() {
-                    rx.recv_timeout(Duration::from_millis(150))
+                    let wait = if trace.started.is_some() {
+                        Duration::from_millis(400)
+                    } else {
+                        Duration::from_secs(3)
+                    };
+                    rx.recv_timeout(wait)
                 } else {
                     rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
                 };
