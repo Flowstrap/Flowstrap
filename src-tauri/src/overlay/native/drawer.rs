@@ -369,12 +369,18 @@ impl Drawer {
         self.stop_vsync();
         self.slide = None;
         self.last_x = None;
-        if self.hwnd == 0 || self.phase == Phase::Destroying {
+        if self.phase == Phase::Absent || self.phase == Phase::Destroying {
             return;
         }
         self.phase = Phase::Destroying;
+        if self.hwnd == 0 {
+            // build() is still in flight on a worker thread; BUILT will destroy it.
+            return;
+        }
+        self.destroy_hwnd(app, self.hwnd);
+    }
+    fn destroy_hwnd(&self, app: &AppHandle, id: usize) {
         if let Some(menu) = app.get_webview_window("overlay") {
-            let id = self.hwnd;
             let _ = app.run_on_main_thread(move || {
                 if let Ok(handle) = menu.hwnd() {
                     if handle.0 as usize != id {
@@ -398,6 +404,18 @@ impl Drawer {
                     return;
                 }
                 self.hwnd = id;
+            }
+            BUILT if self.phase == Phase::Destroying => {
+                if id == 0 {
+                    self.arm(0);
+                    self.hwnd = 0;
+                    self.ready = 0;
+                    self.phase = Phase::Absent;
+                } else {
+                    self.hwnd = id;
+                    self.destroy_hwnd(app, id);
+                }
+                return;
             }
             READY if self.phase == Phase::Loading => self.ready = id,
             PRESENTED if id == self.hwnd && self.interactive() => self.animate(app, true),

@@ -608,7 +608,7 @@ pub(super) fn start(app: AppHandle) {
                 }
             }
             drawer.handle(&app, &msg);
-            if prefs.enabled && target.is_some() && !drawer.active() {
+            if eligible && !drawer.active() {
                 drawer.warm(&app);
             }
             chat.sync(

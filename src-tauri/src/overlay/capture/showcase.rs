@@ -194,13 +194,13 @@ struct Layer {
     last: Option<(i32, i32, Frame)>,
 }
 impl Layer {
-    fn draw(&mut self, window: Option<tauri::WebviewWindow>, game: RECT, frame: &mut Frame) {
+    fn draw(&mut self, window: Option<tauri::WebviewWindow>, game: RECT, frame: &mut Frame) -> bool {
         let Some((window, hwnd, r)) = window.and_then(|w| {
             let h = w.hwnd().ok()?.0;
             Some((w, h, visible(h)?))
         }) else {
             *self = Self::default();
-            return;
+            return false;
         };
         if self.hwnd != hwnd as usize {
             *self = Self {
@@ -229,7 +229,9 @@ impl Layer {
                 (pic.width, pic.height),
                 &pic.pixels,
             );
+            return true;
         }
+        false
     }
 }
 
@@ -325,8 +327,12 @@ impl Track {
             let mut panels = [Layer::default(), Layer::default()];
             let state = self.app.state::<Overlay>();
             let mut due = Instant::now();
+            let mut frame_dirty = false;
             while !stop.load(Ordering::Acquire) {
-                frame.pixels.fill(0);
+                if frame_dirty {
+                    frame.pixels.fill(0);
+                    frame_dirty = false;
+                }
                 let owner = *lock(&state.target);
                 let enabled = lock(&state.settings).prefs.showcase;
                 let show = owner == Some(self.player)
@@ -344,10 +350,15 @@ impl Track {
                                 (pill.width, pill.height),
                                 &pill.pixels,
                             );
+                            frame_dirty = true;
                         }
                     }
-                    panels[0].draw(self.app.get_webview_window("overlay"), game, &mut frame);
-                    panels[1].draw(self.app.get_webview_window("island"), game, &mut frame);
+                    if panels[0].draw(self.app.get_webview_window("overlay"), game, &mut frame) {
+                        frame_dirty = true;
+                    }
+                    if panels[1].draw(self.app.get_webview_window("island"), game, &mut frame) {
+                        frame_dirty = true;
+                    }
                 } else {
                     panels = [Layer::default(), Layer::default()];
                 }

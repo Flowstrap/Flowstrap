@@ -286,6 +286,20 @@ impl Encoder {
             "0:a:0",
             "-c:v",
             codec,
+        ]);
+        match codec {
+            "h264_nvenc" => {
+                c.args(["-preset", "p1", "-tune", "ll"]);
+            }
+            "h264_amf" => {
+                c.args(["-quality", "speed"]);
+            }
+            "h264_qsv" => {
+                c.args(["-preset", "veryfast"]);
+            }
+            _ => {}
+        }
+        c.args([
             "-b:v",
             "12M",
             "-maxrate",
