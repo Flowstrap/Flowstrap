@@ -989,10 +989,15 @@ fn build_launch_uri(
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
         .take(32)
         .collect();
-    let chan = if clean_channel.is_empty() {
-        "LIVE"
+    // Production LIVE must omit `+channel:...`; passing `+channel:LIVE` makes
+    // Roblox Player query `/bucket/live/*.dcz` on clientsettingscdn and fail with HTTP 403.
+    let channel_segment = if clean_channel.is_empty()
+        || clean_channel.eq_ignore_ascii_case("live")
+        || clean_channel.eq_ignore_ascii_case("production")
+    {
+        String::new()
     } else {
-        clean_channel.as_str()
+        format!("+channel:{clean_channel}")
     };
 
     if let Some(uri) = rejoin_uri {
@@ -1006,7 +1011,7 @@ fn build_launch_uri(
             ),
         };
         return Ok(format!(
-            "roblox-player:1+launchmode:play+gameinfo:{clean_ticket}+launchtime:{now_ms}+placelauncherurl:{}+browsertrackerid:{tracker_id}+robloxLocale:zh_cn+gameLocale:zh_cn+channel:{chan}+LaunchExp:InApp",
+            "roblox-player:1+launchmode:play+gameinfo:{clean_ticket}+launchtime:{now_ms}+placelauncherurl:{}+browsertrackerid:{tracker_id}+robloxLocale:zh_cn+gameLocale:zh_cn{channel_segment}+LaunchExp:InApp",
             percent_encode(&launcher_url)
         ));
     }
@@ -1019,13 +1024,13 @@ fn build_launch_uri(
             "https://www.roblox.com/Game/PlaceLauncher.ashx?request=RequestGame&browserTrackerId={tracker_id}&placeId={place}&isPlayTogetherGame=false"
         );
         return Ok(format!(
-            "roblox-player:1+launchmode:play+gameinfo:{clean_ticket}+launchtime:{now_ms}+placelauncherurl:{}+browsertrackerid:{tracker_id}+robloxLocale:zh_cn+gameLocale:zh_cn+channel:{chan}+LaunchExp:InApp",
+            "roblox-player:1+launchmode:play+gameinfo:{clean_ticket}+launchtime:{now_ms}+placelauncherurl:{}+browsertrackerid:{tracker_id}+robloxLocale:zh_cn+gameLocale:zh_cn{channel_segment}+LaunchExp:InApp",
             percent_encode(&launcher_url)
         ));
     }
 
     Ok(format!(
-        "roblox-player:1+launchmode:app+gameinfo:{clean_ticket}+launchtime:{now_ms}+browsertrackerid:{tracker_id}+robloxLocale:zh_cn+gameLocale:zh_cn+channel:{chan}+LaunchExp:InApp"
+        "roblox-player:1+launchmode:app+gameinfo:{clean_ticket}+launchtime:{now_ms}+browsertrackerid:{tracker_id}+robloxLocale:zh_cn+gameLocale:zh_cn{channel_segment}+LaunchExp:InApp"
     ))
 }
 
@@ -1577,11 +1582,13 @@ mod tests {
         let home = build_launch_uri("TICKET_123", None, None, "LIVE", 1000, 2000).unwrap();
         assert!(home.starts_with("roblox-player:1+launchmode:app+gameinfo:TICKET_123+"));
         assert!(!home.contains("placelauncherurl"));
+        assert!(!home.contains("+channel:"));
 
         let play = build_launch_uri("TICKET_123", Some("6516141723"), None, "LIVE", 1000, 2000).unwrap();
         assert!(play.starts_with("roblox-player:1+launchmode:play+gameinfo:TICKET_123+"));
         assert!(play.contains("RequestGame"));
         assert!(play.contains("6516141723"));
+        assert!(!play.contains("+channel:"));
 
         let rejoin = build_launch_uri(
             "TICKET_123",
@@ -1593,7 +1600,7 @@ mod tests {
         )
         .unwrap();
         assert!(rejoin.contains("RequestGameJob"));
-        assert!(rejoin.contains("channel:zlive"));
+        assert!(rejoin.contains("+channel:zlive+"));
         assert!(build_launch_uri("bad ticket", None, None, "LIVE", 1000, 2000).is_err());
         assert!(build_launch_uri("TICKET", Some("not-a-number"), None, "LIVE", 1000, 2000).is_err());
     }
