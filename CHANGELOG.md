@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.1.10-alpha](https://github.com/Flowstrap/Flowstrap/compare/v0.1.9-alpha...v0.1.10-alpha) (2026-12-26)
+
+
+### 问题修复
+
+* **accounts:** LIVE 正式分支启动 URI 省略 channel 参数，修复 Roblox 客户端拉取配置 403 ([f8f1cb1](https://github.com/Flowstrap/Flowstrap/commit/f8f1cb1cc1e1a18d9a6efc3b79874f9264f7e3f7))
+* **overlay:** 修复切出游戏后叠加层 WebView2 无限创建销毁死循环，并优化硬件编码与展示层占用 ([f129a12](https://github.com/Flowstrap/Flowstrap/commit/f129a1276ccfff3e0892ab43147798f6087c6047))
+
+
+### 性能优化
+
+* **desktop:** 优化后台驻留与轮询线程的 CPU 与磁盘占用 ([b587d14](https://github.com/Flowstrap/Flowstrap/commit/b587d1437f5531c05f637ca07cd40a36ea6ebac5))
+
+
+### 文档更新
+
+* **website:** 更新桌面端与移动端中英文更新日志 ([e6f94dd](https://github.com/Flowstrap/Flowstrap/commit/e6f94ddcda6da08afcf1fddaf4d038bb3b5b808b))
+
 ## [0.1.9-alpha](https://github.com/Flowstrap/Flowstrap/compare/v0.1.8-alpha...v0.1.9-alpha) (2026-12-26)
 
 
