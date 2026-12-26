@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.1.9-alpha](https://github.com/Flowstrap/Flowstrap/compare/v0.1.8-alpha...v0.1.9-alpha) (2026-12-26)
+
+
+### 新功能
+
+* **engine:** 为游戏帧率上限新增无限制（9999）选项 ([4eddde7](https://github.com/Flowstrap/Flowstrap/commit/4eddde77330af4db6797f304cb263310b4ba7f4d))
+* **network:** 将加速器转发层复用至客户端更新、下载与启动票据获取 ([a6d4cfc](https://github.com/Flowstrap/Flowstrap/commit/a6d4cfc0887e172de08248ba185825959ef78ec8))
+* **website:** split Android site into localized pages and use official Afdian mark ([3fde5b6](https://github.com/Flowstrap/Flowstrap/commit/3fde5b683b17fd5a84bf7ef3a0f8774bb898d3e1))
+* **website:** 优化官网 SEO（sitemap、robots、结构化数据与元信息） ([bccb5c8](https://github.com/Flowstrap/Flowstrap/commit/bccb5c88ac3970f09300f149e10eea058b55627a))
+* **website:** 在官网添加爱发电与开发者 GitHub 入口 ([e4766dd](https://github.com/Flowstrap/Flowstrap/commit/e4766dd576adcaa50196814a1a07e38451f0e14d))
+* **website:** 按爱发电官方规范嵌入创作者赞助卡片 ([a1ff41b](https://github.com/Flowstrap/Flowstrap/commit/a1ff41b613c9838962ba087a3014dc5aab816121))
+* **website:** 接入必应 IndexNow 密钥验证与自动推送 ([d6cdbfd](https://github.com/Flowstrap/Flowstrap/commit/d6cdbfda3ca079264e173c964c1933aab7c7e241))
+
+
+### 问题修复
+
+* **accounts:** 启动账号获取票据优先走加速器转发层并支持游戏进程回退 ([de501bf](https://github.com/Flowstrap/Flowstrap/commit/de501bfdb5c455361bb65ec724c3fbd34105aab3))
+* **website:** catch up desktop release notes and place Android guide beside Root requirements ([d24b8e9](https://github.com/Flowstrap/Flowstrap/commit/d24b8e95c58b7c5e810d6fda31c3f3c3ff94a0ff))
+
+
+### 性能优化
+
+* **website:** 为移动端 Daily 构建提供 GH Proxy 加速下载 ([18e99b5](https://github.com/Flowstrap/Flowstrap/commit/18e99b5ef092502771338c6a95bcaa43a1711c52))
+
+
+### 文档更新
+
+* **readme:** 重置 Windows 启动器 README 为 M3E Bento 卡片并接入自动刷新 ([e5ccd18](https://github.com/Flowstrap/Flowstrap/commit/e5ccd18f6cc3061a33ee8179139ff42db3d4a523))
+
 ## [0.1.8-alpha](https://github.com/Flowstrap/Flowstrap/compare/v0.1.7-alpha...v0.1.8-alpha) (2026-12-24)
 
 
