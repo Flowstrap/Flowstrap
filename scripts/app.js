@@ -704,22 +704,51 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     status.textContent = '正在获取名单…';
     const shapes = ['7-sided-cookie', '4-leaf-clover', '8-leaf-clover'];
     try {
-      const result = isTauri ? await invoke('list_supporters') : [];
-      names.replaceChildren(...result.map((name, index) => {
+      const raw = isTauri ? await invoke('list_supporters') : [];
+      const entries = (Array.isArray(raw) ? raw : []).map(entry => (
+        typeof entry === 'string'
+          ? { name: entry, robloxUsername: '', avatarDataUrl: '' }
+          : {
+              name: typeof entry?.name === 'string' ? entry.name : '',
+              robloxUsername: typeof entry?.robloxUsername === 'string' ? entry.robloxUsername : '',
+              avatarDataUrl: typeof entry?.avatarDataUrl === 'string' && /^data:image\/(?:png|webp);base64,[A-Za-z0-9+/=]+$/.test(entry.avatarDataUrl) ? entry.avatarDataUrl : ''
+            }
+      )).filter(entry => entry.name.trim());
+      names.replaceChildren(...entries.map((entry, index) => {
         const item = document.createElement('li');
         const avatar = document.createElement('m3e-shape');
         avatar.className = 'credits-avatar';
         avatar.setAttribute('name', shapes[index % shapes.length]);
         avatar.setAttribute('aria-hidden', 'true');
-        const trimmed = String(name).trim();
+        const trimmed = entry.name.trim();
         avatar.dataset.initial = Array.from(trimmed)[0] || 'F';
+        if (entry.avatarDataUrl) {
+          item.classList.add('has-avatar');
+          avatar.classList.add('has-avatar');
+          const img = document.createElement('img');
+          img.src = entry.avatarDataUrl;
+          img.alt = '';
+          img.width = 44;
+          img.height = 44;
+          avatar.append(img);
+        }
         const label = document.createElement('span');
-        label.textContent = name;
+        label.textContent = entry.name;
         label.dir = 'auto';
-        item.append(avatar, label);
+        if (entry.robloxUsername) {
+          const meta = document.createElement('div');
+          meta.className = 'credits-meta';
+          const handle = document.createElement('small');
+          handle.className = 'credits-handle';
+          handle.textContent = `@${entry.robloxUsername}`;
+          meta.append(label, handle);
+          item.append(avatar, meta);
+        } else {
+          item.append(avatar, label);
+        }
         return item;
       }));
-      status.textContent = result.length ? `共 ${result.length} 位公开署名的支持者，感谢一路同行。` : '目前还没有公开署名。';
+      status.textContent = entries.length ? `共 ${entries.length} 位公开署名的支持者，感谢一路同行。` : '目前还没有公开署名。';
     } catch (error) {
       if (error === 'unconfigured') names.replaceChildren();
       status.textContent = error === 'unconfigured' ? '鸣谢名单尚未开放。' : '暂时无法获取名单，请稍后重试。';

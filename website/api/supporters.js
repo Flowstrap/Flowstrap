@@ -1,8 +1,22 @@
 import { createHash } from 'node:crypto';
+import { ROBLOX_AVATARS } from './supporters-avatars.js';
 
-export async function readSupporters(env, request = fetch) {
+const AVATAR_ORIGIN = 'https://flowstrap.app';
+
+function buildSupporter(name, avatars) {
+  const match = avatars[name.toLowerCase()];
+  if (!match) return { name };
+  return {
+    name,
+    robloxUsername: match.robloxUsername,
+    robloxUserId: match.robloxUserId,
+    avatarUrl: `${AVATAR_ORIGIN}${match.avatar}`,
+  };
+}
+
+export async function readSupporters(env, request = fetch, avatars = ROBLOX_AVATARS) {
   const { AFDIAN_USER_ID: user_id, AFDIAN_TOKEN: token } = env;
-  if (!user_id || !token) return { status: 'unconfigured', names: [] };
+  if (!user_id || !token) return { status: 'unconfigured', names: [], supporters: [] };
   const hidden = new Set((env.AFDIAN_HIDDEN_IDS || '').split(/[,\s]+/));
   const anonymous = flag => flag != null && ![false, 0, '0'].includes(flag);
   const names = new Map();
@@ -28,7 +42,12 @@ export async function readSupporters(env, request = fetch) {
       const name = user.name.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,'').trim();
       if (name && name.length <= 128) names.set(user.user_id, name);
     }
-    if (page >= data.total_page) return { status: 'ready', names: [...names.values()].sort() };
+    if (page >= data.total_page) {
+      const supporters = [...names.values()]
+        .map(name => buildSupporter(name, avatars))
+        .sort((a, b) => Number(Boolean(b.avatarUrl)) - Number(Boolean(a.avatarUrl)) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      return { status: 'ready', names: supporters.map(item => item.name), supporters };
+    }
   }
   throw Error('Too many sponsor pages');
 }
@@ -49,6 +68,6 @@ export default async function supporters(req, res) {
     res.end(req.method === 'HEAD' ? undefined : JSON.stringify(result));
   } catch {
     res.statusCode = 502;
-    res.end(req.method === 'HEAD' ? undefined : JSON.stringify({ status:'error', names:[] }));
+    res.end(req.method === 'HEAD' ? undefined : JSON.stringify({ status:'error', names:[], supporters:[] }));
   }
 }

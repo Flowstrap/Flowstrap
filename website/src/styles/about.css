@@ -24,6 +24,10 @@
 #supporters li:nth-child(3n) { background:var(--primary-low); --badge:var(--ink); --letter:var(--surface) }
 #supporters m3e-shape { --m3e-shape-size:3.6rem; --m3e-shape-container-color:var(--badge,var(--primary)); width:3.6rem; height:3.6rem; position:relative; flex:none }
 #supporters m3e-shape span { position:absolute; inset:0; display:grid; place-items:center; color:var(--letter,var(--on-primary)); font-size:1.35rem }
+#supporters li.has-avatar m3e-shape { --m3e-shape-size:4rem; width:4rem; height:4rem; --m3e-shape-container-color:var(--surface) }
+#supporters m3e-shape img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:block }
+.supporter-copy { display:flex; flex-direction:column; gap:.15rem; min-width:0 }
+.supporter-copy small { font-size:.82rem; font-weight:560; color:var(--dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 #more-support { margin:1.5rem auto; display:flex }
 @media(max-width:760px) {
   .about-intro { padding:0; display:block; position:relative; margin-bottom:1.65rem }

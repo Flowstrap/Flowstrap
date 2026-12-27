@@ -57,7 +57,7 @@ async function create(width, height, colorScheme='light', reducedMotion='reduce'
   page.setDefaultTimeout(5500);
   page.on('pageerror',e=>errors.push(e.message));
   page.on('console',msg=>{if(msg.type()==='error' && !msg.text().includes('502'))errors.push(msg.text())});
-  await page.route('**/api/supporters',route=>route.fulfill({json:{status:'ready',names:['小满','Rain','长昵称'.repeat(12),'小满','Ariel']}}));
+  await page.route('**/api/supporters',route=>route.fulfill({json:{status:'ready',names:['xiaoph','小满','Rain','长昵称'.repeat(12),'Ariel'],supporters:[{name:'xiaoph',robloxUsername:'xiaopppphao',robloxUserId:4676750029,avatarUrl:'https://flowstrap.app/supporters/4676750029.png'},{name:'小满'},{name:'Rain'},{name:'长昵称'.repeat(12)},{name:'Ariel'}]}}));
   await page.route('**/api/release',route=>{
     const response=fixtures[state];
     if(state==='error')state='ready';
@@ -200,7 +200,8 @@ try {
       if(path.endsWith('/about/')) {
         await page.waitForSelector('#supporters li');
         assert.equal(await page.locator('#supporters li').count(),5);
-        assert.equal(await page.locator('#supporters li bdi').first().innerText(),'小满');
+        assert.equal(await page.locator('#supporters li bdi').first().innerText(),'xiaoph');
+        assert.equal(await page.locator('#supporters li.has-avatar img').count(),1);
       }
       if(changelogPaths.includes(path)) await checkChangelog(page,path,mode);
       if(mobilePaths.includes(path)) {

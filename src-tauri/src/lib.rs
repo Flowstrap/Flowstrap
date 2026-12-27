@@ -653,22 +653,99 @@ fn set_app_update_channel(app: AppHandle, channel: app_update::Channel) -> Resul
     Ok(())
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SupporterCredit {
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    roblox_username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    avatar_data_url: Option<String>,
+}
+
+fn is_allowed_supporter_avatar(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://flowstrap.app/supporters/") else {
+        return false;
+    };
+    let Some((stem, ext)) = rest.rsplit_once('.') else {
+        return false;
+    };
+    !stem.is_empty() && stem.bytes().all(|b| b.is_ascii_digit()) && matches!(ext, "png" | "webp")
+}
+
+async fn fetch_supporter_avatar(client: &reqwest::Client, url: &str) -> Option<String> {
+    if !is_allowed_supporter_avatar(url) {
+        return None;
+    }
+    let resp = client.get(url).send().await.ok()?.error_for_status().ok()?;
+    let bytes = resp.bytes().await.ok()?;
+    if bytes.is_empty() || bytes.len() > 512 * 1024 {
+        return None;
+    }
+    let mime = if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        "image/png"
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else {
+        return None;
+    };
+    use base64::Engine;
+    Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)))
+}
+
 #[tauri::command]
-async fn list_supporters() -> Result<Vec<String>, String> {
+async fn list_supporters() -> Result<Vec<SupporterCredit>, String> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct RemoteSupporter {
+        name: String,
+        #[serde(default)]
+        roblox_username: Option<String>,
+        #[serde(default)]
+        avatar_url: Option<String>,
+    }
     #[derive(serde::Deserialize)]
     struct Supporters {
         status: String,
+        #[serde(default)]
         names: Vec<String>,
+        #[serde(default)]
+        supporters: Vec<RemoteSupporter>,
     }
-    let result = reqwest::Client::builder()
+    let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(12))
-        .build().map_err(|e| e.to_string())?
+        .build()
+        .map_err(|e| e.to_string())?;
+    let result = client
         .get("https://flowstrap.app/api/supporters")
         .send().await.and_then(|r| r.error_for_status()).map_err(|e| e.to_string())?
         .json::<Supporters>().await.map_err(|e| e.to_string())?;
     match result.status.as_str() {
-        "ready" => Ok(result.names),
+        "ready" => {
+            let source: Vec<RemoteSupporter> = if !result.supporters.is_empty() {
+                result.supporters
+            } else {
+                result.names.into_iter().map(|name| RemoteSupporter {
+                    name,
+                    roblox_username: None,
+                    avatar_url: None,
+                }).collect()
+            };
+            let mut out = Vec::with_capacity(source.len());
+            for item in source {
+                let avatar_data_url = match item.avatar_url.as_deref() {
+                    Some(url) => fetch_supporter_avatar(&client, url).await,
+                    None => None,
+                };
+                out.push(SupporterCredit {
+                    name: item.name,
+                    roblox_username: item.roblox_username,
+                    avatar_data_url,
+                });
+            }
+            Ok(out)
+        }
         "unconfigured" => Err("unconfigured".into()),
         _ => Err("unavailable".into()),
     }
