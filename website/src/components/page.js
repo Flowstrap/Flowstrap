@@ -1,3 +1,4 @@
+import { aboutPage } from './about.js';
 import { seeds } from '../seeds.js';
 import { buildStructuredData, escapeAttr, serializeJsonLd } from '../seo.js';
 import { changelogPage, mobileChangelog } from './changelog.js';
@@ -44,7 +45,7 @@ function mobileLinks(t, home, page) {
   return [
     item('', t === zh ? '概览' : 'Overview'),
     `<a href="${base}#mobile-features">${t.features}</a>`,
-    item('guide', t.guide), item('changelog', t.changelog),
+    item('guide', t.guide), item('changelog', t.changelog), item('about', t.about),
     `<a href="${home}">Windows</a>`,
   ];
 }
@@ -57,10 +58,10 @@ function header(t, home, alternate, page, mobile) {
       <nav aria-label="${t.navigation}">
         <button class="tool menu-trigger" type="button" popovertarget="navigation" aria-controls="navigation" aria-label="${t.menu}">${icon('menu')}</button>
         <ul id="navigation" popover="auto">
-          ${mobile ? [...mobileLinks(t, home, page), link(mobileRepo,'GitHub'), link(afdian,t.afdian)].map(a => `<li>${a}</li>`).join('') : `
+          ${mobile ? [...mobileLinks(t, home, page), link(mobileRepo,'GitHub')].map(a => `<li>${a}</li>`).join('') : `
           <li><a href="${home}#features">${t.features}</a></li><li>${mobileNavLink(home,t,page)}</li><li><a href="${home}#faq">${t.faq}</a></li>
           <li>${changelogNavLink(home,t,page)}</li>
-          <li>${link(guide,t.guide)}</li><li>${link(repo,'GitHub')}</li><li>${link(afdian,t.afdian)}</li>`}
+          <li>${link(guide,t.guide)}</li><li>${link(repo,'GitHub')}</li><li><a href="${home}about/"${currentPage(page, 'about')}>${t.about}</a></li>`}
           <li class="mobile-download"><a href="${home}${download}/"${currentPage(page, download)}>${t.download}${icon('download')}</a></li>
         </ul>
       </nav>
@@ -76,7 +77,7 @@ function footer(t, home, page, mobile) {
     <div class="foot-row">${brand(mobile ? home + 'mobile/' : home, mobile)}<nav aria-label="${t.footer}">
       ${mobile ? `${mobileLinks(t, home, page).join('')}${link(mobileRepo+'/discussions',t.discussionsLabel)}${link(mobileRepo+'/issues',t.report)}${link(mobileRepo+'/releases',t.versions)}` : `
       ${mobileNavLink(home,t,page)}${link(guide,t.guide)}${link(discussions,t.discussionsLabel)}${link(issues,t.report)}
-      ${changelogNavLink(home,t,page)}${link(releases,t.versions)}${link(`${repo}#许可`,t.license)}`}
+      ${changelogNavLink(home,t,page)}<a href="${home}about/">${t.about}</a>${link(releases,t.versions)}${link(`${repo}#许可`,t.license)}`}
     </nav><div class="foot-social">
       <a class="social-icon" href="${authorGithub}" rel="noopener noreferrer" aria-label="${t.authorGithub} (@Yatmt)" title="${t.authorGithub} (@Yatmt)">${icon('github')}</a>
       <a class="social-icon is-sponsor" href="${afdian}" rel="noopener noreferrer" aria-label="${t.afdian} (@Yatmt)" title="${t.afdian} (@Yatmt)">${icon('afdian')}</a>
@@ -135,6 +136,7 @@ function landing(t, home) {
         <iframe src="${afdianLeaflet}" title="${t.afdianEmbedTitle}" width="640" height="200" scrolling="no" loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe>
       </div>
       <div class="actions">
+        <a class="button tonal" href="${home}about/#credits">${icon('users')}${t.credits}</a>
         <a class="button primary" href="${afdian}" rel="noopener noreferrer">${icon('afdian')}${t.sponsorLabel}${icon('external')}</a>
         <a class="button tonal" href="${authorGithub}" rel="noopener noreferrer">${icon('github')}${t.authorGithub}${icon('external')}</a>
         ${link(discussions,t.discussionsLabel,'button tonal')}
@@ -198,7 +200,10 @@ export function renderPage(language, page, origin) {
   const m = mobileCopy[language];
   const mobileContent = () => mobilePage(language, page, home + 'mobile/');
   const slug = page === 'home' ? '' : `${page}/`;
+  const about = () => aboutPage(language, mobile, t, mobile ? mobileRepo : repo);
   const { title, description, render } = {
+    about: { title: t.about + ' Flowstrap', description: t.description, render: about },
+    'mobile/about': { title: t.about + ' Flowstrap Mobile', description: t.mobileDescription, render: about },
     home: { title: t.homeTitle, description: t.description, render: () => landing(t, home) },
     mobile: { title: t.mobileTitle, description: t.mobileDescription, render: mobileContent },
     'mobile/download': { title: m.seo.downloadTitle, description: m.seo.downloadDescription, render: mobileContent },
@@ -254,6 +259,7 @@ export function renderPage(language, page, origin) {
   <link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
   ${language==='zh'?'<link rel="preload" href="/fonts/notosanssc.woff2" as="font" type="font/woff2" crossorigin>':''}
   <link rel="stylesheet" href="/src/styles/main.css">
+  ${page.endsWith('about') ? '<link rel="stylesheet" href="/src/styles/about.css">' : ''}
   ${mobile ? '<link rel="stylesheet" href="/src/styles/mobile.css">' : ''}
   ${page.endsWith('changelog') ? '<link rel="stylesheet" href="/src/styles/changelog.css">' : ''}
   <script type="module" src="/src/scripts/site.js"></script>

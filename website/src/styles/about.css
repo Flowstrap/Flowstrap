@@ -1,0 +1,51 @@
+.about { max-width:74rem; margin-block:clamp(2rem,5vw,5rem) 6rem }
+.about-intro,.thanks,.credits-bar,.about-links { display:flex; align-items:center; gap:1rem; flex-wrap:wrap }
+.about-intro { justify-content:space-between; padding-inline:clamp(0rem,3vw,3rem); margin-bottom:2.5rem; flex-wrap:nowrap }
+.about-intro .logo { width:clamp(5rem,14vw,11rem) }
+.about h1 { font-size:clamp(2.2rem,5vw,4.8rem); letter-spacing:-.045em; line-height:1.12; margin:0; text-wrap:balance }
+.about p { font-size:clamp(1rem,1.4vw,1.18rem); color:var(--dim); line-height:1.7; margin-block:1rem 1.35rem; text-wrap:pretty }
+.about-links { gap:.25rem }
+.about-links a { display:inline-flex; align-items:center; gap:.45rem; color:var(--primary); background:var(--secondary); border-radius:.55rem; padding:.75rem 1.12rem; min-height:2.875rem; font-weight:640 }
+.about-links a:first-child { border-radius:3rem .55rem .55rem 3rem }
+.about-links a:last-child { border-radius:.55rem 3rem 3rem .55rem }
+.about-links a:hover { border-radius:3rem; background:var(--primary-low) }
+.about-links .ico { width:1.1rem; height:1.1rem }
+.thanks { display:grid; grid-template-columns:1.25fr 1fr; background:var(--primary-low); border-radius:3rem 7rem 3rem 1rem; padding-inline:clamp(1.5rem,4vw,4rem) 1rem; overflow:hidden }
+.thanks > div { padding-block:clamp(2rem,4vw,3.6rem) }
+.thanks h2 { color:var(--primary); font-size:clamp(2rem,3.45vw,3.25rem); text-wrap:balance }
+.thanks p { max-width:27em; color:var(--ink) }
+.bouquet { width:100%; align-self:end }
+.credits-bar { margin:2.5rem 0 1rem; gap:.4rem 1rem }
+.credits-bar h3 { font-size:1.65rem; margin:0 }
+#support-status { color:var(--dim) }
+#supporters { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,15rem),1fr)); gap:.55rem; list-style:none }
+#supporters li { display:flex; align-items:center; gap:1rem; padding:1rem 1.25rem; background:var(--secondary); border-radius:3rem 1.25rem 1.25rem 3rem; font-size:1.08rem; font-weight:660; overflow-wrap:anywhere }
+#supporters li:nth-child(3n+2) { background:var(--lavender); --badge:var(--lavender-ink); --letter:var(--lavender) }
+#supporters li:nth-child(3n) { background:var(--primary-low); --badge:var(--ink); --letter:var(--surface) }
+#supporters m3e-shape { --m3e-shape-size:3.6rem; --m3e-shape-container-color:var(--badge,var(--primary)); width:3.6rem; height:3.6rem; position:relative; flex:none }
+#supporters m3e-shape span { position:absolute; inset:0; display:grid; place-items:center; color:var(--letter,var(--on-primary)); font-size:1.35rem }
+#more-support { margin:1.5rem auto; display:flex }
+@media(max-width:760px) {
+  .about-intro { padding:0; display:block; position:relative; margin-bottom:1.65rem }
+  .about h1 { padding-right:4rem }
+  .about-intro .logo { position:absolute; right:0; top:0; width:3.4rem }
+  .about-links a { font-size:.875rem; padding-inline:.75rem }
+  .thanks { display:flex; flex-direction:column; align-items:start; padding:1.6rem 1.35rem 0; border-radius:2rem 3.5rem 2rem .8rem; gap:0 }
+  .thanks > div { padding:0 }
+  .thanks .button { font-size:1rem; padding:.75rem 1.2rem; min-height:3rem }
+  .bouquet { width:min(76%,16rem); margin-top:1rem; pointer-events:none }
+  .credits-bar { margin-top:1.75rem }
+}
+@media(max-width:420px) {
+  .about-links a { flex:auto; justify-content:center; padding-inline:.5rem; font-size:.82rem; gap:.23rem }
+  .about-links .ico { display:none }
+  .thanks h2 { font-size:1.75rem }
+}
+@media(prefers-reduced-motion:no-preference) {
+  .blossom { animation:bloom .65s var(--spring) var(--delay) backwards }
+  #supporters li { animation:arrive .42s var(--effects) var(--delay) backwards }
+  #supporters m3e-shape,.about-links a { transition:rotate .36s var(--spring),border-radius .28s var(--spring) }
+  #supporters li:hover m3e-shape { rotate:-9deg }
+  @keyframes bloom { from { transform:scale(.15) rotate(-28deg) } }
+  @keyframes arrive { from { opacity:0; transform:translateY(.65rem) } }
+}

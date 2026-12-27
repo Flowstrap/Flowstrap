@@ -16,6 +16,8 @@ export const INDEXNOW_ENDPOINT = 'https://api.indexnow.org/indexnow';
 export const SITE_PAGES = [
   { page: 'home', slug: '', area: 'home' },
   { page: 'download', slug: 'download/', area: 'desktop' },
+  { page: 'about', slug: 'about/', area: 'desktop' },
+  { page: 'mobile/about', slug: 'mobile/about/', area: 'mobile' },
   { page: 'changelog', slug: 'changelog/', area: 'desktop' },
   { page: 'mobile', slug: 'mobile/', area: 'mobile' },
   { page: 'mobile/download', slug: 'mobile/download/', area: 'mobile' },
@@ -165,13 +167,17 @@ function makeBreadcrumbs(language, page, origin, t) {
   if (page === 'home' || !origin) return null;
   const home = hrefs[language];
   const items = [{ name: 'Flowstrap', item: `${origin}${home}` }];
-  if (page === 'download') {
+  if (page === 'about') {
+    items.push({ name: t.about, item: origin + home + 'about/' });
+  } else if (page === 'download') {
     items.push({ name: t.download, item: `${origin}${home}download/` });
   } else if (page === 'changelog') {
     items.push({ name: t.changelog, item: `${origin}${home}changelog/` });
   } else if (page.startsWith('mobile')) {
     items.push({ name: 'Flowstrap Mobile', item: `${origin}${home}mobile/` });
-    if (page === 'mobile/download') {
+    if (page === 'mobile/about') {
+      items.push({ name: t.about, item: origin + home + 'mobile/about/' });
+    } else if (page === 'mobile/download') {
       items.push({ name: t.download, item: `${origin}${home}mobile/download/` });
     } else if (page === 'mobile/guide') {
       items.push({ name: t.guide, item: `${origin}${home}mobile/guide/` });

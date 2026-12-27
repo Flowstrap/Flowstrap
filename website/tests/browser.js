@@ -12,8 +12,8 @@ await mkdir(output,{recursive:true});
 let browser;
 const errors = [];
 const changelogPaths = ['/changelog/', '/en/changelog/'];
-const mobilePaths = ['/mobile/', '/en/mobile/'].flatMap(base => ['', 'guide/', 'download/', 'changelog/'].map(part => base+part));
-const paths = ['/','/en/',...mobilePaths,'/download/','/en/download/',...changelogPaths];
+const mobilePaths = ['/mobile/', '/en/mobile/'].flatMap(base => ['', 'about/', 'guide/', 'download/', 'changelog/'].map(part => base+part));
+const paths = ['/','/en/','/about/','/en/about/',...mobilePaths,'/download/','/en/download/',...changelogPaths];
 const entryId = ({version,run}) => run ? `daily-${version.split('#').at(-1)}` : `v${version}`;
 const fixtures = {
   unpublished: {status:'unpublished'},
@@ -57,6 +57,7 @@ async function create(width, height, colorScheme='light', reducedMotion='reduce'
   page.setDefaultTimeout(5500);
   page.on('pageerror',e=>errors.push(e.message));
   page.on('console',msg=>{if(msg.type()==='error' && !msg.text().includes('502'))errors.push(msg.text())});
+  await page.route('**/api/supporters',route=>route.fulfill({json:{status:'ready',names:['小满','Rain','长昵称'.repeat(12),'小满','Ariel']}}));
   await page.route('**/api/release',route=>{
     const response=fixtures[state];
     if(state==='error')state='ready';
@@ -196,6 +197,11 @@ try {
       assert.equal(await page.locator('html').getAttribute('lang'),path.startsWith('/en/')?'en':'zh-CN');
       assert.equal(await page.locator('h1').count(),1);
       assert.equal(await page.locator('footer .is-sponsor .afdian-icon').count(),1);
+      if(path.endsWith('/about/')) {
+        await page.waitForSelector('#supporters li');
+        assert.equal(await page.locator('#supporters li').count(),5);
+        assert.equal(await page.locator('#supporters li bdi').first().innerText(),'小满');
+      }
       if(changelogPaths.includes(path)) await checkChangelog(page,path,mode);
       if(mobilePaths.includes(path)) {
         assert.equal(await page.locator(`#navigation a[href="${path}"]`).getAttribute('aria-current'),'page');

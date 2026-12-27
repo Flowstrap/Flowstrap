@@ -1,5 +1,6 @@
 export const en = {
   lang: 'en', locale: 'en_US', other: '简体中文', short: '中文',
+  about: 'About', credits: 'View acknowledgments',
   homeTitle: 'Flowstrap — Windows Roblox Launcher | Themes, Mods & Replays',
   downloadTitle: 'Download Flowstrap for Windows x64 | Flowstrap',
   mobileTitle: 'Flowstrap Mobile — Android Roblox Launcher | Global/VNG, Mods & HUD',

@@ -259,3 +259,5 @@ motion.addEventListener('change',()=>{
 });
 if ($('#mobile-release-panel')) checkMobileRelease();
 else if (!document.body.dataset.page.startsWith('mobile')) checkRelease();
+
+if ($('#supporters')) import('./supporters.js');

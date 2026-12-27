@@ -366,6 +366,7 @@ export function mobilePage(language, page, home) {
         <iframe src="${afdianLeaflet}" title="${m.afdianEmbedTitle}" width="640" height="200" scrolling="no" loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe>
       </div>
       <div class="actions">
+        <a class="button tonal" href="${home}about/#credits">${icon('users')}${t.credits}</a>
         <a class="button primary" href="${afdian}" rel="noopener noreferrer">${icon('afdian')}${m.sponsorLabel}${icon('external')}</a>
         <a class="button tonal" href="${authorGithub}" rel="noopener noreferrer">${icon('github')}${m.authorGithub}${icon('external')}</a>
         ${extLink(mobileDiscussions, m.discussionsLabel, 'button tonal')}

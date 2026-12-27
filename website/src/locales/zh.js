@@ -1,5 +1,6 @@
 export const zh = {
   lang: 'zh-CN', locale: 'zh_CN', other: 'English', short: 'EN',
+  about: '关于', credits: '查看鸣谢名单',
   homeTitle: 'Flowstrap — Windows 版 Roblox 启动器 | 外观、Mods 与即时回放',
   downloadTitle: '下载 Windows 版安装包 | Flowstrap',
   mobileTitle: 'Flowstrap Mobile — Android 版 Roblox 启动器 | 双服切换、Mods 与悬浮窗',

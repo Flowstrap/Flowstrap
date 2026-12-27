@@ -28,7 +28,7 @@ test('buildRobotsTxt disallows API routes and includes sitemap when origin is se
   assert.doesNotMatch(local, /Sitemap:/);
 });
 
-test('buildSitemapXml outputs all 14 bilingual URLs with bidirectional hreflang and lastmod', () => {
+test('buildSitemapXml outputs all 18 bilingual URLs with bidirectional hreflang and lastmod', () => {
   const xml = buildSitemapXml(origin);
   assert.match(xml, /^<\?xml version="1\.0" encoding="UTF-8"\?>/);
   assert.match(xml, /xmlns:xhtml="http:\/\/www\.w3\.org\/1999\/xhtml"/);
@@ -52,7 +52,7 @@ test('buildSitemapXml outputs all 14 bilingual URLs with bidirectional hreflang 
   assert.equal(buildSitemapXml(''), '');
 });
 
-test('IndexNow verification file and payload match all 14 site URLs', () => {
+test('IndexNow verification file and payload match all 18 site URLs', () => {
   const keyFile = readFileSync(new URL(`../public/${INDEXNOW_KEY}.txt`, import.meta.url), 'utf8');
   assert.equal(keyFile, INDEXNOW_KEY);
 

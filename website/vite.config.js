@@ -39,7 +39,7 @@ export default defineConfig(({ mode }) => {
       transformIndexHtml: {
         order: 'pre',
         handler(html) {
-          const entry = html.match(/<!-- page:(zh|en):(home|mobile(?:\/(?:guide|download|changelog))?|download|changelog) -->/);
+          const entry = html.match(/<!-- page:(zh|en):(home|about|mobile(?:\/(?:about|guide|download|changelog))?|download|changelog) -->/);
           return entry ? renderPage(entry[1], entry[2], origin) : html;
         },
       },
@@ -54,6 +54,7 @@ export default defineConfig(({ mode }) => {
       target: 'es2022',
       rollupOptions: {
         input: [
+          'about/index.html', 'en/about/index.html', 'mobile/about/index.html', 'en/mobile/about/index.html',
           'en/mobile/changelog/index.html',
           'en/mobile/download/index.html',
           'en/mobile/guide/index.html',
