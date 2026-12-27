@@ -30,6 +30,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     fastflags: 'FastFlags',
     mods: 'Mods',
     appearance: '外观',
+    about: '关于',
+    credits: '鸣谢',
     deployment: '渠道与缓存'
   };
 
@@ -671,6 +673,30 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     updateMonetHexes();
   }
 
+  async function loadCredits() {
+    const status = document.getElementById('creditsStatus');
+    const names = document.getElementById('creditsNames');
+    const refresh = document.getElementById('refreshCredits');
+    if (refresh.disabled) return;
+    refresh.disabled = true;
+    status.textContent = '正在获取名单…';
+    try {
+      const result = isTauri ? await invoke('list_supporters') : [];
+      names.replaceChildren(...result.map(name => {
+        const item = document.createElement('li');
+        item.textContent = name;
+        item.dir = 'auto';
+        return item;
+      }));
+      status.textContent = result.length ? '' : '目前还没有公开署名。';
+    } catch (error) {
+      if (error === 'unconfigured') names.replaceChildren();
+      status.textContent = error === 'unconfigured' ? '鸣谢名单尚未开放。' : '暂时无法获取名单，请稍后重试。';
+    } finally {
+      refresh.disabled = false;
+    }
+  }
+
   function switchPage(pageId) {
     if (!PAGE_TITLES[pageId]) return;
     if (pageId !== state.activePage) document.querySelector('.scroll-area').scrollTop = 0;
@@ -680,11 +706,12 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     document.getElementById('topBarTitle').textContent = PAGE_TITLES[pageId];
     document.querySelectorAll('.page-view').forEach(v => v.classList.toggle('active', v.id === 'page-' + pageId));
     document.querySelectorAll('#desktopNav .rail-item, #mobileNav .mobile-btn').forEach(b => {
-      const active = b.dataset.page === pageId;
+      const active = b.dataset.page === (pageId === 'credits' ? 'about' : pageId);
       b.classList.toggle('active', active);
       if (active) b.setAttribute('aria-current', 'page');
       else b.removeAttribute('aria-current');
     });
+    if (pageId === 'credits') void loadCredits();
     if (pageId === 'deployment' && state.desktopReady) void storage.refresh();
   }
 
@@ -1002,7 +1029,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
       const clientLabel = clientStatus.studioRunning ? 'Studio 运行中' : clientStatus.playerRunning ? 'Player 运行中' : '';
       const status = activityLabel || clientLabel || (updatingPlayer ? '更新中' : launching ? '启动中' : isTauri ? (state.desktopReady ? '就绪' : '正在连接') : '网页预览');
       const pill = document.getElementById('topChannelText');
-      pill.textContent = `${state.deployment.channel} · ${status}`;
+      pill.textContent = `${state.deployment.channel}（${status}）`;
       pill.title = pill.textContent;
       document.getElementById('heroTitle').textContent = updatingPlayer ? '正在更新 Player' : launching ? '正在启动' : activityLabel ? '正在游玩' : clientStatus.studioRunning ? 'Roblox Studio 运行中' : clientStatus.playerRunning ? 'Roblox 正在运行' : state.desktopReady ? 'Flowstrap 已就绪' : 'Flowstrap';
     }
@@ -1741,8 +1768,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     const channel = detectChannelFromVersion(installedVersion);
     const channelLabel = channel[0].toUpperCase() + channel.slice(1);
     document.getElementById('installedChannel').textContent = availableUpdate
-      ? `启动器更新 · ${channelLabel}`
-      : `当前版本 · ${channelLabel}`;
+      ? `启动器更新（${channelLabel}）`
+      : `当前版本（${channelLabel}）`;
     appPill.textContent = availableUpdate
       ? `v${installedVersion} → v${availableUpdate.toVersion}`
       : `v${installedVersion}`;
@@ -1945,7 +1972,10 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     document.getElementById('menuDemoLaunch').addEventListener('click', runDemoLaunchPreview);
     document.getElementById('previewSplashBtn').addEventListener('click', runDemoLaunchPreview);
     document.getElementById('checkUpdatePageBtn').addEventListener('click', () => void runOperation('checkUpdate', state.deployment.channel));
-    document.getElementById('openAppUpdateBtn').addEventListener('click', () => switchPage('deployment'));
+    document.getElementById('openAppUpdateBtn').addEventListener('click', () => switchPage('about'));
+    document.getElementById('openCredits').addEventListener('click', () => switchPage('credits'));
+    document.getElementById('backToAbout').addEventListener('click', () => switchPage('about'));
+    document.getElementById('refreshCredits').addEventListener('click', loadCredits);
     appCheck.addEventListener('click', () => void checkAppUpdate(false));
     appRestart.addEventListener('click', () => void installAppUpdate());
 

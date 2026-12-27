@@ -61,6 +61,7 @@ try {
           if (args.event === 'flowstrap:app-update-progress') window.updateProgress = args.handler;
           return 1;
         }
+        if (cmd === 'list_supporters') return window.testNames || [];
         if (cmd === 'load_backend_state') return { config: { appUpdateChannel: channel } };
         if (cmd === 'plugin:window|is_maximized') return false;
         if (cmd === 'rb_linker_get_config') return { config: {} };
@@ -95,7 +96,15 @@ try {
   });
   await launcher.goto(origin);
   await launcher.waitForFunction(() => Boolean(window.finishOldCheck));
-  await launcher.locator('#desktopNav [data-page="deployment"]').click();
+  await launcher.locator('#desktopNav [data-page="about"]').click();
+  await launcher.locator('#openCredits').click();
+  await launcher.getByText('目前还没有公开署名。').waitFor();
+  await launcher.evaluate(() => { window.testNames = ['小明','<img src=x>']; });
+  await launcher.locator('#refreshCredits').click();
+  await launcher.locator('#creditsNames li').first().waitFor();
+  assert.deepEqual(await launcher.locator('#creditsNames li').allTextContents(), ['小明','<img src=x>']);
+  assert.equal(await launcher.locator('#creditsNames img').count(), 0);
+  await launcher.locator('#backToAbout').click();
   const channelButton = value => launcher.locator(`#appUpdateChannel m3e-button[value="${value}"]`);
   const banner = launcher.locator('#currentVersionBanner svg');
   const updateBanner = launcher.locator('#currentVersionBanner svg[data-mode="update"]');

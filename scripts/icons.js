@@ -1,5 +1,6 @@
 window.FlowstrapIcons = (function () {
   const PATHS = {
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.1"/>',
     play: '<polygon points="6 3 20 12 6 21 6 3" fill="currentColor" stroke="none"/>',
     chevronDown: '<path d="m6 9 6 6 6-6"/>',
     chevronUp: '<path d="m6 15 6-6 6 6"/>',

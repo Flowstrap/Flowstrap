@@ -1,3 +1,4 @@
+import supporters from './api/supporters.js';
 import { defineConfig, loadEnv } from 'vite';
 import release from './api/release.js';
 import mobileRelease from './api/mobile-release.js';
@@ -8,6 +9,7 @@ function localMiddleware(origin) {
   return server => {
     server.middlewares.use((req, res, next) => {
       const pathname = req.url.split('?')[0];
+      if (pathname === '/api/supporters') return supporters(req, res);
       if (pathname === '/api/release') return release(req, res);
       if (pathname === '/api/mobile-release') return mobileRelease(req, res);
       const fallbackOrigin = req.headers.host ? `http://${req.headers.host}` : '';

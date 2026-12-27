@@ -1205,7 +1205,18 @@ img.account-avatar {
   gap: 8px;
   align-items: center;
 }
-#page-deployment [hidden] { display: none; }
+#page-about .about-card { border-radius: var(--shape-xl); margin-bottom: 24px; }
+.about-card .ap-logo { width: 48px; height: 48px; flex: none; }
+#creditsNames {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 8px; list-style: none; padding: 0;
+}
+#creditsNames li {
+  padding: 16px 20px; overflow-wrap: anywhere; font-weight: 600;
+  background: var(--sys-secondary-container); color: var(--sys-on-secondary-container);
+  border-radius: var(--shape-lg);
+}
+#page-about [hidden], #page-deployment [hidden] { display: none; }
 #appUpdateProgress {
   margin-block-start: 12px;
   animation: pageSlide 0.28s var(--m3e-spring-spatial);

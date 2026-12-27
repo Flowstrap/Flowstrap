@@ -613,6 +613,27 @@ fn set_app_update_channel(app: AppHandle, channel: app_update::Channel) -> Resul
 }
 
 #[tauri::command]
+async fn list_supporters() -> Result<Vec<String>, String> {
+    #[derive(serde::Deserialize)]
+    struct Supporters {
+        status: String,
+        names: Vec<String>,
+    }
+    let result = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(12))
+        .build().map_err(|e| e.to_string())?
+        .get("https://flowstrap.app/api/supporters")
+        .send().await.and_then(|r| r.error_for_status()).map_err(|e| e.to_string())?
+        .json::<Supporters>().await.map_err(|e| e.to_string())?;
+    match result.status.as_str() {
+        "ready" => Ok(result.names),
+        "unconfigured" => Err("unconfigured".into()),
+        _ => Err("unavailable".into()),
+    }
+}
+
+#[tauri::command]
 async fn check_app_update(app: AppHandle, request_id: u32) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<RuntimeState>();
@@ -807,6 +828,7 @@ pub fn run() {
             game_fonts::read_game_font,
             launch_window::set_launch_region,
             set_app_update_channel,
+            list_supporters,
             check_app_update,
             restart_for_update,
             load_backend_state,
