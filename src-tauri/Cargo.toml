@@ -1,6 +1,6 @@
 [package]
 name = "flowstrap"
-version = "0.1.9-alpha"
+version = "0.1.10-alpha"
 description = "Flowstrap Roblox bootstrapper"
 authors = ["Flowstrap contributors"]
 license = "GPL-3.0-only"
