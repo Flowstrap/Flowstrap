@@ -198,8 +198,10 @@ footer nav { gap:.65rem 1.75rem }
 footer nav a { min-height:2.8rem; font-weight:535; color:var(--dim); gap:.13em; font-size:.93rem }
 footer nav .ico { width:1em; height:1em }
 .foot-social { display:inline-flex; align-items:center; gap:.22rem; flex:none }
-.social-icon { display:inline-flex; align-items:center; justify-content:center; width:2.75rem; height:2.75rem; background:var(--secondary); color:var(--ink); border-radius:999px .6rem .6rem 999px; flex:none }
-.social-icon.is-sponsor { background:var(--primary-low); color:var(--primary); border-radius:.6rem 999px 999px .6rem }
+.social-icon { display:inline-flex; align-items:center; justify-content:center; width:2.75rem; height:2.75rem; background:var(--secondary); color:var(--ink); border-radius:.6rem; flex:none }
+.social-icon:first-child { border-radius:999px .6rem .6rem 999px }
+.social-icon:last-child { border-radius:.6rem 999px 999px .6rem }
+.social-icon.is-sponsor { background:var(--primary-low); color:var(--primary) }
 .social-icon .ico { width:1.22rem; height:1.22rem }
 .social-icon:hover { background:var(--secondary-hover); border-radius:999px; transform:translateY(-2px) }
 .social-icon.is-sponsor:hover { background:var(--primary); color:var(--on-primary) }

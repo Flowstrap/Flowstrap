@@ -43,9 +43,17 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
   };
 
   const APP_CHANNELS = {
-    daily: { hint: '跟随主分支每次通过检查的 GitHub Actions 构建。', empty: '暂无可用的 Daily 构建。' },
-    alpha: { hint: '接收 Alpha 预发布版。', empty: '暂未发布 Alpha 版。' },
-    stable: { hint: '只接收正式版。', empty: '暂未发布正式版，保留当前版本。' }
+    daily: { hint: '每日构建版，第一时间体验最新改动，可能不太稳定。', empty: '暂无可用的 Daily 构建。' },
+    alpha: { hint: '公开测试版，提前体验新功能，适合日常尝鲜。', empty: '暂未发布 Alpha 版。' },
+    stable: { hint: '正式稳定版，经过完整验证，日常使用最省心。', empty: '暂未发布正式版，保留当前版本。' }
+  };
+
+  const OFFICIAL_LINKS = {
+    website: 'https://flowstrap.app',
+    github: 'https://github.com/Flowstrap/Flowstrap',
+    afdian: 'https://afdian.com/a/Yatmt',
+    qq_group: 'https://qm.qq.com/q/bBTqDm2XL2',
+    license: 'https://github.com/Flowstrap/Flowstrap/blob/main/LICENSE'
   };
 
   const FALLBACK_ALLOWED_FLAGS = [
@@ -673,6 +681,20 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     updateMonetHexes();
   }
 
+  async function openOfficialLink(key) {
+    const url = OFFICIAL_LINKS[key];
+    if (!url) return;
+    if (isTauri) {
+      try {
+        await invoke('open_official_link', { key });
+      } catch (error) {
+        showSnackbar(`打开链接失败：${error}`, 'alert');
+      }
+      return;
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+
   async function loadCredits() {
     const status = document.getElementById('creditsStatus');
     const names = document.getElementById('creditsNames');
@@ -680,15 +702,24 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     if (refresh.disabled) return;
     refresh.disabled = true;
     status.textContent = '正在获取名单…';
+    const shapes = ['7-sided-cookie', '4-leaf-clover', '8-leaf-clover'];
     try {
       const result = isTauri ? await invoke('list_supporters') : [];
-      names.replaceChildren(...result.map(name => {
+      names.replaceChildren(...result.map((name, index) => {
         const item = document.createElement('li');
-        item.textContent = name;
-        item.dir = 'auto';
+        const avatar = document.createElement('m3e-shape');
+        avatar.className = 'credits-avatar';
+        avatar.setAttribute('name', shapes[index % shapes.length]);
+        avatar.setAttribute('aria-hidden', 'true');
+        const trimmed = String(name).trim();
+        avatar.dataset.initial = Array.from(trimmed)[0] || 'F';
+        const label = document.createElement('span');
+        label.textContent = name;
+        label.dir = 'auto';
+        item.append(avatar, label);
         return item;
       }));
-      status.textContent = result.length ? '' : '目前还没有公开署名。';
+      status.textContent = result.length ? `共 ${result.length} 位公开署名的支持者，感谢一路同行。` : '目前还没有公开署名。';
     } catch (error) {
       if (error === 'unconfigured') names.replaceChildren();
       status.textContent = error === 'unconfigured' ? '鸣谢名单尚未开放。' : '暂时无法获取名单，请稍后重试。';
@@ -1815,9 +1846,6 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
   function renderAppChannel() {
     selectAppChannel(state.appUpdateChannel);
     document.getElementById('appChannelHint').textContent = APP_CHANNELS[state.appUpdateChannel].hint;
-    document.getElementById('appUpdateSource').textContent = state.appUpdateChannel === 'daily'
-      ? '通过 nightly.link 或 GH Proxy 下载，失败自动换线。按 GitHub 公布的 SHA-256 校验。'
-      : '自动选择 GitHub 或 GH Proxy 下载，校验 SHA-256。';
   }
 
   function refreshAppChannel() {
@@ -1976,6 +2004,12 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     document.getElementById('openCredits').addEventListener('click', () => switchPage('credits'));
     document.getElementById('backToAbout').addEventListener('click', () => switchPage('about'));
     document.getElementById('refreshCredits').addEventListener('click', loadCredits);
+    document.querySelectorAll('[data-official-link]').forEach(el => {
+      el.addEventListener('click', event => {
+        if (isTauri || el.tagName !== 'A') event.preventDefault();
+        void openOfficialLink(el.dataset.officialLink);
+      });
+    });
     appCheck.addEventListener('click', () => void checkAppUpdate(false));
     appRestart.addEventListener('click', () => void installAppUpdate());
 

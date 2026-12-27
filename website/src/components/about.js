@@ -17,6 +17,8 @@ function bouquet() {
   </svg>`;
 }
 
+const qqGroup = 'https://qm.qq.com/q/bBTqDm2XL2';
+
 export function aboutPage(language, mobile, t, repo) {
   const zh = language === 'zh';
   const product = mobile ? 'Flowstrap Mobile' : 'Flowstrap';
@@ -25,11 +27,12 @@ export function aboutPage(language, mobile, t, repo) {
     <section class="about-intro">
       <div>
         <h1 id="content" tabindex="-1">${t.about} ${product}</h1>
-        <p>${zh ? `${product} 是 Yatmt 为 ${platform} 开发的开源 Roblox 启动器。` : `${product} is an open-source Roblox launcher for ${platform}, created by Yatmt.`}</p>
+        <p>${zh ? `${product} 是由 Flowstrap 社区为 ${platform} 开发的开源 Roblox 启动器。` : `${product} is an open-source Roblox launcher for ${platform}, developed by the Flowstrap Community.`}</p>
         <div class="about-links">
-          <a href="${repo}">${icon('github')}${zh?'查看源码':'Source code'}</a>
-          <a href="${repo}/discussions">${icon('users')}${t.discussionsLabel}</a>
-          <a href="${repo}/issues">${t.report}${icon('external')}</a>
+          <a href="${repo}" rel="noopener noreferrer">${icon('github')}${zh?'查看源码':'Source code'}</a>
+          <a href="${qqGroup}" rel="noopener noreferrer">${icon('qq')}${t.qqGroup}</a>
+          <a href="${repo}/discussions" rel="noopener noreferrer">${icon('users')}${t.discussionsLabel}</a>
+          <a href="${repo}/issues" rel="noopener noreferrer">${t.report}${icon('external')}</a>
         </div>
       </div>
       ${logo()}

@@ -44,9 +44,10 @@ export const zh = {
     ['遇到问题该怎么办？', '可以先查阅{guide}。如果问题依旧，请前往 {issues}，附上系统版本、Flowstrap 版本和复现步骤。请先移除账号信息、凭据和其他隐私数据。'],
   ],
   downloadLink: '下载页', report: '反馈问题', discussionsLabel: '讨论区', prLabel: '提交 PR', versions: 'GitHub Releases', license: '许可说明',
-  afdian: '爱发电', sponsorLabel: '爱发电支持', authorGithub: '开发者 GitHub', afdianEmbedTitle: 'Yatmt 的爱发电主页',
+  afdian: '爱发电', sponsorLabel: '爱发电支持', authorGithub: 'Flowstrap GitHub', afdianEmbedTitle: 'Flowstrap 爱发电主页',
+  qqGroup: '官方 QQ 群', qqGroupLabel: '加入 QQ 群', communityName: 'Flowstrap 社区',
   projectNoteTitle: '关于这个项目',
-  projectNoteBody: 'Flowstrap 纯属开发者个人审美的产物，初衷只是想做一款 Material 3 Expressive 风格的 Roblox 启动器。项目不保证稳定或定期更新，大多数功能也可能长期处于实验性状态。如果有想要的新功能，欢迎去 {discussions} 交流（我会定期查看并收录），也可以直接提交 {issues} 或发起 {pulls}。如果 Flowstrap 对你有帮助，欢迎到 {afdian} 支持开发者，或在 {author} 关注我的其他项目。',
+  projectNoteBody: 'Flowstrap 由 Flowstrap 社区开发和维护，初衷是打造一款 Material 3 Expressive 风格的开源 Roblox 启动器。项目随缘更新，不保证稳定，大多数功能也可能长期处于实验性状态。如果有想要的新功能，欢迎到 {qq} 或 {discussions} 聊聊，也可以直接提交 {issues} 或发起 {pulls}。如果 Flowstrap 对你有帮助，欢迎到 {afdian} 支持项目，或在 {author} 关注更多动态。',
   disclaimer: 'Flowstrap 是独立的第三方项目，与 Roblox Corporation 无隶属关系。',
   downloads: {
     title: '下载 Flowstrap', subtitle: '需要 64 位 Windows 10 或 Windows 11。', installerAlt: 'Flowstrap 安装向导的开始页面',

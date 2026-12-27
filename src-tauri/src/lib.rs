@@ -590,6 +590,47 @@ fn open_mods_folder(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn open_official_link(key: String) -> Result<(), String> {
+    let url = match key.as_str() {
+        "website" => "https://flowstrap.app",
+        "github" => "https://github.com/Flowstrap/Flowstrap",
+        "afdian" => "https://afdian.com/a/Yatmt",
+        "qq_group" => "https://qm.qq.com/q/bBTqDm2XL2",
+        "license" => "https://github.com/Flowstrap/Flowstrap/blob/main/LICENSE",
+        _ => return Err("不支持的外部链接".to_string()),
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let op: Vec<u16> = std::ffi::OsStr::new("open").encode_wide().chain(Some(0)).collect();
+        let target: Vec<u16> = std::ffi::OsStr::new(url).encode_wide().chain(Some(0)).collect();
+        let res = unsafe {
+            ShellExecuteW(
+                None,
+                PCWSTR(op.as_ptr()),
+                PCWSTR(target.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if (res.0 as isize) <= 32 {
+            return Err("系统未能打开外部链接".to_string());
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = url;
+        Err("当前平台不支持打开外部链接".to_string())
+    }
+}
+
+#[tauri::command]
 fn validate_fast_flags(app: AppHandle, mode: String, flags: Value) -> Result<FlagValidation, String> {
     if !matches!(mode.as_str(), "player" | "studio") {
         return Err("校验模式必须是 player 或 studio".to_string());
@@ -863,6 +904,7 @@ pub fn run() {
             scan_mods,
             import_mod,
             open_mods_folder,
+            open_official_link,
             validate_fast_flags
         ]
     );

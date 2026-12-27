@@ -53,6 +53,7 @@ try {
   await launcher.addInitScript(() => {
     let channel = 'alpha';
     window.channelWrites = [];
+    window.openedLinks = [];
     window.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
       transformCallback: callback => callback,
@@ -62,6 +63,7 @@ try {
           return 1;
         }
         if (cmd === 'list_supporters') return window.testNames || [];
+        if (cmd === 'open_official_link') { window.openedLinks.push(args.key); return; }
         if (cmd === 'load_backend_state') return { config: { appUpdateChannel: channel } };
         if (cmd === 'plugin:window|is_maximized') return false;
         if (cmd === 'rb_linker_get_config') return { config: {} };
@@ -97,6 +99,8 @@ try {
   await launcher.goto(origin);
   await launcher.waitForFunction(() => Boolean(window.finishOldCheck));
   await launcher.locator('#desktopNav [data-page="about"]').click();
+  await launcher.locator('.about-link-anchor[data-official-link="qq_group"]').click();
+  assert.deepEqual(await launcher.evaluate(() => window.openedLinks), ['qq_group']);
   await launcher.locator('#openCredits').click();
   await launcher.getByText('目前还没有公开署名。').waitFor();
   await launcher.evaluate(() => { window.testNames = ['小明','<img src=x>']; });
@@ -145,7 +149,7 @@ try {
   await launcher.evaluate(() => window.finishDownload());
   await launcher.locator('#installAppUpdateBtn').waitFor();
   assert.equal(await launcher.locator('#appUpdateSettings').getAttribute('data-update-state'), 'ready');
-  assert.match(await launcher.locator('#appChannelHint').innerText(), /GitHub Actions/);
+  assert.match(await launcher.locator('#appChannelHint').innerText(), /每日构建/);
   const swatches = () => launcher.locator('#appUpdateSettings svg').evaluateAll(svgs =>
     svgs.map(svg => svg.querySelector('rect').getAttribute('fill')));
   const dark = await swatches();

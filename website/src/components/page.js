@@ -10,7 +10,8 @@ import { en } from '../locales/en.js';
 import { mobileCopy } from '../locales/mobile.js';
 
 const repo = 'https://github.com/Flowstrap/Flowstrap';
-const authorGithub = 'https://github.com/Yatmt';
+const communityGithub = 'https://github.com/Flowstrap';
+const qqGroup = 'https://qm.qq.com/q/bBTqDm2XL2';
 const afdian = 'https://afdian.com/a/Yatmt';
 const afdianLeaflet = 'https://afdian.com/leaflet?slug=Yatmt';
 const releases = `${repo}/releases`;
@@ -33,7 +34,9 @@ function inline(text, t, home) {
     overlay: keys('Alt','F'), save: keys('Alt','Shift','S'), fallback: keys('Alt','Shift','F'),
     guide: `<a href="${guide}" rel="noopener noreferrer">${t.guide}</a>`, issues: `<a href="${issues}" rel="noopener noreferrer">GitHub Issues</a>`,
     discussions: `<a href="${discussions}" rel="noopener noreferrer">GitHub Discussions</a>`, pulls: `<a href="${pulls}" rel="noopener noreferrer">Pull Request</a>`,
-    afdian: `<a href="${afdian}" rel="noopener noreferrer">${t.afdian}</a>`, author: `<a href="${authorGithub}" rel="noopener noreferrer">GitHub (@Yatmt)</a>`,
+    afdian: `<a href="${afdian}" rel="noopener noreferrer">${t.afdian}</a>`,
+    author: `<a href="${communityGithub}" rel="noopener noreferrer">GitHub (@Flowstrap)</a>`,
+    qq: `<a href="${qqGroup}" rel="noopener noreferrer">${t.qqGroup}</a>`,
     download: `<a href="${home}download/">${t.downloadLink}</a>`,
   };
   return text.replace(/\{(\w+)\}/g, (_, key) => values[key]);
@@ -79,10 +82,11 @@ function footer(t, home, page, mobile) {
       ${mobileNavLink(home,t,page)}${link(guide,t.guide)}${link(discussions,t.discussionsLabel)}${link(issues,t.report)}
       ${changelogNavLink(home,t,page)}<a href="${home}about/">${t.about}</a>${link(releases,t.versions)}${link(`${repo}#许可`,t.license)}`}
     </nav><div class="foot-social">
-      <a class="social-icon" href="${authorGithub}" rel="noopener noreferrer" aria-label="${t.authorGithub} (@Yatmt)" title="${t.authorGithub} (@Yatmt)">${icon('github')}</a>
-      <a class="social-icon is-sponsor" href="${afdian}" rel="noopener noreferrer" aria-label="${t.afdian} (@Yatmt)" title="${t.afdian} (@Yatmt)">${icon('afdian')}</a>
+      <a class="social-icon" href="${communityGithub}" rel="noopener noreferrer" aria-label="${t.authorGithub}" title="${t.authorGithub}">${icon('github')}</a>
+      <a class="social-icon" href="${qqGroup}" rel="noopener noreferrer" aria-label="${t.qqGroup}" title="${t.qqGroup}">${icon('qq')}</a>
+      <a class="social-icon is-sponsor" href="${afdian}" rel="noopener noreferrer" aria-label="${t.afdian}" title="${t.afdian}">${icon('afdian')}</a>
     </div></div>
-    <div class="smallprint"><span>© ${new Date().getUTCFullYear()} Flowstrap by <a href="${authorGithub}" rel="noopener noreferrer">Yatmt</a></span><span>${t.disclaimer}</span></div>
+    <div class="smallprint"><span>© ${new Date().getUTCFullYear()} <a href="${communityGithub}" rel="noopener noreferrer">${t.communityName}</a></span><span>${t.disclaimer}</span></div>
   </div></footer>`;
 }
 
@@ -138,7 +142,8 @@ function landing(t, home) {
       <div class="actions">
         <a class="button tonal" href="${home}about/#credits">${icon('users')}${t.credits}</a>
         <a class="button primary" href="${afdian}" rel="noopener noreferrer">${icon('afdian')}${t.sponsorLabel}${icon('external')}</a>
-        <a class="button tonal" href="${authorGithub}" rel="noopener noreferrer">${icon('github')}${t.authorGithub}${icon('external')}</a>
+        <a class="button tonal" href="${qqGroup}" rel="noopener noreferrer">${icon('qq')}${t.qqGroupLabel}${icon('external')}</a>
+        <a class="button tonal" href="${communityGithub}" rel="noopener noreferrer">${icon('github')}${t.authorGithub}${icon('external')}</a>
         ${link(discussions,t.discussionsLabel,'button tonal')}
         ${link(issues,t.report,'button tonal')}
         ${link(pulls,t.prLabel,'button tonal')}
@@ -238,7 +243,7 @@ export function renderPage(language, page, origin) {
   <title>${escapeAttr(title)}</title>
   <meta name="description" content="${escapeAttr(description)}">
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
-  <meta name="author" content="Yatmt">
+  <meta name="author" content="Flowstrap Community">
   <meta name="application-name" content="${mobile ? 'Flowstrap Mobile' : 'Flowstrap'}">
   ${origin?`<link rel="canonical" href="${url}"><meta property="og:url" content="${url}">`:''}
   <link vite-ignore rel="alternate" hreflang="zh-CN" href="${origin}/${slug}">

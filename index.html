@@ -1226,14 +1226,100 @@
             </section>
 
             <section class="page-view" id="page-about">
-              <div class="m3e-list-item about-card">
-                <span class="ap-logo" aria-hidden="true"></span>
-                <div class="item-copy">
-                  <div class="item-title">Flowstrap</div>
-                  <div class="item-desc">由 Yatmt 开发</div>
-                </div>
-                <m3e-button variant="tonal" id="openCredits">鸣谢</m3e-button>
+              <div class="about-bento">
+                <article class="about-hero-card">
+                  <div class="about-hero-top">
+                    <div class="about-mark-badge"><span class="ap-logo" aria-hidden="true"></span></div>
+                    <div class="about-hero-titles">
+                      <h2>Flowstrap</h2>
+                      <p class="about-hero-desc">由 Flowstrap 社区开发的开源 Windows Roblox 启动器，采用 Material 3 Expressive 设计，支持多账号、Mods、FastFlags、叠加层与即时回放。</p>
+                    </div>
+                  </div>
+                  <div class="about-card-actions">
+                    <m3e-button variant="filled" data-official-link="website">
+                      <span class="ico sm" slot="icon" data-ico="globe"></span>访问官网
+                    </m3e-button>
+                    <m3e-button variant="tonal" data-official-link="qq_group">
+                      <span class="ico sm" slot="icon" data-ico="qq"></span>加入 QQ 群
+                    </m3e-button>
+                  </div>
+                </article>
+
+                <article class="about-support-card">
+                  <m3e-shape class="about-support-art" name="soft-boom" aria-hidden="true"></m3e-shape>
+                  <div class="about-support-top">
+                    <span class="about-support-eyebrow"><span class="ico-afdian sm" aria-hidden="true"></span>爱发电</span>
+                    <h3>支持与鸣谢</h3>
+                    <p>由 Flowstrap 社区维护的开源项目，随缘更新。感谢每一位发电支持的朋友，你的昵称会出现在鸣谢名单里。</p>
+                  </div>
+                  <div class="about-card-actions">
+                    <m3e-button variant="filled" id="openCredits">
+                      <span class="ico sm" slot="icon" data-ico="users"></span>查看鸣谢名单
+                    </m3e-button>
+                    <m3e-button variant="tonal" data-official-link="afdian">
+                      <span class="ico-afdian sm" slot="icon" aria-hidden="true"></span>去爱发电
+                    </m3e-button>
+                  </div>
+                </article>
               </div>
+
+              <div class="group-wrap">
+                <div class="group-heading">
+                  <span>官方与社区链接</span>
+                  <span class="heading-hint">点击将在默认浏览器或 QQ 中打开</span>
+                </div>
+                <div class="about-links-grid">
+                  <a class="about-link-anchor" href="https://flowstrap.app" target="_blank" rel="noopener noreferrer" data-official-link="website">
+                    <article class="about-link-card">
+                      <div class="about-link-head">
+                        <m3e-shape class="about-link-badge tone-primary" name="7-sided-cookie" aria-hidden="true"><span class="shape-center"><span class="ico" data-ico="globe"></span></span></m3e-shape>
+                        <span class="about-link-arrow" aria-hidden="true"><span class="ico" data-ico="external"></span></span>
+                      </div>
+                      <div class="about-link-copy">
+                        <div class="about-link-title">官方网站</div>
+                        <div class="about-link-sub">flowstrap.app</div>
+                      </div>
+                    </article>
+                  </a>
+                  <a class="about-link-anchor" href="https://github.com/Flowstrap/Flowstrap" target="_blank" rel="noopener noreferrer" data-official-link="github">
+                    <article class="about-link-card">
+                      <div class="about-link-head">
+                        <m3e-shape class="about-link-badge tone-secondary" name="12-sided-cookie" aria-hidden="true"><span class="shape-center"><span class="ico" data-ico="github"></span></span></m3e-shape>
+                        <span class="about-link-arrow" aria-hidden="true"><span class="ico" data-ico="external"></span></span>
+                      </div>
+                      <div class="about-link-copy">
+                        <div class="about-link-title">GitHub 仓库</div>
+                        <div class="about-link-sub">源码、Issue 与讨论区</div>
+                      </div>
+                    </article>
+                  </a>
+                  <a class="about-link-anchor" href="https://afdian.com/a/Yatmt" target="_blank" rel="noopener noreferrer" data-official-link="afdian">
+                    <article class="about-link-card">
+                      <div class="about-link-head">
+                        <m3e-shape class="about-link-badge tone-tertiary" name="4-leaf-clover" aria-hidden="true"><span class="shape-center"><span class="ico-afdian" aria-hidden="true"></span></span></m3e-shape>
+                        <span class="about-link-arrow" aria-hidden="true"><span class="ico" data-ico="external"></span></span>
+                      </div>
+                      <div class="about-link-copy">
+                        <div class="about-link-title">爱发电主页</div>
+                        <div class="about-link-sub">afdian.com/a/Yatmt</div>
+                      </div>
+                    </article>
+                  </a>
+                  <a class="about-link-anchor" href="https://qm.qq.com/q/bBTqDm2XL2" target="_blank" rel="noopener noreferrer" data-official-link="qq_group">
+                    <article class="about-link-card">
+                      <div class="about-link-head">
+                        <m3e-shape class="about-link-badge tone-primary" name="8-leaf-clover" aria-hidden="true"><span class="shape-center"><span class="ico" data-ico="qq"></span></span></m3e-shape>
+                        <span class="about-link-arrow" aria-hidden="true"><span class="ico" data-ico="external"></span></span>
+                      </div>
+                      <div class="about-link-copy">
+                        <div class="about-link-title">官方 QQ 群</div>
+                        <div class="about-link-sub">Flowstrap启动器交流群</div>
+                      </div>
+                    </article>
+                  </a>
+                </div>
+              </div>
+
               <div class="group-wrap">
                 <div class="group-heading">
                   <span>Flowstrap 启动器更新</span>
@@ -1262,7 +1348,6 @@
                     <div class="item-copy">
                       <div class="item-title" id="appChannelLabel">更新频道</div>
                       <div class="item-desc" id="appChannelHint"></div>
-                      <div class="item-desc" id="appUpdateSource"></div>
                     </div>
                     <m3e-button-group id="appUpdateChannel" variant="connected" aria-labelledby="appChannelLabel" aria-describedby="appChannelHint">
                       <m3e-button variant="tonal" toggle value="daily">Daily</m3e-button>
@@ -1273,18 +1358,44 @@
                 </div>
               </div>
 
+              <div class="group-wrap">
+                <div class="group-heading"><span>开源许可与声明</span></div>
+                <div class="about-license-card">
+                  <div class="about-license-copy">
+                    <div class="about-license-title">GNU General Public License v3.0（GPL-3.0）</div>
+                    <div class="about-license-desc">Flowstrap 由 Flowstrap 社区开源维护，为独立第三方启动器，与 Roblox Corporation 无隶属关系。</div>
+                  </div>
+                  <m3e-button variant="tonal" data-official-link="license">
+                    <span class="ico sm" slot="icon" data-ico="code"></span>查看许可
+                  </m3e-button>
+                </div>
+              </div>
             </section>
 
             <section class="page-view" id="page-credits">
               <div class="group-wrap">
                 <div class="group-heading">
-                  <m3e-button variant="text" id="backToAbout">返回关于</m3e-button>
-                  <m3e-button variant="tonal" id="refreshCredits">
-                    <span class="ico sm" slot="icon" data-ico="refresh"></span>刷新名单
+                  <m3e-button variant="text" id="backToAbout">
+                    <span class="ico sm" slot="icon" data-ico="arrowLeft"></span>返回关于
                   </m3e-button>
+                  <div class="heading-actions">
+                    <m3e-button variant="tonal" id="refreshCredits">
+                      <span class="ico sm" slot="icon" data-ico="refresh"></span>刷新名单
+                    </m3e-button>
+                    <m3e-button variant="filled" data-official-link="afdian">
+                      <span class="ico-afdian sm" slot="icon" aria-hidden="true"></span>去爱发电支持
+                    </m3e-button>
+                  </div>
                 </div>
-                <h2 class="item-title">感谢在爱发电支持 Flowstrap 的朋友。</h2>
-                <p class="item-desc" role="status" id="creditsStatus"></p>
+                <div class="credits-hero">
+                  <div class="credits-hero-copy">
+                    <h2>感谢每一位在爱发电支持的朋友</h2>
+                    <p role="status" id="creditsStatus"></p>
+                  </div>
+                  <m3e-shape class="credits-hero-emblem" name="12-sided-cookie" aria-hidden="true">
+                    <span class="shape-center"><span class="ico-afdian" aria-hidden="true"></span></span>
+                  </m3e-shape>
+                </div>
                 <ul id="creditsNames"></ul>
               </div>
             </section>

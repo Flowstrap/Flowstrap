@@ -44,9 +44,10 @@ export const en = {
     ['How can I report a problem?', 'Check the {guide} first. If you still need help, open a ticket on {issues} with your Windows and Flowstrap versions and steps to reproduce. Remove personal information and credentials before posting.'],
   ],
   downloadLink: 'download page', report: 'Report an issue', discussionsLabel: 'Discussions', prLabel: 'Submit a PR', versions: 'GitHub Releases', license: 'Licenses',
-  afdian: 'Afdian', sponsorLabel: 'Support on Afdian', authorGithub: 'Developer GitHub', afdianEmbedTitle: 'Yatmt on Afdian',
+  afdian: 'Afdian', sponsorLabel: 'Support on Afdian', authorGithub: 'Flowstrap GitHub', afdianEmbedTitle: 'Flowstrap on Afdian',
+  qqGroup: 'QQ Group', qqGroupLabel: 'Join QQ Group', communityName: 'Flowstrap Community',
   projectNoteTitle: 'About this project',
-  projectNoteBody: 'Flowstrap is a personal aesthetic project that started simply because I wanted a Material 3 Expressive Roblox launcher. Regular or stable updates aren’t guaranteed, and most features may remain experimental long-term. Have an idea for a feature? Share it in {discussions} (I review and collect ideas there), or open {issues} or a {pulls}. If you enjoy Flowstrap, you can support the developer on {afdian} or follow {author}.',
+  projectNoteBody: 'Flowstrap is an open-source Material 3 Expressive Roblox launcher developed by the Flowstrap Community. Regular or stable updates aren’t guaranteed, and most features may remain experimental long-term. Have an idea for a feature? Join our {qq} or {discussions}, or open {issues} or a {pulls}. If you enjoy Flowstrap, you can support the project on {afdian} or follow {author}.',
   disclaimer: 'Flowstrap is an independent third-party project, not affiliated with Roblox Corporation.',
   downloads: {
     title: 'Download Flowstrap', subtitle: 'Requires 64-bit Windows 10 or 11.', installerAlt: 'Welcome screen of the Flowstrap setup wizard',

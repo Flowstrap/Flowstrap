@@ -6,18 +6,20 @@
   </picture>
 
   <p>
+    <a href="https://flowstrap.app">官方网站</a> ·
     <a href="https://github.com/Flowstrap/Flowstrap/releases">下载安装包</a> ·
     <a href="docs/GUIDE.md">详细文档与构建指南</a> ·
     <a href="installer/README.md">安装与卸载向导</a> ·
+    <a href="https://qm.qq.com/q/bBTqDm2XL2">官方 QQ 群</a> ·
     <a href="https://github.com/Flowstrap/Flowstrap/discussions">社区讨论</a> ·
     <a href="https://github.com/Flowstrap/Flowstrap/issues">问题反馈</a>
   </p>
 </div>
 
 > [!NOTE]
-> 这个启动器纯属个人审美的产物，当初做它只是想要一款 Material 3 Expressive 风格的 Roblox 启动器。随缘更新，不保证稳定，大部分功能可能长期都处于实验性状态。
+> Flowstrap 是由 Flowstrap 社区开发的开源 Windows Roblox 启动器，主打 Material 3 Expressive 视觉与交互体验。项目随缘更新，不保证稳定，大部分功能可能长期处于实验性状态。
 >
-> 有想要的新功能可以去 [Discussions](https://github.com/Flowstrap/Flowstrap/discussions) 聊聊（看到合适的会收进来），也欢迎直接提 [Issue](https://github.com/Flowstrap/Flowstrap/issues) 或 [PR](https://github.com/Flowstrap/Flowstrap/pulls)。
+> 有想要的新功能可以去 [Discussions](https://github.com/Flowstrap/Flowstrap/discussions) 或 [官方 QQ 群](https://qm.qq.com/q/bBTqDm2XL2) 聊聊，也欢迎直接提 [Issue](https://github.com/Flowstrap/Flowstrap/issues) 或 [PR](https://github.com/Flowstrap/Flowstrap/pulls)。
 
 <div align="center">
   <picture>

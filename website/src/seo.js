@@ -5,7 +5,8 @@ import { en } from './locales/en.js';
 
 const desktopRepo = 'https://github.com/Flowstrap/Flowstrap';
 const mobileRepo = 'https://github.com/Flowstrap/Flowstrap-Mobile';
-const authorGithub = 'https://github.com/Yatmt';
+const communityGithub = 'https://github.com/Flowstrap';
+const qqGroup = 'https://qm.qq.com/q/bBTqDm2XL2';
 const afdian = 'https://afdian.com/a/Yatmt';
 const gpl3License = 'https://www.gnu.org/licenses/gpl-3.0.html';
 const hrefs = { zh: '/', en: '/en/' };
@@ -141,7 +142,8 @@ export function plainInlineText(text, t) {
     discussions: 'GitHub Discussions',
     pulls: 'Pull Request',
     afdian: t.afdian,
-    author: 'GitHub (@Yatmt)',
+    author: 'GitHub (@Flowstrap)',
+    qq: t.qqGroup,
     download: t.downloadLink,
   };
   return text.replace(/\{(\w+)\}/g, (_, key) => replacements[key] ?? '');
@@ -155,11 +157,11 @@ function compact(obj) {
 
 function makeAuthorNode() {
   return {
-    '@type': 'Person',
-    '@id': `${authorGithub}#person`,
-    name: 'Yatmt',
-    url: authorGithub,
-    sameAs: [authorGithub, afdian],
+    '@type': 'Organization',
+    '@id': `${communityGithub}#organization`,
+    name: 'Flowstrap Community',
+    url: communityGithub,
+    sameAs: [communityGithub, afdian, qqGroup],
   };
 }
 
@@ -217,7 +219,7 @@ function makeDesktopApp(language, origin, t) {
     image: origin ? `${origin}/brand/share.png` : undefined,
     screenshot: origin ? `${origin}/brand/share.png` : undefined,
     sameAs: [desktopRepo],
-    author: { '@id': `${authorGithub}#person` },
+    author: { '@id': `${communityGithub}#organization` },
     offers: {
       '@type': 'Offer',
       price: '0',
@@ -246,7 +248,7 @@ function makeMobileApp(language, origin, t, m) {
     image: origin ? `${origin}/brand/share.png` : undefined,
     screenshot: origin ? `${origin}/brand/share.png` : undefined,
     sameAs: [mobileRepo],
-    author: { '@id': `${authorGithub}#person` },
+    author: { '@id': `${communityGithub}#organization` },
     offers: {
       '@type': 'Offer',
       price: '0',
@@ -286,7 +288,7 @@ export function buildStructuredData(language, page, origin, { title, description
       url: base ? `${base}${home}` : undefined,
       inLanguage: ['zh-CN', 'en'],
       description: t.description,
-      publisher: { '@id': `${authorGithub}#person` },
+      publisher: { '@id': `${communityGithub}#organization` },
     }));
     graph.push(makeDesktopApp(language, base, t));
     graph.push(makeFaqNode(t.questions, t));

@@ -6,7 +6,8 @@ import { icon } from './icons.js';
 import { logo, tide } from './preview.js';
 
 export const mobileRepo = 'https://github.com/Flowstrap/Flowstrap-Mobile';
-const authorGithub = 'https://github.com/Yatmt';
+const communityGithub = 'https://github.com/Flowstrap';
+const qqGroup = 'https://qm.qq.com/q/bBTqDm2XL2';
 const afdian = 'https://afdian.com/a/Yatmt';
 const afdianLeaflet = 'https://afdian.com/leaflet?slug=Yatmt';
 const mobileReleases = `${mobileRepo}/releases`;
@@ -327,7 +328,8 @@ function inlineMobileLinks(text, m) {
     issues: `<a href="${mobileIssues}" rel="noopener noreferrer">GitHub Issues</a>`,
     pulls: `<a href="${mobilePulls}" rel="noopener noreferrer">Pull Request</a>`,
     afdian: `<a href="${afdian}" rel="noopener noreferrer">${m.afdian}</a>`,
-    author: `<a href="${authorGithub}" rel="noopener noreferrer">GitHub (@Yatmt)</a>`,
+    author: `<a href="${communityGithub}" rel="noopener noreferrer">GitHub (@Flowstrap)</a>`,
+    qq: `<a href="${qqGroup}" rel="noopener noreferrer">${m.qqGroup}</a>`,
   };
   return text.replace(/\{(\w+)\}/g, (_, key) => map[key] || '');
 }
@@ -368,7 +370,8 @@ export function mobilePage(language, page, home) {
       <div class="actions">
         <a class="button tonal" href="${home}about/#credits">${icon('users')}${t.credits}</a>
         <a class="button primary" href="${afdian}" rel="noopener noreferrer">${icon('afdian')}${m.sponsorLabel}${icon('external')}</a>
-        <a class="button tonal" href="${authorGithub}" rel="noopener noreferrer">${icon('github')}${m.authorGithub}${icon('external')}</a>
+        <a class="button tonal" href="${qqGroup}" rel="noopener noreferrer">${icon('qq')}${m.qqGroupLabel}${icon('external')}</a>
+        <a class="button tonal" href="${communityGithub}" rel="noopener noreferrer">${icon('github')}${m.authorGithub}${icon('external')}</a>
         ${extLink(mobileDiscussions, m.discussionsLabel, 'button tonal')}
         ${extLink(mobileIssues, m.report, 'button tonal')}
         ${extLink(mobilePulls, m.prLabel, 'button tonal')}
