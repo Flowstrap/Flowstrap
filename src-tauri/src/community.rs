@@ -426,12 +426,53 @@ pub fn validate_settings(value: &Value) -> Result<(), String> {
 fn is_github_mirror_host(host: &str) -> bool {
     matches!(
         host.trim_end_matches('.').to_ascii_lowercase().as_str(),
-        "fastly.jsdelivr.net"
+        "dl.flowstrap.app"
+            | "fastly.jsdelivr.net"
             | "cdn.jsdelivr.net"
             | "gh-proxy.org"
             | "cdn.gh-proxy.org"
             | "hk.gh-proxy.org"
     )
+}
+
+fn is_flowstrap_proxy_target(url: &Url) -> bool {
+    let host = url
+        .host_str()
+        .unwrap_or_default()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    let path = url.path();
+    match host.as_str() {
+        "github.com" => {
+            path.starts_with("/Flowstrap/Flowstrap/releases/download/")
+                || path.starts_with("/Flowstrap/Flowstrap-Mobile/releases/download/")
+                || path.starts_with("/Flowstrap/Flowstrap/archive/")
+                || path.starts_with("/Flowstrap/Flowstrap-Mobile/archive/")
+        }
+        "raw.githubusercontent.com" => {
+            path.starts_with("/Flowstrap/Flowstrap/")
+                || path.starts_with("/Flowstrap/Flowstrap-Mobile/")
+                || path.starts_with("/klikos-modloader/marketplace/")
+        }
+        "api.github.com" => {
+            path.starts_with("/repos/Flowstrap/Flowstrap/releases")
+                || path.starts_with("/repos/Flowstrap/Flowstrap/actions/")
+                || path.starts_with("/repos/Flowstrap/Flowstrap-Mobile/releases")
+                || path.starts_with("/repos/Flowstrap/Flowstrap-Mobile/actions/")
+                || path.starts_with("/repos/klikos-modloader/marketplace/git/trees/")
+                || path.starts_with("/repos/klikos-modloader/marketplace/contents/")
+        }
+        _ => false,
+    }
+}
+
+fn flowstrap_proxy_url(url: &Url) -> Option<Url> {
+    if !is_flowstrap_proxy_target(url) {
+        return None;
+    }
+    let mut proxy = Url::parse("https://dl.flowstrap.app/api/proxy").ok()?;
+    proxy.query_pairs_mut().append_pair("url", url.as_str());
+    Some(proxy)
 }
 
 fn github_mirror_candidates(url: &Url) -> Vec<Url> {
@@ -448,6 +489,9 @@ fn github_mirror_candidates(url: &Url) -> Vec<Url> {
             }
         }
     };
+    if let Some(proxy) = flowstrap_proxy_url(url) {
+        routes.push(proxy);
+    }
     match host.as_str() {
         "raw.githubusercontent.com" => {
             let trimmed = url.path().trim_start_matches('/');
@@ -1895,16 +1939,17 @@ mod tests {
             .into_iter()
             .map(|u| u.to_string())
             .collect();
+        assert_eq!(raw_routes[0], flowstrap_proxy_url(&raw).unwrap().to_string());
         assert_eq!(
-            raw_routes[0],
+            raw_routes[1],
             "https://fastly.jsdelivr.net/gh/klikos-modloader/marketplace@abc123/index.json"
         );
-        assert_eq!(raw_routes[1], format!("https://gh-proxy.org/{raw}"));
+        assert_eq!(raw_routes[2], format!("https://gh-proxy.org/{raw}"));
         assert_eq!(
-            raw_routes[2],
+            raw_routes[3],
             "https://cdn.jsdelivr.net/gh/klikos-modloader/marketplace@abc123/index.json"
         );
-        assert_eq!(raw_routes[3], format!("https://cdn.gh-proxy.org/{raw}"));
+        assert_eq!(raw_routes[4], format!("https://cdn.gh-proxy.org/{raw}"));
         assert_eq!(raw_routes.last().unwrap(), raw.as_str());
 
         let other = checked_url("https://example.org/mods.json").unwrap();
