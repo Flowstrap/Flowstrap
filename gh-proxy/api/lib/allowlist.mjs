@@ -3,7 +3,8 @@ const ALLOWED_INITIAL_RULES = {
     /^\/Flowstrap\/Flowstrap\/releases\/download\/[^?#]+$/,
     /^\/Flowstrap\/Flowstrap-Mobile\/releases\/download\/[^?#]+$/,
     /^\/Flowstrap\/Flowstrap\/archive\/[^?#]+$/,
-    /^\/Flowstrap\/Flowstrap-Mobile\/archive\/[^?#]+$/
+    /^\/Flowstrap\/Flowstrap-Mobile\/archive\/[^?#]+$/,
+    /^\/Yatmt\/CRD-APK\/releases\/download\/[^?#]+$/
   ],
   'raw.githubusercontent.com': [
     /^\/Flowstrap\/Flowstrap\/[^?#]+$/,
@@ -15,6 +16,7 @@ const ALLOWED_INITIAL_RULES = {
     /^\/repos\/Flowstrap\/Flowstrap\/actions\/(?:runs|artifacts)(?:\/[^?#]*)?$/,
     /^\/repos\/Flowstrap\/Flowstrap-Mobile\/releases(?:\/[^?#]*)?$/,
     /^\/repos\/Flowstrap\/Flowstrap-Mobile\/actions\/(?:runs|artifacts)(?:\/[^?#]*)?$/,
+    /^\/repos\/Yatmt\/CRD-APK\/releases(?:\/[^?#]*)?$/,
     /^\/repos\/klikos-modloader\/marketplace\/(?:git\/trees|contents)\/[^?#]+$/
   ]
 };

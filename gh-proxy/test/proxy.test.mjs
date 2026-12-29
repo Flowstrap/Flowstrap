@@ -36,6 +36,14 @@ test('allows Flowstrap repos and marketplace, rejects unrelated open-proxy targe
     validateInitialTargetUrl('https://api.github.com/repos/Flowstrap/Flowstrap-Mobile/actions/artifacts/12345/zip').ok,
     true
   );
+  assert.equal(
+    validateInitialTargetUrl('https://api.github.com/repos/Yatmt/CRD-APK/releases?per_page=10').ok,
+    true
+  );
+  assert.equal(
+    validateInitialTargetUrl('https://github.com/Yatmt/CRD-APK/releases/download/2.750.2046/roblox.apk').ok,
+    true
+  );
 
   // Blocked open-proxy targets
   assert.equal(validateInitialTargetUrl('https://github.com/other/repo/releases/download/v1/x.bin').ok, false);
