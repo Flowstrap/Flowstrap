@@ -293,6 +293,32 @@ export const mobileCopy = {
 
 export const mobileHistory = [
   {
+    version: '0.1.4', date: '2026-12-29', icon: 'gauge',
+    sections: [
+      {
+        zh: ['OriginOS 144Hz 适配与帧率诊断监测', '针对 vivo 与 iQOO 的 OriginOS 私有刷新率机制，新增仅在 Roblox 前台生效的 RMS 144Hz 投票守护，切回桌面或退出游戏自动释放。新增帧率诊断监测与报告导出（覆盖屏幕模式、Choreographer 实测 VSync、FramerateCap 复检与 Shizuku 系统快照），追踪免 Root 重打包固化的帧率上限，并明确标注移出允许列表的 FPS Flag。'],
+        en: ['OriginOS 144Hz support and FPS diagnostics', 'Added foreground-only vivo RMS 144Hz voting for OriginOS that releases automatically when leaving Roblox. Added an FPS diagnostic monitor and report export covering display modes, Choreographer VSync measurements, FramerateCap audits, and Shizuku snapshots, along with baked repack FPS cap tracking and clearer notices for removed FPS allowlist flags.'],
+      },
+      {
+        zh: ['发电支持者头像展示', '关于与鸣谢页支持展示爱发电支持者的 Roblox 虚拟形象头像与用户名。'],
+        en: ['Supporter Roblox avatars', 'The About and Credits page now shows Roblox avatars and usernames for Afdian supporters.'],
+      },
+    ],
+  },
+  {
+    version: '0.1.3', date: '2026-12-27', icon: 'tablet',
+    sections: [
+      {
+        zh: ['平板自适应布局与关于页', '针对平板设备新增横排指标卡片与双栏自适应布局，补充关于与鸣谢页、应用内更新检查及爱发电、QQ 群等社区入口。'],
+        en: ['Tablet adaptive layouts and About page', 'Added horizontal KPI rows and two-column layouts for tablets, plus an About and Credits page with in-app update checks and community links.'],
+      },
+      {
+        zh: ['免 Root 截图、版本号统一与最近游玩', '悬浮窗一键截图支持免 Root 的 Shizuku / ADB 与无障碍服务并附引导。统一 Daily 与正式版的递增版本号规则，改进最近游玩记录读取与直连解析。'],
+        en: ['Non-root screenshots, unified version codes, and recent experiences', 'Overlay screenshots now work without Root via Shizuku / ADB or Accessibility Service with guided setup. Unified monotonic version codes across Daily and Stable releases and improved recent experience syncing.'],
+      },
+    ],
+  },
+  {
     version: '0.1.2', date: '2026-12-26', icon: 'shield',
     sections: [
       {

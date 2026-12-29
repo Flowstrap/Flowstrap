@@ -119,6 +119,7 @@ function mobileEntry(row, language, t, dateFormat) {
 export function mobileChangelog(language) {
   const t = labels[language];
   const zh = language === 'zh';
+  const latest = mobileHistory.find(row => row.version);
   const dates = new Intl.DateTimeFormat(zh ? 'zh-CN' : 'en-US', { dateStyle: 'long', timeZone: 'UTC' });
   const navItem = row => {
     if (row.version) {
@@ -133,6 +134,7 @@ export function mobileChangelog(language) {
       <nav class="log-index" aria-labelledby="changes">
         <h2 id="changes">${zh ? '版本与记录' : 'Releases'}</h2>
         <ol>${mobileHistory.map(navItem).join('')}</ol>
+        ${latest ? `<div class="log-posters">${['light', 'dark'].map(mode => `<a href="${mobileRepo}/releases/download/v${latest.version}/flowstrap-update-${mode}.png" download>${icon('download')}${t[mode]}</a>`).join('')}</div>` : ''}
       </nav>
       <div class="log-feed">
         <p class="log-note">${mobileCopy[language].logNote}</p>
