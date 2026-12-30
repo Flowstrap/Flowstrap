@@ -277,7 +277,7 @@
                       <span class="status-pill" id="accountsHeroBadge">默认启动方式</span>
                     </div>
                     <h2 class="accounts-hero-name">客户端当前登录</h2>
-                    <p class="accounts-hero-desc">不注入账号票据，直接沿用 Roblox Player 本机登录会话。</p>
+                    <p class="accounts-hero-desc">使用 Roblox Player 当前登录账号。</p>
                   </div>
                 </div>
                 <div class="accounts-hero-actions">
@@ -395,21 +395,21 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title" id="keepBgLabel">关闭窗口时保留在后台</div>
-                      <div class="item-desc">开启后关闭主窗口会最小化到系统托盘，保持叠加层、RB-Linker 和活动追踪继续运行；右键托盘图标可退出。</div>
+                      <div class="item-desc">最小化到系统托盘。</div>
                     </div>
                     <m3e-switch id="swKeepInBackground" aria-labelledby="keepBgLabel" icons="selected"></m3e-switch>
                   </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title" id="overlayLabel">启用叠加层</div>
-                      <div class="item-desc">按快捷键打开控制面板、调整位置，按 Esc 返回游戏。</div>
+                      <div class="item-desc">打开叠加层菜单和调整位置。</div>
                     </div>
                     <m3e-switch id="swOverlay" aria-labelledby="overlayLabel" icons="selected"></m3e-switch>
                   </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title" id="menuKeyLabel">菜单快捷键</div>
-                      <div class="item-desc">点击右侧改键，Esc 取消。默认键被占用时暂用 Alt + Shift + F。</div>
+                      <div class="item-desc">点击右侧按钮修改快捷键。</div>
                       <div class="item-desc" id="hotkeyStatus" role="status"></div>
                     </div>
                     <m3e-button variant="tonal" shape="square" id="overlayShortcut" title="点击修改快捷键" aria-labelledby="menuKeyLabel overlayShortcut">Alt + F</m3e-button>
@@ -417,14 +417,14 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title" id="autoReplayLabel">自动回放</div>
-                      <div class="item-desc" id="autoReplayHelp">进入 Roblox 后，在内存中保留最近 30 秒的画面和游戏声音。只在保存时写入 MP4。</div>
+                      <div class="item-desc" id="autoReplayHelp">保存最近 30 秒的游戏画面和声音。</div>
                     </div>
                     <m3e-switch id="swAutoReplay" aria-labelledby="autoReplayLabel" aria-describedby="autoReplayHelp" icons="selected" checked></m3e-switch>
                   </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title" id="replayKeyLabel">保存回放快捷键</div>
-                      <div class="item-desc">按快捷键或在面板中保存回放。录屏、回放和截图都保存在「视频 / Flowstrap」。</div>
+                      <div class="item-desc">录制游戏画面和截图。</div>
                       <div class="item-desc" id="captureInfo" role="status"></div>
                       <m3e-button variant="text" id="stopCapture" hidden>本次游戏停止录制和回放</m3e-button>
                     </div>
@@ -433,7 +433,7 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title" id="monitorLabel">全屏黑屏时允许改录显示器</div>
-                      <div class="item-desc" id="fallbackHelp">录制和自动回放都适用。可能录到通知或其他窗口，切出游戏时停止显示器采集。</div>
+                      <div class="item-desc" id="fallbackHelp">全屏黑屏时改为录制显示器。</div>
                     </div>
                     <m3e-switch id="swMonitorFallback" aria-labelledby="monitorLabel" aria-describedby="fallbackHelp" icons="selected"></m3e-switch>
                   </div>
@@ -445,19 +445,19 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title" id="showcaseLabel">在 Flowstrap 录制中显示叠加层</div>
-                      <div class="item-desc" id="showcaseHelp">将状态胶囊、控制面板和灵动岛录入视频和回放。仅采集游戏窗口，可能增加性能开销。</div>
+                      <div class="item-desc" id="showcaseHelp">录制时显示状态胶囊、控制面板和灵动岛。</div>
                     </div>
                     <m3e-switch id="swShowcase" aria-labelledby="showcaseLabel" aria-describedby="showcaseHelp" icons="selected"></m3e-switch>
                   </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title" id="thirdPartyLabel">允许第三方录制叠加层</div>
-                      <div class="item-desc" id="thirdPartyHelp">适用于 OBS、NVIDIA App 等的屏幕捕获。只捕获游戏窗口时不会显示叠加层。</div>
+                      <div class="item-desc" id="thirdPartyHelp">允许 OBS、NVIDIA App 捕获叠加层。</div>
                     </div>
                     <m3e-switch id="swThirdPartyOverlay" aria-labelledby="thirdPartyLabel" aria-describedby="thirdPartyHelp" icons="selected"></m3e-switch>
                   </div>
                 </div>
-                <p class="item-desc chat-privacy">两项设置均不包含直播弹幕和回复草稿。检测到 NVIDIA App 正在录制时，Flowstrap 会结束当前录屏并暂停回放。</p>
+                <p class="item-desc chat-privacy"></p>
               </div>
               <div class="group-wrap" id="hudSettings">
                 <h2 class="group-heading" id="hudLabel">状态胶囊</h2>
@@ -465,7 +465,7 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title" id="hudSwitchLabel">显示状态胶囊</div>
-                      <div class="item-desc">只在游戏前台显示。采集显示器时始终保留提示。</div>
+                      <div class="item-desc"></div>
                     </div>
                     <m3e-switch id="swOverlayHud" icons="selected" aria-labelledby="hudSwitchLabel"></m3e-switch>
                   </div>
@@ -476,7 +476,7 @@
                       <label for="hudClock"><m3e-checkbox id="hudClock"></m3e-checkbox>本地时间</label>
                       <label for="hudCapture"><m3e-checkbox id="hudCapture"></m3e-checkbox>录制与回放</label>
                     </div>
-                    <div id="hudHelp" class="item-desc">游玩时长和 Ping 需要活动追踪，地区需要服务器位置提示。测不到实时 Ping 时，「建连」显示本次进服的连接耗时。</div>
+                    <div id="hudHelp" class="item-desc">游玩时长和 Ping 需要活动追踪，地区需要服务器位置提示。</div>
                     <m3e-button variant="text" id="hudTrackingGuide" aria-controls="swActivityTracking">前往活动追踪</m3e-button>
                   </div>
                   <div class="m3e-list-item hud-style">
@@ -500,7 +500,7 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title" id="chatEnabledLabel">在游戏中显示弹幕</div>
-                      <div class="item-desc" id="chatHelp">启动下方的 RB-Linker，登录主播账号。本人开播后自动显示，下播后隐藏。</div>
+                      <div class="item-desc" id="chatHelp">显示主播直播弹幕。</div>
                       <div class="item-desc" id="rbChatState" role="status">等待启动 RB-Linker</div>
                     </div>
                     <m3e-switch id="chatEnabled" icons="selected" aria-labelledby="chatEnabledLabel" aria-describedby="chatHelp rbChatState"></m3e-switch>
@@ -508,14 +508,14 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title" id="chatKeyLabel">回复弹幕</div>
-                      <div class="item-desc">按快捷键打开或收起回复。Enter 发送后可继续输入，按 Esc 或点回游戏保留草稿。</div>
+                      <div class="item-desc">快捷回复弹幕。</div>
                     </div>
                     <m3e-button variant="tonal" shape="square" id="chatShortcut" title="点击修改快捷键" aria-labelledby="chatKeyLabel chatShortcut">Alt + J</m3e-button>
                   </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">显示位置 · <span id="chatAnchor"></span></div>
-                      <div class="item-desc" id="chatPositionHelp">点选位置，拖动色块或按方向键微调。</div>
+                      <div class="item-desc" id="chatPositionHelp">设置弹幕位置。</div>
                     </div>
                     <div id="chatPosition" role="group" aria-label="弹幕位置" aria-describedby="chatPositionHelp">
                       <span id="chatMarker" aria-hidden="true"></span>
@@ -538,12 +538,12 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title" id="chatAvatarsLabel">显示头像</div>
-                      <div class="item-desc">使用观众的 B 站头像，加载失败时显示昵称首字。</div>
+                      <div class="item-desc">显示观众头像。</div>
                     </div>
                     <m3e-switch id="chatAvatars" icons="selected" aria-labelledby="chatAvatarsLabel"></m3e-switch>
                   </div>
                 </div>
-                <p class="item-desc chat-privacy">系统无法排除弹幕窗口时不显示。推流请选游戏或窗口捕获，开播前先检查预览。</p>
+                <p class="item-desc chat-privacy"></p>
               </div>
               <div class="group-wrap" id="rbLinker">
                 <h2 class="group-heading">B 站直播联动</h2>
@@ -551,7 +551,7 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title" id="rbTitle">RB-Linker 好友助手</div>
-                      <div class="item-desc" id="rbHelp">观众发「#好友 用户名或 ID」时，用你的 Roblox 账号发送好友申请。</div>
+                      <div class="item-desc" id="rbHelp">通过弹幕发送 Roblox 好友申请。</div>
                       <div id="rbState" role="status">
                         <div class="item-desc is-ok" id="rbVerified" hidden>B 站登录检查通过</div>
                         <div class="item-desc" id="rbStatus">未启动</div>
@@ -566,7 +566,7 @@
                   <div class="m3e-list-item" id="rbLogin" hidden>
                     <div class="item-copy">
                       <div class="item-title">登录哔哩哔哩</div>
-                      <div class="item-desc">用哔哩哔哩手机客户端扫码并确认。二维码到期会自动更新。</div>
+                      <div class="item-desc">扫码登录哔哩哔哩。</div>
                     </div>
                     <img id="rbQr" width="168" height="168" alt="哔哩哔哩登录二维码" draggable="false" />
                   </div>
@@ -574,14 +574,14 @@
                     <div class="m3e-list-item">
                       <div class="item-copy">
                         <label class="item-title" for="rbRoom">直播间号</label>
-                        <div class="item-desc">填写直播间网址末尾的数字。首次启动时需扫码登录 B 站。</div>
+                        <div class="item-desc"></div>
                       </div>
                       <input class="m3-input mono" id="rbRoom" type="text" inputmode="numeric" maxlength="16" placeholder="直播间号" autocomplete="off" />
                     </div>
                     <div class="m3e-list-item" id="rbLinkedAccountRow">
                       <div class="item-copy">
                         <div class="item-title">监测账号来源</div>
-                        <div class="item-desc" id="rbLinkedAccountHint">默认使用 RB-Linker 独立凭据；也可选择监测主页保存的某个启动账号。</div>
+                        <div class="item-desc" id="rbLinkedAccountHint">选择 RB-Linker 使用的启动账号。</div>
                       </div>
                       <m3e-form-field class="m3-select-field" variant="outlined" hide-subscript="always" style="min-width: 240px;">
                         <m3e-select class="m3-select" panel-class="m3-select-panel" id="rbLinkedAccount" aria-label="RB-Linker 监测账号来源">
@@ -600,21 +600,21 @@
                     <div class="m3e-list-item">
                       <div class="item-copy">
                         <div class="item-title">自动同意好友申请</div>
-                        <div class="item-desc" id="rbAcceptHelp">会通过所有待处理申请，包括此前收到的申请。关闭时只提示新申请。</div>
+                        <div class="item-desc" id="rbAcceptHelp">自动通过收到的好友申请。</div>
                       </div>
                       <m3e-switch id="rbAccept" icons="selected" aria-describedby="rbAcceptHelp"></m3e-switch>
                     </div>
                     <div class="m3e-list-item">
                       <div class="item-copy">
                         <div class="item-title">向直播间发送结果</div>
-                        <div class="item-desc">用登录的 B 站账号发送反馈弹幕，内容包含对方的 Roblox ID。</div>
+                        <div class="item-desc">通过弹幕反馈 Roblox ID。</div>
                       </div>
                       <m3e-switch id="rbReply" icons="selected"></m3e-switch>
                     </div>
                     <div class="m3e-list-item">
                       <div class="item-copy">
                         <div class="item-title">Roblox 网络通道</div>
-                        <div class="item-desc">切换「加速器转发层」后会启动本地转发进程并绕过系统代理，让按进程名识别的加速器接管 Roblox 请求；B 站接口保持直连。</div>
+                        <div class="item-desc">通过加速器转发 Roblox 网络请求。</div>
                       </div>
                       <m3e-form-field class="m3-select-field" variant="outlined" hide-subscript="always" style="min-width: 240px;">
                         <m3e-select class="m3-select" panel-class="m3-select-panel" id="rbNetMode" aria-label="Roblox 网络通道">
@@ -628,7 +628,7 @@
                     <div class="m3e-list-item" id="rbRelayRow" hidden>
                       <div class="item-copy">
                         <div class="item-title">转发进程名</div>
-                        <div class="item-desc">转发层将以所选名称运行（仅转发 *.roblox.com / *.rbxcdn.com 的加密隧道）。推荐使用平时不常驻的 RobloxPlayerLauncher.exe。</div>
+                        <div class="item-desc">设置加速器识别的转发进程名。</div>
                       </div>
                       <m3e-form-field class="m3-select-field" variant="outlined" hide-subscript="always" style="min-width: 240px;">
                         <m3e-select class="m3-select" panel-class="m3-select-panel" id="rbRelayPreset" aria-label="转发进程名">
@@ -644,13 +644,13 @@
                     <div class="m3e-list-item" id="rbRelayCustomRow" hidden>
                       <div class="item-copy">
                         <label class="item-title" for="rbRelayCustom">自定义进程名</label>
-                        <div class="item-desc">填写加速器白名单中的任意 .exe 进程名（不含路径），例如 RobloxStudioBeta.exe。</div>
+                        <div class="item-desc">设置加速器识别的 .exe 进程名。</div>
                       </div>
                       <input class="m3-input mono" id="rbRelayCustom" type="text" maxlength="64" placeholder="例如 RobloxPlayerLauncher.exe" autocomplete="off" spellcheck="false" />
                     </div>
                     <div class="m3e-list-item rb-actions">
                       <div class="item-copy">
-                        <div class="item-desc" id="rbHint" role="status">联动配置单独保存，退出 Flowstrap 后停止运行。</div>
+                        <div class="item-desc" id="rbHint" role="status"></div>
                       </div>
                       <m3e-button variant="text" id="rbForget" hidden>清除登录信息</m3e-button>
                       <m3e-button variant="filled" id="rbSave">保存联动配置</m3e-button>
@@ -664,35 +664,35 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">活动追踪</div>
-                      <div class="item-desc">开关立即生效，保存配置后下次启动自动保留。开启后会读取 Player 日志识别当前体验，最近 24 条记录仅保存在本机。</div>
+                      <div class="item-desc">显示最近游玩的体验。</div>
                     </div>
                     <m3e-switch id="swActivityTracking" icons="selected"></m3e-switch>
                   </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">服务器位置提示</div>
-                      <div class="item-desc">依赖活动追踪。进服时将服务器 IP 发送给 ipwho.is 查询大致地区，不测量延迟；关闭后立即停止查询。</div>
+                      <div class="item-desc">显示游戏服务器地区。</div>
                     </div>
                     <m3e-switch id="swServerLocation" icons="selected"></m3e-switch>
                   </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title" id="discordRpcLabel">Discord Rich Presence</div>
-                      <div class="item-desc" id="discordRpcDesc">在 Discord 桌面版显示体验名称、封面、创作者和游玩时长。可见范围由 Discord 隐私设置决定。</div>
+                      <div class="item-desc" id="discordRpcDesc">在 Discord 显示当前游戏状态。</div>
                     </div>
                     <m3e-switch id="swDiscordRpc" aria-labelledby="discordRpcLabel" aria-describedby="discordRpcDesc" icons="selected"></m3e-switch>
                   </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <label class="item-title" for="discordAppId">Discord Application ID</label>
-                      <div class="item-desc" id="discordAppIdHint">填写自己应用的 16–20 位纯数字 ID，不需要令牌或密钥。</div>
+                      <div class="item-desc" id="discordAppIdHint"></div>
                     </div>
                     <input class="m3-input mono" id="discordAppId" aria-describedby="discordAppIdHint" type="text" inputmode="numeric" spellcheck="false" pattern="[1-9][0-9]{15,19}" maxlength="20" placeholder="16–20 位数字" />
                   </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title" id="discordJoinLabel">在 Discord 显示加入按钮</div>
-                      <div class="item-desc" id="discordJoinDesc">开启后，其他人可从 Discord 资料卡加入你所在的公开服务器。自己的资料卡不显示按钮。</div>
+                      <div class="item-desc" id="discordJoinDesc">允许他人从 Discord 加入当前服务器。</div>
                     </div>
                     <m3e-switch id="swDiscordJoin" aria-labelledby="discordJoinLabel" aria-describedby="discordJoinDesc" icons="selected"></m3e-switch>
                   </div>
@@ -708,7 +708,7 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">尝试多开（实验性）</div>
-                      <div class="item-desc">仅请求客户端打开新窗口，不修改已有进程。部分客户端版本可能会拒绝或关闭原窗口。</div>
+                      <div class="item-desc">在新窗口启动 Roblox。</div>
                     </div>
                     <m3e-switch id="swMultiInstance" icons="selected"></m3e-switch>
                   </div>
@@ -737,7 +737,7 @@
               <div class="group-wrap">
                 <div class="group-heading">
                   <span>一键性能方案</span>
-                  <span class="heading-hint">不知道怎么调？点一个方案即可自动配好</span>
+                  <span class="heading-hint">选择一个方案</span>
                 </div>
                 <div class="preset-grid" id="enginePresetGrid">
                   <button class="preset-tile" data-engine-preset="balanced" type="button">
@@ -746,7 +746,7 @@
                       <span class="preset-tag">推荐</span>
                     </div>
                     <div class="preset-title">默认均衡</div>
-                    <div class="preset-desc">恢复官方默认设置，兼容最稳</div>
+                    <div class="preset-desc">恢复默认设置</div>
                   </button>
                   <button class="preset-tile" data-engine-preset="lowend" type="button">
                     <div class="preset-top">
@@ -781,7 +781,7 @@
                   <div class="fps-header">
                     <div class="item-copy">
                       <div class="item-title">目标帧率</div>
-                      <div class="item-desc">启动 Player 时写入 Roblox 共享用户设置，设为 0 则恢复原始帧率上限。</div>
+                      <div class="item-desc">设置 Player 帧率上限。</div>
                     </div>
                     <div class="fps-badge" id="fpsValueReadout">默认</div>
                   </div>
@@ -802,12 +802,12 @@
 
               <div class="group-wrap">
                 <h2 class="group-heading">图形与渲染</h2>
-                <div class="item-desc status-banner" id="engineAllowlistStatus" role="status">读取 Roblox Player FastFlags 允许列表仅用于提示；Flowstrap 会尝试写入格式有效的设置，客户端可能忽略名单外的项。</div>
+                <div class="item-desc status-banner" id="engineAllowlistStatus" role="status"></div>
                 <div class="m3e-list">
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">渲染引擎</div>
-                      <div class="item-desc">指定底层图形 API，Windows 日常推荐使用自动或 Direct3D 11</div>
+                      <div class="item-desc"></div>
                     </div>
                     <m3e-form-field class="m3-select-field" variant="outlined" hide-subscript="always">
                       <m3e-select class="m3-select" panel-class="m3-select-panel" id="selRenderer" aria-label="渲染引擎">
@@ -823,7 +823,7 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">光照技术</div>
-                      <div class="item-desc">尝试覆盖客户端光照技术；部分版本 Roblox 可能忽略该项</div>
+                      <div class="item-desc"></div>
                     </div>
                     <m3e-form-field class="m3-select-field" variant="outlined" hide-subscript="always">
                       <m3e-select class="m3-select" panel-class="m3-select-panel" id="selLighting" aria-label="光照技术">
@@ -838,7 +838,7 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">纹理质量</div>
-                      <div class="item-desc">调整贴图清晰度与显存占用，官方允许列表支持</div>
+                      <div class="item-desc">设置纹理质量。</div>
                     </div>
                     <m3e-form-field class="m3-select-field" variant="outlined" hide-subscript="always">
                       <m3e-select class="m3-select" panel-class="m3-select-panel" id="selTexture" aria-label="纹理质量">
@@ -854,7 +854,7 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">抗锯齿 (MSAA)</div>
-                      <div class="item-desc">降低采样倍率可减少渲染延迟，官方允许列表支持</div>
+                      <div class="item-desc">设置抗锯齿。</div>
                     </div>
                     <m3e-form-field class="m3-select-field" variant="outlined" hide-subscript="always">
                       <m3e-select class="m3-select" panel-class="m3-select-panel" id="selMsaa" aria-label="抗锯齿 MSAA">
@@ -869,35 +869,35 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">关闭高分屏缩放 (Disable DPI Scale)</div>
-                      <div class="item-desc">在 2K/4K 屏下保持原生清晰度，防止画面与 UI 发糊（官方允许）</div>
+                      <div class="item-desc"></div>
                     </div>
                     <m3e-switch id="swDisableDpi" icons="selected"></m3e-switch>
                   </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">简化草地渲染</div>
-                      <div class="item-desc">隐藏多余草地细节并降低摆动，户外场景明显提帧（官方允许）</div>
+                      <div class="item-desc"></div>
                     </div>
                     <m3e-switch id="swReduceGrass" icons="selected"></m3e-switch>
                   </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">灰色纯净天空</div>
-                      <div class="item-desc">以纯灰背景替代复杂天空盒，减少视觉干扰（官方允许）</div>
+                      <div class="item-desc"></div>
                     </div>
                     <m3e-switch id="swGraySky" icons="selected"></m3e-switch>
                   </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">禁用玩家阴影</div>
-                      <div class="item-desc">尝试将客户端阴影强度设为 0；Roblox 可能忽略该设置</div>
+                      <div class="item-desc"></div>
                     </div>
                     <m3e-switch id="swDisableShadows" icons="selected"></m3e-switch>
                   </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">禁用 Alt+Enter 全屏切换</div>
-                      <div class="item-desc">防止快捷键误触独占全屏（官方允许）</div>
+                      <div class="item-desc"></div>
                     </div>
                     <m3e-switch id="swDisableAltEnter" icons="selected"></m3e-switch>
                   </div>
@@ -928,7 +928,7 @@
                 <div class="m3e-list-item">
                   <div class="item-copy">
                     <div class="item-title">应用到当前房间</div>
-                    <div class="item-desc">保存设置，正常关闭 Player 后重新加入同一公开服务器。</div>
+                    <div class="item-desc">保存设置并重连当前服务器。</div>
                   </div>
                   <m3e-button id="flagsRejoin" variant="tonal"><span class="ico sm" slot="icon" data-ico="refresh"></span>保存并重连原房</m3e-button>
                 </div>
@@ -1074,7 +1074,7 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">替换范围</div>
-                      <div class="item-desc">下次用 Flowstrap 启动 Player 时应用或恢复，不影响 Studio。游戏自行加载的字体可能不变。</div>
+                      <div class="item-desc">设置 Player 游戏字体。</div>
                     </div>
                     <m3e-segmented-button class="connected-group" id="fontScope" aria-label="字体替换范围">
                       <m3e-button-segment value="all" checked>常用游戏字体</m3e-button-segment>
@@ -1101,7 +1101,7 @@
                     <div class="ap-head">
                       <div>
                         <h2>主题配色</h2>
-                        <div class="item-desc">莫奈动态取色 · 所有界面与图标联动</div>
+                        <div class="item-desc">动态配色</div>
                       </div>
                       <m3e-button-group id="seedMode" variant="connected" aria-label="主题配色来源">
                         <m3e-button variant="tonal" toggle value="fixed" selected>固定</m3e-button>
@@ -1167,6 +1167,14 @@
                     </div>
                   </div>
                   <div class="ap-card ap-bento">
+                    <div class="ap-tile ap-wide">
+                      <strong>语言</strong>
+                      <m3e-segmented-button class="connected-group ap-stretch" id="languageChips" aria-label="语言">
+                        <m3e-button-segment value="system" data-locale="system" checked>跟随系统</m3e-button-segment>
+                        <m3e-button-segment value="zh-CN" data-locale="zh-CN">中文</m3e-button-segment>
+                        <m3e-button-segment value="en" data-locale="en">English</m3e-button-segment>
+                      </m3e-segmented-button>
+                    </div>
                     <div class="ap-tile">
                       <strong>明暗模式</strong>
                       <m3e-segmented-button class="connected-group ap-stretch" id="schemeChips" aria-label="明暗模式">
@@ -1183,7 +1191,7 @@
                       </m3e-segmented-button>
                     </div>
                     <div class="ap-tile ap-wide">
-                      <div><strong>色彩方案</strong> <span class="item-desc">一键切换莫奈色相算法</span></div>
+                      <div><strong>色彩方案</strong></div>
                       <m3e-segmented-button class="connected-group ap-stretch" id="variantChips" aria-label="色彩方案">
                         <m3e-button-segment value="expressive" data-variant="expressive" checked>Expressive</m3e-button-segment>
                         <m3e-button-segment value="tonal-spot" data-variant="tonal-spot">Tonal Spot</m3e-button-segment>
@@ -1192,7 +1200,7 @@
                       </m3e-segmented-button>
                     </div>
                     <div class="ap-tile ap-wide ap-tile-motion">
-                      <div><strong>Expressive 弹性动效</strong><div class="item-desc">开启形态变换与物理弹簧回弹</div></div>
+                      <div><strong>Expressive 弹性动效</strong><div class="item-desc"></div></div>
                       <m3e-switch id="swExpressiveMotion" aria-label="Expressive 弹性动效" icons="selected" checked></m3e-switch>
                     </div>
                   </div>
@@ -1202,7 +1210,6 @@
                     <div class="ap-head">
                       <div>
                         <h2>启动窗口样式</h2>
-                        <div class="item-desc">启动 Player 时的视觉风格预览</div>
                       </div>
                       <m3e-button variant="tonal" id="previewSplashBtn">预览小窗</m3e-button>
                     </div>
@@ -1217,7 +1224,7 @@
                     </div>
                     <div class="ap-sample-row">
                       <span class="ap-logo" aria-hidden="true"></span>
-                      <div><strong>Flowstrap 组件联动</strong><div class="item-desc">按钮 · 标签 · 图标同步配色</div></div>
+                      <div><strong>Flowstrap 组件联动</strong><div class="item-desc"></div></div>
                       <div class="ap-samples"><span>主要操作</span><span>次要</span><span>强调</span></div>
                     </div>
                   </div>
@@ -1232,7 +1239,7 @@
                     <div class="about-mark-badge"><span class="ap-logo" aria-hidden="true"></span></div>
                     <div class="about-hero-titles">
                       <h2>Flowstrap</h2>
-                      <p class="about-hero-desc">由 Flowstrap 社区开发的开源 Windows Roblox 启动器，采用 Material 3 Expressive 设计，支持多账号、Mods、FastFlags、叠加层与即时回放。</p>
+                      <p class="about-hero-desc">开源 Windows Roblox 启动器，支持多账号、Mods、FastFlags、叠加层和即时回放。</p>
                     </div>
                   </div>
                   <div class="about-card-actions">
@@ -1250,7 +1257,7 @@
                   <div class="about-support-top">
                     <span class="about-support-eyebrow"><span class="ico-afdian sm" aria-hidden="true"></span>爱发电</span>
                     <h3>支持与鸣谢</h3>
-                    <p>由 Flowstrap 社区维护的开源项目，随缘更新。感谢每一位发电支持的朋友，你的昵称会出现在鸣谢名单里。</p>
+                    <p>感谢在爱发电支持 Flowstrap 的朋友。</p>
                   </div>
                   <div class="about-card-actions">
                     <m3e-button variant="filled" id="openCredits">
@@ -1339,7 +1346,7 @@
                   <div class="app-update-summary">
                     <div class="item-title" id="installedChannel">当前版本</div>
                     <div id="appVersionPill"></div>
-                    <div class="item-desc" id="appUpdateStatusLine" role="status">打开时自动检查并下载，退出时安装。</div>
+                    <div class="item-desc" id="appUpdateStatusLine" role="status">自动下载更新并在退出时安装。</div>
                     <m3e-linear-progress-indicator id="appUpdateProgress" aria-label="启动器下载进度" max="100" value="0" hidden></m3e-linear-progress-indicator>
                   </div>
                 </div>
@@ -1363,7 +1370,7 @@
                 <div class="about-license-card">
                   <div class="about-license-copy">
                     <div class="about-license-title">GNU General Public License v3.0（GPL-3.0）</div>
-                    <div class="about-license-desc">Flowstrap 由 Flowstrap 社区开源维护，为独立第三方启动器，与 Roblox Corporation 无隶属关系。</div>
+                    <div class="about-license-desc">Flowstrap 是独立的第三方启动器，与 Roblox Corporation 无隶属关系。</div>
                   </div>
                   <m3e-button variant="tonal" data-official-link="license">
                     <span class="ico sm" slot="icon" data-ico="code"></span>查看许可
@@ -1411,7 +1418,7 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title" id="gameFolderPath" dir="auto">正在读取安装位置…</div>
-                      <div class="item-desc">更改位置时，会一起迁移 Player、Studio、安装包缓存和资源备份。</div>
+                      <div class="item-desc">更改 Roblox 文件夹位置。</div>
                       <div class="item-desc" id="gameFolderStatus" role="status" hidden></div>
                     </div>
                     <div class="heading-actions">
@@ -1437,7 +1444,7 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">部署分支</div>
-                      <div class="item-desc" id="channelDescText">LIVE 为官方正式分支，日常游玩最稳定</div>
+                      <div class="item-desc" id="channelDescText">官方正式版</div>
                     </div>
                     <m3e-form-field class="m3-select-field" variant="outlined" hide-subscript="always">
                       <m3e-select class="m3-select" panel-class="m3-select-panel" id="selChannel" aria-label="部署分支">
@@ -1452,21 +1459,21 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">启动前检查更新</div>
-                      <div class="item-desc">关闭后优先使用本地版本。客户端缺失或损坏时，启动器仍会自动安装或修复。</div>
+                      <div class="item-desc">启动前检查并更新 Roblox。</div>
                     </div>
                     <m3e-switch id="swAutoUpdate" icons="selected" checked></m3e-switch>
                   </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">客户端状态</div>
-                      <div class="item-desc" id="updateStatusLine">检查后自动安装或更新，不会启动游戏。</div>
+                      <div class="item-desc" id="updateStatusLine">检查并更新 Roblox。</div>
                     </div>
                     <span class="version-pill" id="installStatusPill">未检测</span>
                   </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">Roblox 网络通道</div>
-                      <div class="item-desc">仅加速游戏进程的加速器会漏掉启动器。自动模式在直连失败时自动启用转发层，涵盖更新检测、客户端下载与启动票据获取。</div>
+                      <div class="item-desc"></div>
                     </div>
                     <m3e-form-field class="m3-select-field" variant="outlined" hide-subscript="always" style="min-width: 268px;">
                       <m3e-select class="m3-select" panel-class="m3-select-panel" id="selDeployNetMode" aria-label="Roblox 网络通道">
@@ -1519,7 +1526,7 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">目标客户端</div>
-                      <div class="item-desc">分别指定 Player 或 Studio 的版本，数据源来自 setup-rbxcdn 社区归档与官方 DeployHistory</div>
+                      <div class="item-desc">选择 Player 或 Studio 版本。</div>
                     </div>
                     <m3e-form-field class="m3-select-field" variant="outlined" hide-subscript="always">
                       <m3e-select class="m3-select" panel-class="m3-select-panel" id="selVersionTarget" aria-label="目标客户端">
@@ -1532,7 +1539,7 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">选择历史版本</div>
-                      <div class="item-desc">点击右上角拉取近期发布的历史版本，选中后锁定该版本</div>
+                      <div class="item-desc">选择并锁定历史版本。</div>
                     </div>
                     <m3e-form-field class="m3-select-field" variant="outlined" hide-subscript="always" style="min-width: 240px;">
                       <m3e-select class="m3-select" panel-class="m3-select-panel" id="selCustomVersion" aria-label="历史版本">
@@ -1544,7 +1551,7 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">手动指定版本哈希</div>
-                      <div class="item-desc" id="customVersionStatus">当前跟随分支最新；也可直接粘贴 version-xxxxxxxxxxxxxxxx 立即下载</div>
+                      <div class="item-desc" id="customVersionStatus">输入 Roblox 版本号。</div>
                     </div>
                     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
                       <m3e-form-field class="m3-select-field m3-text-field" variant="outlined" hide-subscript="always" style="width: 230px; flex-basis: 230px;">
@@ -1577,7 +1584,7 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">导出或恢复全部设置</div>
-                      <div class="item-desc">将外观、引擎、FastFlags 与渠道设置导出为 JSON 备份文件，换电脑时一键恢复。</div>
+                      <div class="item-desc">备份或恢复 Flowstrap 设置。</div>
                     </div>
                     <div class="heading-actions">
                       <m3e-button variant="tonal" id="importFullConfigBtn">
@@ -1724,7 +1731,7 @@
       <div class="account-login-box">
         <div class="item-copy">
           <div class="item-title">使用 Roblox 官方页面登录（推荐）</div>
-          <div class="item-desc">打开独立登录窗口，自行完成账号密码、双重验证或人机校验；成功后自动加密保存并清理临时 Cookie。</div>
+          <div class="item-desc">打开 Roblox 登录窗口并添加启动账号。</div>
         </div>
         <m3e-button variant="filled" id="openOfficialLoginBtn" autofocus>
           <span class="ico sm" slot="icon" data-ico="globe"></span>
@@ -1798,7 +1805,7 @@
       </div>
       <div id="modDescription"></div>
       <dl id="modFacts"></dl>
-      <div class="item-desc">只安装你信任的资源。新包默认停用，在「已安装」中启用并保存，下次启动 Player 时应用。</div>
+      <div class="item-desc">管理已安装的资源包。</div>
       <div class="modal-actions"><m3e-button id="modDetailAction" variant="filled"></m3e-button></div>
     </dialog>
     <dialog class="modal-dialog mod-dialog" id="modSources" aria-labelledby="modSourcesTitle">
@@ -1807,7 +1814,7 @@
         <m3e-icon-button type="submit" variant="standard" aria-label="关闭"><span class="ico" data-ico="close"></span></m3e-icon-button>
       </form>
       <div class="m3e-list-item">
-        <div class="item-copy"><div class="item-title">启动时检查更新</div><div class="item-desc">仅检查已安装资源的来源，不自动下载。</div></div>
+        <div class="item-copy"><div class="item-title">启动时检查更新</div><div class="item-desc">检查已安装资源的更新。</div></div>
         <m3e-switch id="modAutoCheck" icons="selected"></m3e-switch>
       </div>
       <div id="modSourceList"></div>
@@ -1843,7 +1850,7 @@
         <span class="version-pill" id="gameMovePercent">0%</span>
       </div>
       <m3e-linear-progress-indicator id="gameMoveProgress" aria-label="Roblox 迁移进度" max="100" value="0"></m3e-linear-progress-indicator>
-      <div class="item-desc" id="gameMoveHelp">校验通过后才会清理原文件。迁移期间请勿启动 Roblox 或断开磁盘。</div>
+      <div class="item-desc" id="gameMoveHelp">迁移 Roblox 文件期间请保持磁盘连接。</div>
       <div class="modal-actions"><m3e-button variant="tonal" id="cancelGameMove">取消迁移</m3e-button></div>
     </dialog>
 

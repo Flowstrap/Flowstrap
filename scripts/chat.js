@@ -1,3 +1,4 @@
+import './i18n.js';
 import './release-guard.js';
 import '@m3e/web/theme';
 import '@m3e/web/icon-button';
