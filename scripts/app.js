@@ -661,7 +661,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 
     selectSegment('schemeChips', segment => segment.dataset.scheme === state.theme.scheme);
     selectSegment('contrastChips', segment => segment.dataset.contrast === state.contrast);
-    selectSegment('languageChips', segment => segment.dataset.locale === getLocalePref());
+    const selLanguage = document.getElementById('selLanguage');
+    if (selLanguage) selLanguage.value = getLocalePref();
     let matchedPreset = null;
     document.querySelectorAll('#seedSwatches .swatch-tile').forEach(btn => {
       const match = btn.dataset.color.toLowerCase() === state.theme.color.toLowerCase();
@@ -2316,14 +2317,16 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     const customPicker = document.getElementById('customSeedPicker');
     customPicker.addEventListener('input', applyCustomSeed);
     customPicker.addEventListener('change', applyCustomSeed);
-    document.querySelectorAll('#languageChips m3e-button-segment').forEach(btn => {
-      btn.addEventListener('change', () => {
-        if (!btn.checked) return;
-        setLocale(btn.dataset.locale);
+    const selLanguageEl = document.getElementById('selLanguage');
+    if (selLanguageEl) {
+      selLanguageEl.value = getLocalePref();
+      selLanguageEl.addEventListener('change', e => {
+        setLocale(e.target.value);
       });
-    });
+    }
     onLocaleChange((_locale, pref) => {
-      selectSegment('languageChips', segment => segment.dataset.locale === pref);
+      const el = document.getElementById('selLanguage');
+      if (el && el.value !== pref) el.value = pref;
       updateKPIs();
     });
     document.querySelectorAll('#schemeChips m3e-button-segment').forEach(btn => {

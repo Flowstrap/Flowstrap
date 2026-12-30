@@ -1167,13 +1167,16 @@
                     </div>
                   </div>
                   <div class="ap-card ap-bento">
-                    <div class="ap-tile ap-wide">
+                    <div class="ap-tile ap-wide ap-tile-motion">
                       <strong>语言</strong>
-                      <m3e-segmented-button class="connected-group ap-stretch" id="languageChips" aria-label="语言">
-                        <m3e-button-segment value="system" data-locale="system" checked>跟随系统</m3e-button-segment>
-                        <m3e-button-segment value="zh-CN" data-locale="zh-CN">中文</m3e-button-segment>
-                        <m3e-button-segment value="en" data-locale="en">English</m3e-button-segment>
-                      </m3e-segmented-button>
+                      <m3e-form-field class="m3-select-field" variant="outlined" hide-subscript="always" style="min-width: 180px;">
+                        <m3e-select class="m3-select" panel-class="m3-select-panel" id="selLanguage" aria-label="语言">
+                          <span slot="arrow" class="ico sm" data-ico="chevronDown" aria-hidden="true"></span>
+                          <m3e-option value="system" selected>跟随系统</m3e-option>
+                          <m3e-option value="zh-CN">中文</m3e-option>
+                          <m3e-option value="en">English</m3e-option>
+                        </m3e-select>
+                      </m3e-form-field>
                     </div>
                     <div class="ap-tile">
                       <strong>明暗模式</strong>
