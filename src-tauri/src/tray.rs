@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager,
+    AppHandle, Manager, WebviewWindow, WebviewWindowBuilder,
 };
 
 const ID: &str = "main";
@@ -42,14 +42,55 @@ fn set_webview_suspended(_window: &tauri::WebviewWindow, _suspend: bool) {}
 
 pub(crate) fn show(app: &AppHandle) {
     let state = app.state::<RuntimeState>();
-    state.main_visible.store(true, Ordering::Release);
-    state.installations_dirty.store(true, Ordering::Release);
     if let Some(main) = app.get_webview_window("main") {
+        state.main_visible.store(true, Ordering::Release);
+        state.installations_dirty.store(true, Ordering::Release);
         set_webview_suspended(&main, false);
         let _ = main.show();
         let _ = main.unminimize();
         let _ = main.set_focus();
+        return;
     }
+
+    if state
+        .main_recreating
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+
+    let Some(config) = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|config| config.label == "main")
+        .cloned()
+    else {
+        state.main_recreating.store(false, Ordering::Release);
+        toast(app, "无法重新打开 Flowstrap：找不到主窗口配置");
+        return;
+    };
+
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let result = WebviewWindowBuilder::from_config(&app, &config)
+            .and_then(|builder| builder.build());
+        match result {
+            Ok(main) => {
+                attach_main_window_events(&app, &main);
+                let state = app.state::<RuntimeState>();
+                state.main_visible.store(true, Ordering::Release);
+                state.installations_dirty.store(true, Ordering::Release);
+                let _ = main.set_focus();
+            }
+            Err(error) => toast(&app, &format!("无法重新打开 Flowstrap：{error}")),
+        }
+        app.state::<RuntimeState>()
+            .main_recreating
+            .store(false, Ordering::Release);
+    });
 }
 
 fn ensure(app: &AppHandle) -> tauri::Result<()> {
@@ -104,6 +145,10 @@ pub(crate) fn setup(app: &AppHandle) {
     let Some(main) = app.get_webview_window("main") else {
         return;
     };
+    attach_main_window_events(app, &main);
+}
+
+fn attach_main_window_events(app: &AppHandle, main: &WebviewWindow) {
     let app = app.clone();
     main.on_window_event(move |event| {
         let tauri::WindowEvent::CloseRequested { api, .. } = event else {
@@ -133,6 +178,49 @@ pub(crate) fn setup(app: &AppHandle) {
             }
         }
     });
+}
+
+/// Release the main WebView after a successful game launch when the launcher
+/// is already in the tray. The tray process stays alive and recreates the
+/// window when the user opens it again.
+pub(crate) fn destroy_main_if_in_tray(app: &AppHandle) {
+    let state = app.state::<RuntimeState>();
+    if !state.keep_in_background.load(Ordering::Acquire)
+        || state.exiting.load(Ordering::Acquire)
+    {
+        return;
+    }
+    if state.main_visible.load(Ordering::Acquire) {
+        return;
+    }
+    if app.get_webview_window("main").is_none() {
+        state.main_visible.store(false, Ordering::Release);
+        return;
+    }
+
+    // Launch completion runs on the worker thread. WebView2 window destruction
+    // must be dispatched to Tauri's UI thread on Windows.
+    let app = app.clone();
+    let callback_app = app.clone();
+    if let Err(error) = app.run_on_main_thread(move || {
+        let state = callback_app.state::<RuntimeState>();
+        // The user may have reopened the tray window while the UI callback was
+        // waiting in the event queue. Keep the newly visible window alive.
+        if !state.keep_in_background.load(Ordering::Acquire)
+            || state.exiting.load(Ordering::Acquire)
+            || state.main_visible.load(Ordering::Acquire)
+        {
+            return;
+        }
+        let Some(main) = callback_app.get_webview_window("main") else {
+            return;
+        };
+        if let Err(error) = main.destroy() {
+            eprintln!("Flowstrap: failed to destroy tray main window: {error}");
+        }
+    }) {
+        eprintln!("Flowstrap: failed to dispatch tray main window destruction: {error}");
+    }
 }
 
 // Write only this setting. Closing immediately after a toggle must work without

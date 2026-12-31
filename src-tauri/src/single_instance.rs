@@ -222,20 +222,32 @@ mod platform {
     }
 
     fn handle_incoming(app: &AppHandle, message: IncomingMessage) {
-        crate::tray::show(app);
-        if let IncomingMessage::Protocol(result) = message {
-            let state = app.state::<crate::RuntimeState>();
-            let event_payload: Result<bool, String> = match result {
-                Ok(uri) => {
-                    *crate::lock(&state.pending_protocol) = Some(Ok(uri));
-                    Ok(true)
+        match message {
+            IncomingMessage::ActivateOnly => crate::tray::show(app),
+            IncomingMessage::Protocol(result) => {
+                let state = app.state::<crate::RuntimeState>();
+                let event_payload: Result<bool, String> = match result {
+                    Ok(uri) => {
+                        *crate::lock(&state.pending_protocol) = Some(Ok(uri));
+                        Ok(true)
+                    }
+                    Err(error) => {
+                        *crate::lock(&state.pending_protocol) = None;
+                        Err(error)
+                    }
+                };
+
+                // Keep an existing hidden window in the tray. Its frontend is
+                // still alive and can consume the launch event, after which
+                // launch completion releases the window and its WebView2.
+                // When the window was already destroyed, recreate it so the
+                // normal hydrate path can consume pending_protocol.
+                if app.get_webview_window("main").is_none() {
+                    crate::tray::show(app);
+                } else {
+                    let _ = app.emit("flowstrap:protocol-launch", event_payload);
                 }
-                Err(error) => {
-                    *crate::lock(&state.pending_protocol) = None;
-                    Err(error)
-                }
-            };
-            let _ = app.emit("flowstrap:protocol-launch", event_payload);
+            }
         }
     }
 }

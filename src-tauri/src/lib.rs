@@ -63,6 +63,7 @@ pub struct RuntimeState {
     files: Mutex<()>,
     keep_in_background: AtomicBool,
     exiting: AtomicBool,
+    pub(crate) main_recreating: AtomicBool,
     pub(crate) player_running: AtomicBool,
     pub(crate) main_visible: AtomicBool,
     pub(crate) installations_dirty: AtomicBool,
@@ -387,6 +388,9 @@ fn launch(app:AppHandle,mut request:LaunchRequest)->Result<(),String>{
         match result {
             Ok(result)=>{
                 app.state::<RuntimeState>().installations_dirty.store(true, Ordering::Release);
+                if result.started {
+                    tray::destroy_main_if_in_tray(&app);
+                }
                 let _=app.emit("flowstrap:launch-result",result);
             }
             Err(error)=>{let _=app.emit("flowstrap:launch-result",json!({"started":false,"mode":mode,"error":error}));}

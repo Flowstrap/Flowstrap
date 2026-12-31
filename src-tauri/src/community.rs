@@ -482,6 +482,9 @@ fn github_mirror_candidates(url: &Url) -> Vec<Url> {
         .trim_end_matches('.')
         .to_ascii_lowercase();
     let mut routes = Vec::new();
+    if let Some(proxy) = flowstrap_proxy_url(url) {
+        routes.push(proxy);
+    }
     let mut push = |raw: String| {
         if let Ok(parsed) = checked_url(&raw) {
             if !routes.contains(&parsed) {
@@ -489,9 +492,6 @@ fn github_mirror_candidates(url: &Url) -> Vec<Url> {
             }
         }
     };
-    if let Some(proxy) = flowstrap_proxy_url(url) {
-        routes.push(proxy);
-    }
     match host.as_str() {
         "raw.githubusercontent.com" => {
             let trimmed = url.path().trim_start_matches('/');

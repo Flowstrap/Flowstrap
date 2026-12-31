@@ -891,7 +891,7 @@ dependencies = [
 
 [[package]]
 name = "flowstrap"
-version = "0.1.6-alpha"
+version = "0.1.10-alpha"
 dependencies = [
  "base64 0.22.1",
  "chrono",
