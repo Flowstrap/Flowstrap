@@ -231,6 +231,22 @@ try {
   await checkSeed('fixed', pinned);
   assert.equal(await readLogoMark(), pinnedLogoMark);
   assert.notEqual(await readBannerMarkup(), fixedBannerMarkup);
+
+  // Verify live bidirectional language switching (zh-CN -> en -> zh-CN -> system)
+  const readSelectTrigger = selector => launcher.locator(selector).evaluate(el => (el.shadowRoot?.textContent || '').trim());
+  await launcher.locator('#selLanguage').click();
+  await launcher.getByRole('option', { name: 'English' }).click();
+  await launcher.waitForFunction(() => document.documentElement.lang === 'en' && document.getElementById('topBarTitle')?.textContent === 'Appearance');
+  assert.equal(await launcher.locator('#desktopNav [data-page="home"] .nav-text').textContent(), 'Overview');
+  assert.equal(await readSelectTrigger('#selRenderer'), 'Auto');
+  await launcher.locator('#selLanguage').click();
+  await launcher.getByRole('option', { name: '中文' }).click();
+  await launcher.waitForFunction(() => document.documentElement.lang === 'zh-CN' && document.getElementById('topBarTitle')?.textContent === '外观');
+  assert.equal(await launcher.locator('#desktopNav [data-page="home"] .nav-text').textContent(), '概览');
+  assert.equal(await readSelectTrigger('#selRenderer'), '自动');
+  await launcher.locator('#selLanguage').click();
+  await launcher.getByRole('option', { name: '跟随系统' }).click();
+  await launcher.waitForFunction(() => localStorage.getItem('flowstrap_locale_v1') === 'system');
   await launcher.close();
 
   // Browser preview has no native installer bridge. Only supply update metadata.

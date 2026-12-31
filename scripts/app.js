@@ -2321,7 +2321,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     if (selLanguageEl) {
       selLanguageEl.value = getLocalePref();
       selLanguageEl.addEventListener('change', e => {
-        setLocale(e.target.value);
+        const next = e.currentTarget?.value || selLanguageEl.value;
+        if (next) void setLocale(next);
       });
     }
     onLocaleChange((_locale, pref) => {

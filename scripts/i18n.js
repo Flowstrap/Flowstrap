@@ -14,6 +14,7 @@ let activeLocale = resolveLocale(currentPref);
 let activeStrings = {};
 let activePatterns = [];
 let applying = false;
+let applySeq = 0;
 let observer = null;
 let channel = null;
 
@@ -176,28 +177,64 @@ function translateTree(root, useStoredSource = false) {
       for (const el of root.querySelectorAll('*')) translateElementAttrs(el, useStoredSource);
     }
   } finally {
+    // Discard self-caused mutation records synchronously before releasing `applying`,
+    // otherwise the MutationObserver microtask overwrites origText/origAttrs with translations.
+    observer?.takeRecords();
+    applying = false;
+  }
+}
+
+function refreshSelectControls() {
+  applying = true;
+  try {
+    for (const select of document.querySelectorAll('m3e-select')) {
+      try {
+        // m3e-option caches its label on slotchange (not characterData), and m3e-select
+        // renders that cached option.label in its trigger. Dispatching slotchange on each
+        // option's default slot refreshes option.label in place without replacing text nodes.
+        for (const option of select.querySelectorAll('m3e-option')) {
+          option.shadowRoot?.querySelector('slot:not([name])')?.dispatchEvent(new Event('slotchange'));
+        }
+        const marker = document.createComment('');
+        select.appendChild(marker);
+        marker.remove();
+        select.requestUpdate?.();
+      } catch (_) {}
+    }
+  } finally {
+    observer?.takeRecords();
     applying = false;
   }
 }
 
 function applyTitle() {
-  if (!origText.has(document)) {
-    origText.set(document, document.title || '');
+  applying = true;
+  try {
+    if (!origText.has(document)) {
+      origText.set(document, document.title || '');
+    }
+    const source = origText.get(document);
+    if (!source) return;
+    document.title = activeLocale === 'zh-CN' ? (activeStrings[source] ?? source) : lookup(source);
+  } finally {
+    observer?.takeRecords();
+    applying = false;
   }
-  const source = origText.get(document);
-  if (!source) return;
-  document.title = activeLocale === 'zh-CN' ? (activeStrings[source] ?? source) : lookup(source);
 }
 
 async function applyActiveLocale(pref, { broadcast = false } = {}) {
+  const seq = ++applySeq;
   currentPref = pref;
-  activeLocale = resolveLocale(pref);
-  const pack = await loadLocalePack(activeLocale);
+  const targetLocale = resolveLocale(pref);
+  const pack = await loadLocalePack(targetLocale);
+  if (seq !== applySeq) return;
+  activeLocale = targetLocale;
   activeStrings = pack.strings;
   activePatterns = pack.patterns;
   document.documentElement.lang = activeLocale;
   applyTitle();
   translateTree(document.documentElement, true);
+  refreshSelectControls();
   if (broadcast) {
     try { channel?.postMessage({ pref }); } catch (_) {}
   }
@@ -270,6 +307,7 @@ function setupObserver() {
         }
       }
     } finally {
+      observer?.takeRecords();
       applying = false;
     }
   });
@@ -295,7 +333,12 @@ function setupCrossWindowSync() {
   window.addEventListener('storage', event => {
     if (event.key === LOCALE_STORAGE_KEY) {
       const pref = readStoredPref();
-      applyActiveLocale(pref, { broadcast: false });
+      void applyActiveLocale(pref, { broadcast: false });
+    }
+  });
+  window.addEventListener('languagechange', () => {
+    if (currentPref === 'system') {
+      void applyActiveLocale('system', { broadcast: false });
     }
   });
 }
