@@ -157,17 +157,10 @@ fn candidates_for_peers(ip: Ipv4Addr, peers: &[Ipv4Addr], has_relay: bool) -> Ve
     let edge = roblox_edge(ip);
     let mut list = Vec::with_capacity(8);
     if has_relay {
-        // Prefer TCP :443 probes inside the relay worker first so WFP
-        // accelerators that intercept TCP+UDP (bypassing ICMP) still report
-        // the accelerated RTT.
-        for &peer in &ranked {
-            push_unique(&mut list, Probe::RelayTls(peer));
-        }
-        if let Some(edge) = edge {
-            push_unique(&mut list, Probe::RelayTls(edge));
-        } else if public(ip) && !ranked.contains(&ip) {
-            push_unique(&mut list, Probe::RelayTls(ip));
-        }
+        // Prefer ICMP inside the relay worker before TLS: live tests under UU
+        // showed ICMP stays steady (78-79 ms) while TLS through a proxied
+        // process name can spike or route slowly (e.g. msedgewebview2.exe ~508 ms).
+        // Synthetic 0-1 ms TUN ICMP replies are still rejected by accept_icmp_rtt().
         push_unique(&mut list, Probe::RelayIcmp(ip));
         for &peer in &ranked {
             if peer != ip {
@@ -178,6 +171,14 @@ fn candidates_for_peers(ip: Ipv4Addr, peers: &[Ipv4Addr], has_relay: bool) -> Ve
             if edge != ip {
                 push_unique(&mut list, Probe::RelayIcmp(edge));
             }
+        }
+        for &peer in &ranked {
+            push_unique(&mut list, Probe::RelayTls(peer));
+        }
+        if let Some(edge) = edge {
+            push_unique(&mut list, Probe::RelayTls(edge));
+        } else if public(ip) && !ranked.contains(&ip) {
+            push_unique(&mut list, Probe::RelayTls(ip));
         }
     }
     push_unique(&mut list, Probe::DirectIcmp(ip));
@@ -725,11 +726,11 @@ mod tests {
         assert_eq!(
             candidates_for_peers(udmux, &[unrelated_cdn, discovered], true),
             vec![
-                Probe::RelayTls(discovered),
-                Probe::RelayTls(edge),
                 Probe::RelayIcmp(udmux),
                 Probe::RelayIcmp(discovered),
                 Probe::RelayIcmp(edge),
+                Probe::RelayTls(discovered),
+                Probe::RelayTls(edge),
                 Probe::DirectIcmp(udmux),
                 Probe::PopIcmp(discovered),
                 Probe::PopTls(discovered),
@@ -737,16 +738,16 @@ mod tests {
                 Probe::PopTls(edge),
             ]
         );
-        // Non-128.116 Roblox servers (e.g. 209.206.41.10) still probe via relay TLS & ICMP!
+        // Non-128.116 Roblox servers (e.g. 209.206.41.10) still probe via relay ICMP & TLS!
         let alt_server: Ipv4Addr = "209.206.41.10".parse().unwrap();
         let alt_peer: Ipv4Addr = "209.206.41.3".parse().unwrap();
         assert_eq!(
             candidates_for_peers(alt_server, &[alt_peer, unrelated_cdn], true),
             vec![
-                Probe::RelayTls(alt_peer),
-                Probe::RelayTls(alt_server),
                 Probe::RelayIcmp(alt_server),
                 Probe::RelayIcmp(alt_peer),
+                Probe::RelayTls(alt_peer),
+                Probe::RelayTls(alt_server),
                 Probe::DirectIcmp(alt_server),
                 Probe::PopIcmp(alt_peer),
                 Probe::PopTls(alt_peer),
@@ -756,8 +757,8 @@ mod tests {
         assert_eq!(
             candidates_for_peers(alt_server, &[], true),
             vec![
-                Probe::RelayTls(alt_server),
                 Probe::RelayIcmp(alt_server),
+                Probe::RelayTls(alt_server),
                 Probe::DirectIcmp(alt_server),
                 Probe::PopTls(alt_server),
             ]
