@@ -105,6 +105,9 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     customApps: [],
     engine: {
       fps: 0,
+      resolutionMode: 'default',
+      resolutionWidth: 1920,
+      resolutionHeight: 1080,
       renderer: 'Automatic',
       lighting: 'Game',
       texture: 'Auto',
@@ -473,6 +476,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
       ? backend.playerAllowedFlags
       : [...FALLBACK_ALLOWED_FLAGS];
     state.playerAllowlistUpdatedAt = backend.playerAllowlistUpdatedAt || null;
+    loadDisplayInfo();
     initRender();
   }
 
@@ -866,6 +870,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
   function applyEnginePreset(presetId) {
     if (presetId === 'balanced') {
       state.engine.fps = 0;
+      state.engine.resolutionMode = 'default';
       state.engine.renderer = 'Automatic';
       state.engine.lighting = 'Game';
       state.engine.texture = 'Auto';
@@ -1331,6 +1336,80 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     });
   }
 
+  let cachedDisplayInfo = null;
+  function loadDisplayInfo() {
+    if (!isTauri) {
+      cachedDisplayInfo = {
+        width: Math.max(640, Math.round((window.screen?.width || 1920) * (window.devicePixelRatio || 1))),
+        height: Math.max(480, Math.round((window.screen?.height || 1080) * (window.devicePixelRatio || 1))),
+        refreshRate: 60,
+        dpiScalePercent: Math.round((window.devicePixelRatio || 1) * 100),
+        supportedModes: []
+      };
+      syncResolutionUI();
+      return;
+    }
+    tauri.call('get_display_info').then(info => {
+      if (info && info.width && info.height) {
+        cachedDisplayInfo = info;
+        syncResolutionUI();
+      }
+    }).catch(() => {});
+  }
+
+  function clampResolutionDim(raw, min, max, fallback) {
+    const n = Math.round(Number(raw));
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(min, Math.min(max, n));
+  }
+
+  function syncResolutionUI() {
+    const mode = ['default', 'window', 'display'].includes(state.engine.resolutionMode)
+      ? state.engine.resolutionMode
+      : 'default';
+    const w = clampResolutionDim(state.engine.resolutionWidth, 640, 7680, 1920);
+    const h = clampResolutionDim(state.engine.resolutionHeight, 480, 4320, 1080);
+    state.engine.resolutionMode = mode;
+    state.engine.resolutionWidth = w;
+    state.engine.resolutionHeight = h;
+
+    const readout = document.getElementById('resolutionValueReadout');
+    const desc = document.getElementById('resolutionModeDesc');
+    const infoLine = document.getElementById('displayInfoLine');
+    const controls = document.getElementById('resolutionControls');
+    const widthInput = document.getElementById('resolutionWidthInput');
+    const heightInput = document.getElementById('resolutionHeightInput');
+
+    if (readout) {
+      readout.textContent = mode === 'default' ? '跟随系统' : `${w}×${h}`;
+    }
+    if (desc) {
+      if (mode === 'window') {
+        desc.textContent = '启动后自动调整并居中 Roblox 游戏窗口客户区分辨率，适合任意自定义尺寸。';
+      } else if (mode === 'display') {
+        desc.textContent = '启动时临时切换主显示器独占分辨率，游戏或启动器退出后自动恢复原分辨率。';
+      } else {
+        desc.textContent = '保持默认，不修改游戏窗口或显示器分辨率。';
+      }
+    }
+    if (infoLine) {
+      if (cachedDisplayInfo?.width && cachedDisplayInfo?.height) {
+        const dpiNote = cachedDisplayInfo.dpiScalePercent > 100
+          ? ` · 系统缩放 ${cachedDisplayInfo.dpiScalePercent}%（建议开启下方「关闭高分屏缩放」防发糊）`
+          : '';
+        infoLine.textContent = `当前主屏 ${cachedDisplayInfo.width}×${cachedDisplayInfo.height} @ ${cachedDisplayInfo.refreshRate || 60}Hz${dpiNote}`;
+        infoLine.hidden = false;
+      } else {
+        infoLine.hidden = true;
+      }
+    }
+    if (controls) controls.hidden = mode === 'default';
+    if (widthInput && document.activeElement !== widthInput) widthInput.value = String(w);
+    if (heightInput && document.activeElement !== heightInput) heightInput.value = String(h);
+    selectSegment('resolutionModeGroup', seg => seg.dataset.resMode === mode);
+    selectSegment('resolutionPresetChips', seg => Number(seg.dataset.resW) === w && Number(seg.dataset.resH) === h);
+  }
+
   let syncingFpsSlider = false;
   function syncFpsSlider(fps) {
     const thumb = document.getElementById('fpsSliderThumb');
@@ -1358,6 +1437,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     renderJoinStatus();
 
     syncFpsSlider(state.engine.fps);
+    syncResolutionUI();
     document.getElementById('selRenderer').value = state.engine.renderer;
     document.getElementById('selLighting').value = state.engine.lighting;
     document.getElementById('selTexture').value = state.engine.texture;
@@ -2174,6 +2254,51 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
       });
     });
 
+    document.querySelectorAll('#resolutionModeGroup m3e-button-segment').forEach(btn => {
+      btn.addEventListener('change', () => {
+        if (!btn.checked) return;
+        state.engine.resolutionMode = btn.dataset.resMode || 'default';
+        syncResolutionUI();
+        markDirty(true);
+      });
+    });
+
+    document.querySelectorAll('#resolutionPresetChips m3e-button-segment').forEach(btn => {
+      btn.addEventListener('change', () => {
+        if (!btn.checked) return;
+        state.engine.resolutionWidth = Number(btn.dataset.resW) || 1920;
+        state.engine.resolutionHeight = Number(btn.dataset.resH) || 1080;
+        if (state.engine.resolutionMode === 'default') state.engine.resolutionMode = 'window';
+        syncResolutionUI();
+        markDirty(true);
+      });
+    });
+
+    const onCustomResolutionCommit = () => {
+      const wInput = document.getElementById('resolutionWidthInput');
+      const hInput = document.getElementById('resolutionHeightInput');
+      const nextW = clampResolutionDim(wInput?.value, 640, 7680, state.engine.resolutionWidth || 1920);
+      const nextH = clampResolutionDim(hInput?.value, 480, 4320, state.engine.resolutionHeight || 1080);
+      state.engine.resolutionWidth = nextW;
+      state.engine.resolutionHeight = nextH;
+      if (wInput) wInput.value = String(nextW);
+      if (hInput) hInput.value = String(nextH);
+      syncResolutionUI();
+      markDirty(true);
+    };
+    document.getElementById('resolutionWidthInput')?.addEventListener('change', onCustomResolutionCommit);
+    document.getElementById('resolutionHeightInput')?.addEventListener('change', onCustomResolutionCommit);
+    document.getElementById('useNativeResolutionBtn')?.addEventListener('click', () => {
+      if (!cachedDisplayInfo) loadDisplayInfo();
+      const nw = clampResolutionDim(cachedDisplayInfo?.width, 640, 7680, 1920);
+      const nh = clampResolutionDim(cachedDisplayInfo?.height, 480, 4320, 1080);
+      state.engine.resolutionWidth = nw;
+      state.engine.resolutionHeight = nh;
+      if (state.engine.resolutionMode === 'default') state.engine.resolutionMode = 'window';
+      syncResolutionUI();
+      markDirty(true);
+    });
+
     ['selRenderer', 'selLighting', 'selTexture', 'selMsaa'].forEach(id => {
       document.getElementById(id).addEventListener('change', e => {
         const k = id === 'selRenderer' ? 'renderer' : id === 'selLighting' ? 'lighting' : id === 'selTexture' ? 'texture' : 'msaa';
@@ -2478,7 +2603,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
         state.customFont = next.customFont;
         state.deployment = next.deployment;
         clearUpdateInfo();
-        initRender();
+        loadDisplayInfo();
+  initRender();
         markDirty(true);
         showSnackbar('已导入配置备份，点击「保存配置」生效');
       } catch (error) {
@@ -2511,7 +2637,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
       if (isTauri && !await runOperation('saveConfig', getConfig())) { state = previous; return; }
       document.getElementById('ffSearchInput').value = '';
       selectSegment('ffFilterChips', segment => segment.dataset.cat === 'all');
-      initRender();
+      loadDisplayInfo();
+  initRender();
       if (previous.appUpdateChannel !== state.appUpdateChannel) refreshAppChannel();
       if (!isTauri) showSnackbar('已重置界面配置');
     });
@@ -2630,6 +2757,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     const title = control.closest('.m3e-list-item')?.querySelector('.item-title');
     if (title) control.setAttribute('aria-label', title.textContent);
   });
+  loadDisplayInfo();
   initRender();
   function syncDocumentVisibility() {
     document.documentElement.classList.toggle('is-bg-paused', document.hidden);

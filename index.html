@@ -801,6 +801,47 @@
               </div>
 
               <div class="group-wrap">
+                <h2 class="group-heading">分辨率设置</h2>
+                <div class="solid-card resolution-card">
+                  <div class="fps-header">
+                    <div class="item-copy">
+                      <div class="item-title">目标分辨率</div>
+                      <div class="item-desc" id="resolutionModeDesc">保持默认，不修改游戏窗口或显示器分辨率。</div>
+                      <div class="item-desc" id="displayInfoLine" hidden></div>
+                    </div>
+                    <div class="fps-badge" id="resolutionValueReadout">跟随系统</div>
+                  </div>
+                  <m3e-segmented-button class="connected-group" id="resolutionModeGroup" aria-label="分辨率模式">
+                    <m3e-button-segment value="default" data-res-mode="default" checked>跟随系统</m3e-button-segment>
+                    <m3e-button-segment value="window" data-res-mode="window">窗口分辨率</m3e-button-segment>
+                    <m3e-button-segment value="display" data-res-mode="display">独占分辨率</m3e-button-segment>
+                  </m3e-segmented-button>
+                  <div id="resolutionControls" class="resolution-controls" hidden>
+                    <m3e-segmented-button class="connected-group resolution-presets" id="resolutionPresetChips" aria-label="常用分辨率">
+                      <m3e-button-segment value="1280x720" data-res-w="1280" data-res-h="720">720p</m3e-button-segment>
+                      <m3e-button-segment value="1600x900" data-res-w="1600" data-res-h="900">900p</m3e-button-segment>
+                      <m3e-button-segment value="1920x1080" data-res-w="1920" data-res-h="1080">1080p</m3e-button-segment>
+                      <m3e-button-segment value="2560x1440" data-res-w="2560" data-res-h="1440">2K</m3e-button-segment>
+                      <m3e-button-segment value="3840x2160" data-res-w="3840" data-res-h="2160">4K</m3e-button-segment>
+                      <m3e-button-segment value="1440x1080" data-res-w="1440" data-res-h="1080">4:3</m3e-button-segment>
+                    </m3e-segmented-button>
+                    <div class="resolution-custom-row">
+                      <label class="res-field">
+                        <span class="res-field-label">宽度</span>
+                        <input class="m3-input mono" id="resolutionWidthInput" type="number" min="640" max="7680" step="1" value="1920" aria-label="分辨率宽度" />
+                      </label>
+                      <span class="res-multiply" aria-hidden="true">×</span>
+                      <label class="res-field">
+                        <span class="res-field-label">高度</span>
+                        <input class="m3-input mono" id="resolutionHeightInput" type="number" min="480" max="4320" step="1" value="1080" aria-label="分辨率高度" />
+                      </label>
+                      <m3e-button variant="tonal" id="useNativeResolutionBtn">使用屏幕原生</m3e-button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="group-wrap">
                 <h2 class="group-heading">图形与渲染</h2>
                 <div class="item-desc status-banner" id="engineAllowlistStatus" role="status"></div>
                 <div class="m3e-list">
@@ -869,7 +910,7 @@
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">关闭高分屏缩放 (Disable DPI Scale)</div>
-                      <div class="item-desc"></div>
+                      <div class="item-desc">避免 Windows 系统缩放导致画面发糊。</div>
                     </div>
                     <m3e-switch id="swDisableDpi" icons="selected"></m3e-switch>
                   </div>

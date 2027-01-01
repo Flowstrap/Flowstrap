@@ -882,7 +882,22 @@
     "夜幕紫": "Night Violet",
     "酒红": "Burgundy",
     "雨夜青": "Rainy Night Teal",
-    "未知的时段配色": "Unknown time-of-day palette"
+    "未知的时段配色": "Unknown time-of-day palette",
+    "分辨率设置": "Resolution",
+    "目标分辨率": "Target resolution",
+    "分辨率模式": "Resolution mode",
+    "窗口分辨率": "Window resolution",
+    "独占分辨率": "Display resolution",
+    "常用分辨率": "Common resolutions",
+    "宽度": "Width",
+    "高度": "Height",
+    "分辨率宽度": "Resolution width",
+    "分辨率高度": "Resolution height",
+    "使用屏幕原生": "Use native screen",
+    "保持默认，不修改游戏窗口或显示器分辨率。": "Keep default without modifying game window or monitor resolution.",
+    "启动后自动调整并居中 Roblox 游戏窗口客户区分辨率，适合任意自定义尺寸。": "Resize and center the Roblox game window client area after launch. Supports any custom size.",
+    "启动时临时切换主显示器独占分辨率，游戏或启动器退出后自动恢复原分辨率。": "Temporarily switch the primary display resolution on launch and restore automatically on exit.",
+    "避免 Windows 系统缩放导致画面发糊。": "Prevent blurry rendering caused by Windows display scaling."
   },
   "patterns": [
     {
@@ -1232,6 +1247,14 @@
     {
       "match": "删除 {1}",
       "replace": "Delete {1}"
+    },
+    {
+      "match": "当前主屏 {1}×{2} @ {3}Hz · 系统缩放 {4}%（建议开启下方「关闭高分屏缩放」防发糊）",
+      "replace": "Primary display {1}×{2} @ {3}Hz · {4}% Windows scale (enable \"Disable DPI Scale\" below to stay sharp)"
+    },
+    {
+      "match": "当前主屏 {1}×{2} @ {3}Hz",
+      "replace": "Primary display {1}×{2} @ {3}Hz"
     }
   ]
 }

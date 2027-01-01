@@ -4,6 +4,7 @@ mod app_update;
 mod community;
 mod deployment;
 mod discord;
+mod display_resolution;
 mod game_fonts;
 #[cfg(windows)]
 mod installer;
@@ -950,6 +951,7 @@ pub fn run() {
             game_fonts::read_game_font,
             launch_window::set_launch_region,
             set_app_update_channel,
+            display_resolution::get_display_info,
             list_supporters,
             check_app_update,
             restart_for_update,
@@ -1023,6 +1025,7 @@ pub fn run() {
         .expect("error while building Flowstrap")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                display_resolution::restore_display_if_needed();
                 #[cfg(windows)]
                 overlay::stop_trace();
                 if let Some(shared) = app.try_state::<relay::SharedRelay>() {
@@ -1206,7 +1209,14 @@ fn launch_worker(app:&AppHandle,request:LaunchRequest)->Result<LaunchResult,Stri
         // cleanly right before launching the real Roblox client.
         shutdown_launcher_relay_if_process(app, target.exe());
         match start_client(app, target, &prepared.dir, arg.as_deref(), &running)? {
-            StartOutcome::Started => break path,
+            StartOutcome::Started(pid) => {
+                if matches!(target, Target::Player) {
+                    if let Ok(res_spec) = display_resolution::parse_engine_resolution(&config["engine"]) {
+                        display_resolution::apply_for_launch(res_spec, target.exe(), pid, &mut warnings);
+                    }
+                }
+                break path;
+            }
             StartOutcome::Broken(reason) if retry => {
                 retry = false;
                 // No accepted process survives. Resume cancellable preparation
@@ -1259,7 +1269,7 @@ fn apply_client_settings(app: &AppHandle, target: Target, channel: &str, dir: &P
     Ok(settings_path)
 }
 
-enum StartOutcome { Started, Broken(String) }
+enum StartOutcome { Started(u32), Broken(String) }
 
 fn repairable_spawn(error: &std::io::Error) -> bool {
     // Missing file/path/module, bad image, missing entry point or DLL init failure.
@@ -1299,7 +1309,7 @@ fn start_client(app: &AppHandle, target: Target, dir: &Path, arg: Option<&str>, 
             return Err("未检测到两个同时运行的 Player，当前版本可能不支持多开".into());
         }
     }
-    Ok(StartOutcome::Started)
+    Ok(StartOutcome::Started(child.id()))
 }
 
 fn local_exe(path:&Path)->bool {
@@ -1344,6 +1354,9 @@ pub(crate) fn default_config() -> Value {
         "customApps": [],
         "engine": {
             "fps": 0,
+            "resolutionMode": "default",
+            "resolutionWidth": display_resolution::DEFAULT_WIDTH,
+            "resolutionHeight": display_resolution::DEFAULT_HEIGHT,
             "renderer": "Automatic",
             "lighting": "Game",
             "texture": "Auto",
@@ -1433,6 +1446,7 @@ fn normalize_config(mut cfg:Value)->Result<Value,String>{
         if !cfg[field].as_array().is_some_and(|a|a.iter().all(Value::is_object)) {return Err(format!("配置项 {field} 格式错误"));}
     }
     if !cfg["engine"]["fps"].as_u64().is_some_and(resources::is_valid_fps){return Err("帧率必须在 0–360 内，或设为 9999（无限制）".into());}
+    display_resolution::parse_engine_resolution(&cfg["engine"])?;
     let theme=&cfg["theme"];
     if !theme["color"].as_str().and_then(|s|s.strip_prefix('#')).is_some_and(|s|s.len()==6 && s.bytes().all(|b|b.is_ascii_hexdigit()))
         || !matches!(theme["colorMode"].as_str(),Some("fixed"|"time"))

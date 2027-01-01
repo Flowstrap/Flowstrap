@@ -1880,6 +1880,48 @@ img.account-avatar {
   flex-shrink: 0;
 }
 
+/* Resolution Card */
+.resolution-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.resolution-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.resolution-controls[hidden] {
+  display: none;
+}
+.resolution-custom-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+.res-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 112px;
+  flex: 1 1 112px;
+  max-width: 168px;
+}
+.res-field-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sys-on-surface-variant);
+}
+.res-multiply {
+  font-family: var(--font-mono);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--sys-on-surface-variant);
+  padding-bottom: 10px;
+  user-select: none;
+}
+
 /* FastFlags Controls */
 .card-subhead {
   display: flex;

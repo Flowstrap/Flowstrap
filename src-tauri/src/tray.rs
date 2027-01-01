@@ -133,6 +133,7 @@ pub(crate) fn setup(app: &AppHandle) {
         "tray_quit" => {
             let state = app.state::<RuntimeState>();
             if !lock(&state.launch).moving() {
+                crate::display_resolution::restore_display_if_needed();
                 state.exiting.store(true, Ordering::Release);
                 app.exit(0);
             }

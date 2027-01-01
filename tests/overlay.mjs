@@ -234,6 +234,14 @@ try {
 
   // Verify live bidirectional language switching (zh-CN -> en -> zh-CN -> system)
   const readSelectTrigger = selector => launcher.locator(selector).evaluate(el => (el.shadowRoot?.textContent || '').trim());
+  await launcher.locator('#desktopNav [data-page="engine"]').click();
+  await launcher.locator('#resolutionModeGroup m3e-button-segment[data-res-mode="window"]').click();
+  await launcher.waitForFunction(() => document.getElementById('resolutionValueReadout')?.textContent === '1920×1080' && !document.getElementById('resolutionControls')?.hidden);
+  await launcher.locator('#resolutionPresetChips m3e-button-segment[value="2560x1440"]').click();
+  await launcher.waitForFunction(() => document.getElementById('resolutionValueReadout')?.textContent === '2560×1440');
+  await launcher.locator('#resolutionModeGroup m3e-button-segment[data-res-mode="default"]').click();
+  await launcher.waitForFunction(() => document.getElementById('resolutionValueReadout')?.textContent === '跟随系统' && document.getElementById('resolutionControls')?.hidden);
+  await launcher.locator('#desktopNav [data-page="appearance"]').click();
   await launcher.locator('#selLanguage').click();
   await launcher.getByRole('option', { name: 'English' }).click();
   await launcher.waitForFunction(() => document.documentElement.lang === 'en' && document.getElementById('topBarTitle')?.textContent === 'Appearance');
