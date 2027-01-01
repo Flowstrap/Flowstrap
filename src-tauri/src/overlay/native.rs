@@ -13,6 +13,7 @@ use std::{
     io,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     ptr::null_mut,
+    time::{Duration, Instant},
 };
 use windows_sys::Win32::{
     Foundation::{HWND, POINT, RECT, WAIT_OBJECT_0},
@@ -35,6 +36,113 @@ const MENU: i32 = 1;
 const SAVE: i32 = 2;
 const REPLY: i32 = 3;
 const WATCH_TICK_MS: u32 = 1_000;
+
+#[derive(Default)]
+struct VulkanRestoreTracker {
+    target_hwnd: usize,
+    was_iconic: bool,
+    last_nudge: Option<Instant>,
+}
+
+impl VulkanRestoreTracker {
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    fn update(&mut self, hwnd: usize, is_iconic: bool, now: Instant) -> bool {
+        if hwnd != self.target_hwnd {
+            self.target_hwnd = hwnd;
+            self.was_iconic = is_iconic;
+            self.last_nudge = None;
+            return false;
+        }
+        if is_iconic {
+            self.was_iconic = true;
+            return false;
+        }
+        if self.was_iconic {
+            self.was_iconic = false;
+            if self
+                .last_nudge
+                .is_none_or(|t| now.duration_since(t) >= Duration::from_millis(800))
+            {
+                self.last_nudge = Some(now);
+                return true;
+            }
+        }
+        false
+    }
+}
+
+fn size_lparam(w: i32, h: i32) -> isize {
+    let lo = (w.max(0) as u32) & 0xFFFF;
+    let hi = (h.max(0) as u32) & 0xFFFF;
+    ((hi << 16) | lo) as isize
+}
+
+// Roblox's Windows Vulkan swapchain can stop presenting after minimize/restore
+// until a WM_SIZE event fires. Nudge normal windowed clients by 1px async; for
+// maximized/borderless-fullscreen clients, post a non-flicker WM_SIZE pair.
+fn nudge_vulkan_window(player: Player) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(150));
+        unsafe {
+            let hwnd = player.window();
+            if !player.valid() || IsIconic(hwnd) != 0 {
+                return;
+            }
+            let zoomed = IsZoomed(hwnd) != 0;
+            if zoomed || player.fullscreen() {
+                let mut client = RECT::default();
+                if GetClientRect(hwnd, &mut client) == 0 {
+                    return;
+                }
+                let cw = client.right - client.left;
+                let ch = client.bottom - client.top;
+                if cw < 640 || ch < 480 {
+                    return;
+                }
+                let size_type = if zoomed { SIZE_MAXIMIZED } else { SIZE_RESTORED } as usize;
+                if PostMessageW(hwnd, WM_SIZE, size_type, size_lparam(cw - 1, ch)) == 0 {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(60));
+                if player.valid() && IsIconic(hwnd) == 0 {
+                    let _ = PostMessageW(hwnd, WM_SIZE, size_type, size_lparam(cw, ch));
+                }
+                return;
+            }
+            let mut rect = RECT::default();
+            if GetWindowRect(hwnd, &mut rect) == 0 {
+                return;
+            }
+            let w = rect.right - rect.left;
+            let h = rect.bottom - rect.top;
+            if w < 640 || h < 480 {
+                return;
+            }
+            let flags = SWP_ASYNCWINDOWPOS
+                | SWP_NOMOVE
+                | SWP_NOZORDER
+                | SWP_NOACTIVATE
+                | SWP_NOOWNERZORDER;
+            if SetWindowPos(hwnd, null_mut(), 0, 0, w - 1, h, flags) == 0 {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(80));
+            if !player.valid() || IsIconic(hwnd) != 0 || IsZoomed(hwnd) != 0 {
+                return;
+            }
+            let mut current = RECT::default();
+            if GetWindowRect(hwnd, &mut current) != 0
+                && current.right - current.left == w - 1
+                && current.bottom - current.top == h
+            {
+                let _ = SetWindowPos(hwnd, null_mut(), 0, 0, w, h, flags);
+            }
+        }
+    });
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct Player {
@@ -429,6 +537,7 @@ pub(super) fn start(app: AppHandle) {
         let mut sharing = false;
         let mut nvidia = capture::nvidia::Watch::start(app.clone());
         let mut target = None;
+        let mut vulkan_restore = VulkanRestoreTracker::default();
         let mut hooks = Vec::new();
         let mut hud = hud::Hud::default();
         notify(&app, UPDATE);
@@ -517,6 +626,18 @@ pub(super) fn start(app: AppHandle) {
                     hooks.push(Hook::new(EVENT_OBJECT_LOCATIONCHANGE, p.pid));
                 }
                 let _ = app.emit_to("overlay", "flowstrap:overlay-update", ());
+            }
+            if let Some(p) = target {
+                if vulkan_restore.update(p.hwnd, IsIconic(p.window()) != 0, Instant::now())
+                    && app
+                        .state::<crate::RuntimeState>()
+                        .vulkan_active
+                        .load(Ordering::Acquire)
+                {
+                    nudge_vulkan_window(p);
+                }
+            } else {
+                vulkan_restore.reset();
             }
             let eligible =
                 prefs.enabled && target.is_some() && (game.is_some() || in_menu || in_chat);
@@ -691,6 +812,26 @@ pub(super) fn monitor_allowed(app: &AppHandle, player: Player) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vulkan_restore_tracker_fires_once_per_minimize_restore_with_cooldown() {
+        let mut tracker = VulkanRestoreTracker::default();
+        let t0 = Instant::now();
+        assert!(!tracker.update(100, false, t0));
+        assert!(!tracker.update(100, true, t0 + Duration::from_millis(50)));
+        assert!(tracker.update(100, false, t0 + Duration::from_millis(200)));
+        assert!(!tracker.update(100, false, t0 + Duration::from_millis(300)));
+        // Immediate minimize/restore inside 800 ms cooldown is suppressed.
+        assert!(!tracker.update(100, true, t0 + Duration::from_millis(400)));
+        assert!(!tracker.update(100, false, t0 + Duration::from_millis(500)));
+        // After cooldown, fires again.
+        assert!(!tracker.update(100, true, t0 + Duration::from_millis(900)));
+        assert!(tracker.update(100, false, t0 + Duration::from_millis(1100)));
+        // Switching target resets state cleanly.
+        assert!(!tracker.update(100, true, t0 + Duration::from_millis(1200)));
+        assert!(!tracker.update(200, false, t0 + Duration::from_millis(2500)));
+        assert_eq!(size_lparam(1919, 1080), ((1080isize) << 16) | 1919isize);
+    }
 
     #[test]
     fn drawer_fits_client_and_anchors_to_its_right_edge() {

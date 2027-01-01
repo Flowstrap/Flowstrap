@@ -360,7 +360,7 @@
     "自动适配（失败时启用转发层）": "Auto (use relay on failure)",
     "加速器转发层（始终接管）": "Accelerator relay (always on)",
     "跟随系统代理": "Use system proxy",
-    "转发层仅建立 *.roblox.com / *.rbxcdn.com 的加密隧道。若所选进程未被加速器接管，会自动尝试 RobloxPlayerBeta.exe 并在启动游戏前退出。": "The relay only tunnels *.roblox.com and *.rbxcdn.com. If the selected process is not routed by your accelerator, it falls back to RobloxPlayerBeta.exe and exits before launch.",
+    "转发层仅建立 *.roblox.com、*.rbxcdn.com 及延迟探测节点（128.116.x.3:443）的加密隧道。若所选进程未被加速器接管，会自动尝试 RobloxPlayerBeta.exe 并在启动游戏前退出。": "The relay only tunnels *.roblox.com, *.rbxcdn.com, and latency probe PoP nodes (128.116.x.3:443). If the selected process is not routed by your accelerator, it falls back to RobloxPlayerBeta.exe and exits before launch.",
     "测试转发层": "Test relay",
     "自定义转发进程名": "Custom relay process name",
     "填写加速器白名单中的任意 .exe 进程名（不含路径），例如 RobloxPlayerLauncher.exe。": "Enter any .exe process name from your accelerator allowlist (without path), e.g., RobloxPlayerLauncher.exe.",
@@ -897,7 +897,10 @@
     "保持默认，不修改游戏窗口或显示器分辨率。": "Keep default without modifying game window or monitor resolution.",
     "启动后自动调整并居中 Roblox 游戏窗口客户区分辨率，适合任意自定义尺寸。": "Resize and center the Roblox game window client area after launch. Supports any custom size.",
     "启动时临时切换主显示器独占分辨率，游戏或启动器退出后自动恢复原分辨率。": "Temporarily switch the primary display resolution on launch and restore automatically on exit.",
-    "避免 Windows 系统缩放导致画面发糊。": "Prevent blurry rendering caused by Windows display scaling."
+    "避免 Windows 系统缩放导致画面发糊。": "Prevent blurry rendering caused by Windows display scaling.",
+    "Vulkan 在 Windows 上可能出现最小化切回后画面卡死（调整窗口大小可恢复），建议优先使用「自动」或 Direct3D 11。": "Vulkan may freeze on Windows after minimizing and restoring (resizing recovers it). Automatic or Direct3D 11 is recommended.",
+    "切回自动": "Switch to Auto",
+    "已切回「自动」渲染引擎": "Switched renderer back to Automatic"
   },
   "patterns": [
     {

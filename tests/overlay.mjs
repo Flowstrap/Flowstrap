@@ -241,6 +241,12 @@ try {
   await launcher.waitForFunction(() => document.getElementById('resolutionValueReadout')?.textContent === '2560×1440');
   await launcher.locator('#resolutionModeGroup m3e-button-segment[data-res-mode="default"]').click();
   await launcher.waitForFunction(() => document.getElementById('resolutionValueReadout')?.textContent === '跟随系统' && document.getElementById('resolutionControls')?.hidden);
+  // Verify Vulkan warning banner & one-click switch back to Automatic
+  await launcher.locator('#selRenderer').click();
+  await launcher.getByRole('option', { name: 'Vulkan' }).click();
+  await launcher.waitForFunction(() => !document.getElementById('vulkanWarning')?.hidden);
+  await launcher.locator('#vulkanSwitchAutoBtn').click();
+  await launcher.waitForFunction(() => document.getElementById('vulkanWarning')?.hidden && document.getElementById('selRenderer')?.value === 'Automatic');
   await launcher.locator('#desktopNav [data-page="appearance"]').click();
   await launcher.locator('#selLanguage').click();
   await launcher.getByRole('option', { name: 'English' }).click();

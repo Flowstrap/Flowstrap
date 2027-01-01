@@ -107,6 +107,7 @@ pub struct RelayStatus {
 pub struct RelayEndpoint {
     pub proxy_url: String,
     pub process_name: String,
+    pub intercepted: bool,
 }
 
 pub struct RelayHandle {
@@ -126,6 +127,7 @@ impl RelayHandle {
         RelayEndpoint {
             proxy_url: self.proxy_url.clone(),
             process_name: self.status.process_name.clone(),
+            intercepted: self.status.intercepted,
         }
     }
 }
@@ -326,6 +328,15 @@ pub fn normalize_process_name(raw: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
+/// Matches only canonical Roblox AS22697 PoP edge VIPs (`128.116.<0..127>.3`).
+pub fn is_roblox_edge_ipv4(host: &str) -> bool {
+    let Ok(ip) = host.parse::<std::net::Ipv4Addr>() else {
+        return false;
+    };
+    let [a, b, c, d] = ip.octets();
+    a == 128 && b == 116 && c < 128 && d == 3 && ip.to_string() == host
+}
+
 fn is_allowed_target(host: &str, port: u16) -> bool {
     if port != 443 {
         return false;
@@ -338,6 +349,7 @@ fn is_allowed_target(host: &str, port: u16) -> bool {
         || h.ends_with(".roblox.com")
         || h == "rbxcdn.com"
         || h.ends_with(".rbxcdn.com")
+        || is_roblox_edge_ipv4(host)
 }
 
 fn generate_token() -> String {
@@ -675,6 +687,14 @@ mod tests {
         assert!(is_allowed_target("setup.rbxcdn.com", 443));
         assert!(is_allowed_target("setup-aws.rbxcdn.com", 443));
         assert!(is_allowed_target("roblox.com", 443));
+        assert!(is_allowed_target("128.116.33.3", 443));
+        assert!(is_allowed_target("128.116.0.3", 443));
+        assert!(is_allowed_target("128.116.127.3", 443));
+        assert!(!is_allowed_target("128.116.128.3", 443));
+        assert!(!is_allowed_target("128.116.33.33", 443));
+        assert!(!is_allowed_target("128.116.033.3", 443));
+        assert!(!is_allowed_target("128.116.33.3", 80));
+        assert!(!is_allowed_target("128.116.33.3 ", 443));
         assert!(!is_allowed_target("friends.roblox.com", 80));
         assert!(!is_allowed_target("evilroblox.com", 443));
         assert!(!is_allowed_target("127.0.0.1", 443));

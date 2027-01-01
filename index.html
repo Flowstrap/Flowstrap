@@ -861,6 +861,11 @@
                       </m3e-select>
                     </m3e-form-field>
                   </div>
+                  <div class="m3e-inline-warning" id="vulkanWarning" role="alert" hidden>
+                    <span class="ico sm" data-ico="alert" aria-hidden="true"></span>
+                    <div class="item-desc">Vulkan 在 Windows 上可能出现最小化切回后画面卡死（调整窗口大小可恢复），建议优先使用「自动」或 Direct3D 11。</div>
+                    <m3e-button variant="tonal" id="vulkanSwitchAutoBtn">切回自动</m3e-button>
+                  </div>
                   <div class="m3e-list-item">
                     <div class="item-copy">
                       <div class="item-title">光照技术</div>
@@ -1532,7 +1537,7 @@
                   <div class="m3e-list-item" id="deployRelayRow">
                     <div class="item-copy">
                       <div class="item-title">转发进程名</div>
-                      <div class="item-desc" id="deployRelayStatus" role="status">转发层仅建立 *.roblox.com / *.rbxcdn.com 的加密隧道。若所选进程未被加速器接管，会自动尝试 RobloxPlayerBeta.exe 并在启动游戏前退出。</div>
+                      <div class="item-desc" id="deployRelayStatus" role="status">转发层仅建立 *.roblox.com、*.rbxcdn.com 及延迟探测节点（128.116.x.3:443）的加密隧道。若所选进程未被加速器接管，会自动尝试 RobloxPlayerBeta.exe 并在启动游戏前退出。</div>
                     </div>
                     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
                       <m3e-form-field class="m3-select-field" variant="outlined" hide-subscript="always" style="min-width: 268px;">

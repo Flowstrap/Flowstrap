@@ -835,6 +835,14 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     if (key === 'disableAltEnter' && value) upsertFastFlag(altEnterKey, 'False', 'ui');
   }
 
+  function syncRendererWarning(flags) {
+    const warn = document.getElementById('vulkanWarning');
+    if (!warn) return;
+    const flagMap = flags || buildFlagsJson();
+    const rawVulkan = String(flagMap?.FFlagDebugGraphicsPreferVulkan).toLowerCase() === 'true';
+    warn.hidden = !(state.engine.renderer === 'Vulkan' || rawVulkan);
+  }
+
   function syncFlagsToEngine() {
     const flags = buildFlagsJson();
     const yes = name => String(flags[name]).toLowerCase() === 'true';
@@ -855,6 +863,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 
     syncQuickFlagChips(flags);
     syncControls();
+    syncRendererWarning(flags);
     if (state.desktopReady) applyEngineCapabilities();
   }
 
@@ -1439,6 +1448,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
     syncFpsSlider(state.engine.fps);
     syncResolutionUI();
     document.getElementById('selRenderer').value = state.engine.renderer;
+    syncRendererWarning();
     document.getElementById('selLighting').value = state.engine.lighting;
     document.getElementById('selTexture').value = state.engine.texture;
     document.getElementById('selMsaa').value = state.engine.msaa;
@@ -2304,10 +2314,20 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
         const k = id === 'selRenderer' ? 'renderer' : id === 'selLighting' ? 'lighting' : id === 'selTexture' ? 'texture' : 'msaa';
         state.engine[k] = e.target.value;
         syncEngineToFlags(k);
+        if (k === 'renderer') syncRendererWarning();
         renderFastFlags();
         updateKPIs();
         markDirty(true);
       });
+    });
+    document.getElementById('vulkanSwitchAutoBtn')?.addEventListener('click', () => {
+      state.engine.renderer = 'Automatic';
+      syncEngineToFlags('renderer');
+      syncControls();
+      renderFastFlags();
+      updateKPIs();
+      markDirty(true);
+      showSnackbar('已切回「自动」渲染引擎');
     });
     document.getElementById('swDisableShadows').addEventListener('change', e => {
       state.engine.disableShadows = getSwitchState(e.target);

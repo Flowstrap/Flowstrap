@@ -1732,6 +1732,30 @@ img.account-avatar {
   border-radius: var(--shape-lg);
   margin: 0;
 }
+.m3e-inline-warning {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: var(--shape-lg);
+  background: var(--sys-error-container);
+  color: var(--sys-on-error-container);
+}
+.m3e-inline-warning[hidden] {
+  display: none;
+}
+.m3e-inline-warning .ico {
+  flex-shrink: 0;
+}
+.m3e-inline-warning .item-desc {
+  flex: 1;
+  min-width: 0;
+  color: var(--sys-on-error-container);
+  margin: 0;
+}
+.m3e-inline-warning m3e-button {
+  flex-shrink: 0;
+}
 
 /* Clean Empty State Block */
 .empty-block {

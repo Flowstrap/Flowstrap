@@ -64,6 +64,8 @@ pub struct RuntimeState {
     files: Mutex<()>,
     keep_in_background: AtomicBool,
     exiting: AtomicBool,
+    network: Mutex<relay::NetworkConfig>,
+    pub(crate) vulkan_active: AtomicBool,
     pub(crate) main_recreating: AtomicBool,
     pub(crate) player_running: AtomicBool,
     pub(crate) main_visible: AtomicBool,
@@ -284,6 +286,7 @@ async fn load_backend_state(app: AppHandle, legacy_config: Option<Value>) -> Res
                 }
             }
             state.keep_in_background.store(config["keepInBackground"].as_bool().unwrap_or(false), Ordering::Release);
+            sync_runtime_hints(&app, &config);
             lock(&state.update).select(app_update::Channel::from_config(&config)?);
             config
         };
@@ -322,6 +325,7 @@ fn save_config(app: AppHandle, config: Value) -> Result<(),String> {
     write_config(&app,&config)?;
     lock(&state.update).select(app_update::Channel::from_config(&config)?);
     state.keep_in_background.store(config["keepInBackground"].as_bool().unwrap_or(false), Ordering::Release);
+    sync_runtime_hints(&app, &config);
     activity::configure(&app,&config);
     Ok(())
 }
@@ -839,6 +843,29 @@ fn restart_for_update(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn is_vulkan_configured(config: &Value) -> bool {
+    if let Some(value) = config["fastFlags"].get("FFlagDebugGraphicsPreferVulkan") {
+        return match value {
+            Value::Bool(b) => *b,
+            Value::String(s) => s.eq_ignore_ascii_case("true"),
+            _ => false,
+        };
+    }
+    config["engine"]["renderer"].as_str() == Some("Vulkan")
+}
+
+fn sync_runtime_hints(app: &AppHandle, config: &Value) {
+    let state = app.state::<RuntimeState>();
+    *lock(&state.network) = relay::NetworkConfig::from_config(config);
+    state
+        .vulkan_active
+        .store(is_vulkan_configured(config), Ordering::Release);
+}
+
+pub(crate) fn current_network_config(app: &AppHandle) -> relay::NetworkConfig {
+    lock(&app.state::<RuntimeState>().network).clone()
+}
+
 pub(crate) fn launcher_network_config(app: &AppHandle) -> relay::NetworkConfig {
     read_config(app)
         .map(|cfg| relay::NetworkConfig::from_config(&cfg))
@@ -1140,6 +1167,9 @@ fn launch_worker(app:&AppHandle,request:LaunchRequest)->Result<LaunchResult,Stri
     )?;
     let pinned_opt = (!pinned.is_empty()).then_some(pinned.as_str());
     let net = relay::NetworkConfig::from_config(config);
+    if !studio {
+        sync_runtime_hints(app, config);
+    }
     let account_id = if !studio {
         request.account_id.as_deref().map(str::trim).filter(|s| !s.is_empty())
     } else {
@@ -1874,5 +1904,30 @@ fn validate_flags_for_mode(mode: &str, flags: &Value, allowed_flags: &[String]) 
 
 fn object_len(value: &Value) -> usize {
     value.as_object().map(Map::len).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod runtime_hint_tests {
+    use super::*;
+
+    #[test]
+    fn vulkan_configured_respects_flag_override_and_renderer() {
+        assert!(!is_vulkan_configured(&json!({
+            "engine": { "renderer": "Automatic" },
+            "fastFlags": {}
+        })));
+        assert!(is_vulkan_configured(&json!({
+            "engine": { "renderer": "Vulkan" },
+            "fastFlags": {}
+        })));
+        assert!(is_vulkan_configured(&json!({
+            "engine": { "renderer": "Automatic" },
+            "fastFlags": { "FFlagDebugGraphicsPreferVulkan": "True" }
+        })));
+        assert!(!is_vulkan_configured(&json!({
+            "engine": { "renderer": "Vulkan" },
+            "fastFlags": { "FFlagDebugGraphicsPreferVulkan": false }
+        })));
+    }
 }
 
