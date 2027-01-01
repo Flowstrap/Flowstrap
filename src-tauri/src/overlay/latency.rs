@@ -1,9 +1,9 @@
 //! Live RTT measurement to the confirmed game endpoint when the Player log has
-//! no ping. When the accelerator relay is enabled or auto-detected, probes the
-//! same-/24 Roblox PoP edge VIP via the relay CONNECT tunnel first so RTT
-//! reflects the accelerated path. Falls back to direct ICMP / PoP edge ICMP /
-//! TLS ClientHello -> ServerHello when no relay is used or the tunnel fails.
-//! The target and pending reply die with the room.
+//! no ping. Discovers active same-/24 TCP :443 endpoints owned by the running
+//! RobloxPlayerBeta.exe process via GetExtendedTcpTable (read-only), and when
+//! the accelerator relay is enabled or auto-detected, executes fixed TLS / ICMP
+//! probes inside the relay worker process so RTT reflects the accelerated path
+//! for any public Roblox server IP (not only 128.116.0.0/17).
 use super::{activity, lock, native, AppHandle, Manager, Metrics, Overlay, Target};
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use std::{
@@ -16,34 +16,29 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use windows_sys::Win32::{
-    Foundation::INVALID_HANDLE_VALUE, NetworkManagement::IpHelper::*,
+    Foundation::{ERROR_INSUFFICIENT_BUFFER, INVALID_HANDLE_VALUE, NO_ERROR},
+    NetworkManagement::IpHelper::*,
     UI::WindowsAndMessaging::GetForegroundWindow,
 };
 
 const ROBLOX_EDGE_HOST: &str = "roblox.com";
 const ROBLOX_EDGE_PORT: u16 = 443;
-const MAX_CONNECT_RESPONSE_BYTES: usize = 4096;
+const MAX_PROBE_RESPONSE_BYTES: usize = 4096;
+const MAX_DISCOVERED_PEERS: usize = 3;
+const AF_INET_VALUE: u32 = 2;
+const MIB_TCP_STATE_ESTAB_VALUE: u32 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Probe {
-    RelayPopTls(Ipv4Addr),
+    RelayTls(Ipv4Addr),
+    RelayIcmp(Ipv4Addr),
     DirectIcmp(Ipv4Addr),
     PopIcmp(Ipv4Addr),
     PopTls(Ipv4Addr),
 }
 
 fn public(ip: Ipv4Addr) -> bool {
-    let [a, b, c, _] = ip.octets();
-    !(ip.is_private()
-        || ip.is_loopback()
-        || ip.is_link_local()
-        || ip.is_documentation()
-        || a == 0
-        || a >= 224
-        || matches!(
-            (a, b, c),
-            (100, 64..=127, _) | (192, 0, 0) | (192, 88, 99) | (198, 18..=19, _)
-        ))
+    crate::relay::is_public_unicast_ipv4(ip)
 }
 
 // Roblox AS22697 (128.116.0.0/17) assigns each active PoP /24 both UDMUX game
@@ -55,27 +50,157 @@ fn roblox_edge(ip: Ipv4Addr) -> Option<Ipv4Addr> {
     (c < 128).then(|| Ipv4Addr::new(128, 116, c, 3))
 }
 
-fn candidates_for(ip: Ipv4Addr, has_relay: bool) -> Vec<Probe> {
-    let edge = roblox_edge(ip);
-    let mut list = Vec::with_capacity(4);
-    if has_relay {
-        if let Some(edge) = edge {
-            list.push(Probe::RelayPopTls(edge));
+fn same_slash_24(a: Ipv4Addr, b: Ipv4Addr) -> bool {
+    a.octets()[..3] == b.octets()[..3]
+}
+
+// Rank live TCP :443 endpoints owned by RobloxPlayerBeta.exe strictly to the
+// confirmed game server IP or its /24 subnet so CDN/API nodes in another city
+// never masquerade as the game server RTT.
+fn rank_discovered_peers(server_ip: Ipv4Addr, peers: &[Ipv4Addr]) -> Vec<Ipv4Addr> {
+    let mut ranked = Vec::with_capacity(MAX_DISCOVERED_PEERS);
+    for &peer in peers {
+        if peer == server_ip && public(peer) && !ranked.contains(&peer) {
+            ranked.push(peer);
+            break;
         }
     }
-    list.push(Probe::DirectIcmp(ip));
+    for &peer in peers {
+        if ranked.len() >= MAX_DISCOVERED_PEERS {
+            break;
+        }
+        if peer != server_ip
+            && same_slash_24(peer, server_ip)
+            && public(peer)
+            && !ranked.contains(&peer)
+        {
+            ranked.push(peer);
+        }
+    }
+    ranked
+}
+
+fn discover_process_tcp_peers(target_exe: &str, server_ip: Ipv4Addr) -> Vec<Ipv4Addr> {
+    let Ok(pids) = activity::running(target_exe) else {
+        return Vec::new();
+    };
+    if pids.is_empty() {
+        return Vec::new();
+    }
+    let mut raw_peers = Vec::new();
+    unsafe {
+        let mut size = 0u32;
+        let _ = GetExtendedTcpTable(
+            std::ptr::null_mut(),
+            &mut size,
+            0,
+            AF_INET_VALUE,
+            TCP_TABLE_OWNER_PID_CONNECTIONS,
+            0,
+        );
+        if size == 0 {
+            return Vec::new();
+        }
+        let mut buffer = Vec::<u32>::new();
+        for _ in 0..2 {
+            buffer.resize((size as usize).div_ceil(size_of::<u32>()), 0);
+            let status = GetExtendedTcpTable(
+                buffer.as_mut_ptr().cast(),
+                &mut size,
+                0,
+                AF_INET_VALUE,
+                TCP_TABLE_OWNER_PID_CONNECTIONS,
+                0,
+            );
+            if status == NO_ERROR {
+                let bytes = buffer.len() * size_of::<u32>();
+                if bytes < size_of::<u32>() {
+                    return Vec::new();
+                }
+                let table = buffer.as_ptr().cast::<MIB_TCPTABLE_OWNER_PID>();
+                let count = (*table).dwNumEntries as usize;
+                let rows_ptr = std::ptr::addr_of!((*table).table).cast::<MIB_TCPROW_OWNER_PID>();
+                let header_offset = (rows_ptr as usize).saturating_sub(buffer.as_ptr() as usize);
+                let max_rows = bytes.saturating_sub(header_offset) / size_of::<MIB_TCPROW_OWNER_PID>();
+                for i in 0..count.min(max_rows) {
+                    let row = &*rows_ptr.add(i);
+                    if !pids.contains(&row.dwOwningPid) || row.dwState != MIB_TCP_STATE_ESTAB_VALUE {
+                        continue;
+                    }
+                    let remote_port = u16::from_be(row.dwRemotePort as u16);
+                    if remote_port != ROBLOX_EDGE_PORT {
+                        continue;
+                    }
+                    let remote_ip = Ipv4Addr::from(row.dwRemoteAddr.to_ne_bytes());
+                    if public(remote_ip) {
+                        raw_peers.push(remote_ip);
+                    }
+                }
+                break;
+            }
+            if status != ERROR_INSUFFICIENT_BUFFER || size == 0 {
+                return Vec::new();
+            }
+        }
+    }
+    rank_discovered_peers(server_ip, &raw_peers)
+}
+
+fn push_unique(list: &mut Vec<Probe>, probe: Probe) {
+    if !list.contains(&probe) {
+        list.push(probe);
+    }
+}
+
+fn candidates_for_peers(ip: Ipv4Addr, peers: &[Ipv4Addr], has_relay: bool) -> Vec<Probe> {
+    let ranked = rank_discovered_peers(ip, peers);
+    let edge = roblox_edge(ip);
+    let mut list = Vec::with_capacity(8);
+    if has_relay {
+        // Prefer TCP :443 probes inside the relay worker first so WFP
+        // accelerators that intercept TCP+UDP (bypassing ICMP) still report
+        // the accelerated RTT.
+        for &peer in &ranked {
+            push_unique(&mut list, Probe::RelayTls(peer));
+        }
+        if let Some(edge) = edge {
+            push_unique(&mut list, Probe::RelayTls(edge));
+        } else if public(ip) && !ranked.contains(&ip) {
+            push_unique(&mut list, Probe::RelayTls(ip));
+        }
+        push_unique(&mut list, Probe::RelayIcmp(ip));
+        for &peer in &ranked {
+            if peer != ip {
+                push_unique(&mut list, Probe::RelayIcmp(peer));
+            }
+        }
+        if let Some(edge) = edge {
+            if edge != ip {
+                push_unique(&mut list, Probe::RelayIcmp(edge));
+            }
+        }
+    }
+    push_unique(&mut list, Probe::DirectIcmp(ip));
+    for &peer in &ranked {
+        if peer != ip {
+            push_unique(&mut list, Probe::PopIcmp(peer));
+        }
+        push_unique(&mut list, Probe::PopTls(peer));
+    }
     if let Some(edge) = edge {
         if edge != ip {
-            list.push(Probe::PopIcmp(edge));
+            push_unique(&mut list, Probe::PopIcmp(edge));
         }
-        list.push(Probe::PopTls(edge));
+        push_unique(&mut list, Probe::PopTls(edge));
+    } else if public(ip) && !ranked.contains(&ip) {
+        push_unique(&mut list, Probe::PopTls(ip));
     }
     list
 }
 
 #[cfg(test)]
 fn candidates(ip: Ipv4Addr) -> Vec<Probe> {
-    candidates_for(ip, false)
+    candidates_for_peers(ip, &[], false)
 }
 
 fn accept_icmp_rtt(ip: Ipv4Addr, rtt: u32, connect_ms: Option<u16>) -> Option<u16> {
@@ -90,7 +215,7 @@ fn accept_icmp_rtt(ip: Ipv4Addr, rtt: u32, connect_ms: Option<u16>) -> Option<u1
     u16::try_from(rtt).ok().filter(|&ms| ms <= 9_999)
 }
 
-fn echo_timeout(ip: Ipv4Addr, timeout_ms: u32, connect_ms: Option<u16>) -> Option<u16> {
+pub(crate) fn echo_timeout(ip: Ipv4Addr, timeout_ms: u32, connect_ms: Option<u16>) -> Option<u16> {
     let address = u32::from_ne_bytes(ip.octets());
     let request = b"Flowstrap";
     // Aligned storage for the reply, payload and possible ICMP error header.
@@ -206,52 +331,79 @@ fn parse_relay_proxy(proxy_url: &str) -> Option<(SocketAddr, String)> {
     Some((SocketAddr::from((Ipv4Addr::LOCALHOST, port)), auth))
 }
 
-fn open_relay_tunnel(
+fn relay_probe(
     proxy_url: &str,
     ip: Ipv4Addr,
-    port: u16,
-    connect_timeout: Duration,
-    io_timeout: Duration,
-) -> Option<TcpStream> {
+    kind: &str,
+    arg: u16,
+    timeout: Duration,
+) -> Option<u16> {
     let (proxy_addr, auth) = parse_relay_proxy(proxy_url)?;
-    let mut stream = TcpStream::connect_timeout(&proxy_addr, connect_timeout).ok()?;
+    let mut stream = TcpStream::connect_timeout(&proxy_addr, Duration::from_millis(800)).ok()?;
     let _ = stream.set_nodelay(true);
-    let _ = stream.set_read_timeout(Some(io_timeout));
-    let _ = stream.set_write_timeout(Some(io_timeout));
-    let req = format!(
-        "CONNECT {ip}:{port} HTTP/1.1\r\nHost: {ip}:{port}\r\nProxy-Authorization: {auth}\r\n\r\n"
-    );
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(800)));
+    let req = format!("PROBE {ip} {kind} {arg} HTTP/1.1\r\nProxy-Authorization: {auth}\r\n\r\n");
     stream.write_all(req.as_bytes()).ok()?;
 
     let mut buf = Vec::with_capacity(256);
     let mut chunk = [0u8; 256];
-    let mut header_end = None;
-    while buf.len() < MAX_CONNECT_RESPONSE_BYTES {
-        let n = stream.read(&mut chunk).ok()?;
-        if n == 0 {
-            return None;
-        }
-        buf.extend_from_slice(&chunk[..n]);
-        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            header_end = Some(pos + 4);
-            break;
+    let mut sep = None;
+    let mut content_len = None;
+    while buf.len() < MAX_PROBE_RESPONSE_BYTES {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if sep.is_none() {
+                    if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = std::str::from_utf8(&buf[..pos]).ok()?;
+                        content_len = head.lines().find_map(|line| {
+                            let (k, v) = line.split_once(':')?;
+                            k.trim()
+                                .eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse::<usize>().ok())
+                                .flatten()
+                        });
+                        sep = Some(pos);
+                    }
+                }
+                if let (Some(pos), Some(len)) = (sep, content_len) {
+                    if buf.len() >= pos + 4 + len {
+                        break;
+                    }
+                } else if sep.is_some() && content_len.is_none() {
+                    // Responses like 204/407 carry no body.
+                    let head = std::str::from_utf8(&buf[..sep?]).ok()?;
+                    let status = head.lines().next()?;
+                    if !status.starts_with("HTTP/1.1 200") && !status.starts_with("HTTP/1.0 200") {
+                        return None;
+                    }
+                }
+            }
+            Err(_) => return None,
         }
     }
-    let end = header_end?;
-    if end != buf.len() {
-        return None;
-    }
-    let head = std::str::from_utf8(&buf[..end]).ok()?;
+    let sep = sep?;
+    let head = std::str::from_utf8(&buf[..sep]).ok()?;
     let status = head.lines().next()?;
     let ok = status
         .strip_prefix("HTTP/1.1 200")
         .or_else(|| status.strip_prefix("HTTP/1.0 200"))
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '));
-    ok.then_some(stream)
+    if !ok {
+        return None;
+    }
+    let body_bytes = match content_len {
+        Some(len) => buf.get(sep + 4..sep + 4 + len)?,
+        None => &buf[sep + 4..],
+    };
+    let body = std::str::from_utf8(body_bytes).ok()?.trim();
+    body.parse::<u16>().ok().filter(|&ms| (1..=9_999).contains(&ms))
 }
 
 // Measures ClientHello -> ServerHello RTT on an already-established stream so
-// neither localhost proxy setup nor synthetic TUN SYN-ACK skews the RTT.
+// synthetic TUN SYN-ACK does not skew the RTT.
 fn tls_rtt_on_stream(
     mut stream: TcpStream,
     host: &str,
@@ -277,7 +429,7 @@ fn tls_rtt_on_stream(
     u16::try_from(elapsed.max(1)).ok().filter(|&ms| ms <= 9_999)
 }
 
-fn tls_rtt(
+pub(crate) fn tls_rtt(
     addr: SocketAddr,
     host: &str,
     connect_timeout: Duration,
@@ -291,17 +443,6 @@ fn tls_rtt(
     tls_rtt_on_stream(stream, host, is_public, io_timeout)
 }
 
-fn relay_tls_rtt(
-    proxy_url: &str,
-    ip: Ipv4Addr,
-    host: &str,
-    connect_timeout: Duration,
-    io_timeout: Duration,
-) -> Option<u16> {
-    let stream = open_relay_tunnel(proxy_url, ip, ROBLOX_EDGE_PORT, connect_timeout, io_timeout)?;
-    tls_rtt_on_stream(stream, host, public(ip), io_timeout)
-}
-
 fn measure(
     probe: Probe,
     connect_ms: Option<u16>,
@@ -309,13 +450,13 @@ fn measure(
     relay_proxy: Option<&str>,
 ) -> Option<u16> {
     match probe {
-        Probe::RelayPopTls(ip) => relay_tls_rtt(
-            relay_proxy?,
-            ip,
-            ROBLOX_EDGE_HOST,
-            Duration::from_millis(2_500),
-            Duration::from_millis(2_000),
-        ),
+        Probe::RelayTls(ip) => {
+            relay_probe(relay_proxy?, ip, "tls", ROBLOX_EDGE_PORT, Duration::from_millis(4_500))
+        }
+        Probe::RelayIcmp(ip) => {
+            let hint = connect_ms.unwrap_or(0).min(60_000);
+            relay_probe(relay_proxy?, ip, "icmp", hint, Duration::from_millis(2_500))
+        }
         Probe::DirectIcmp(ip) => {
             echo_timeout(ip, if fast_direct { 600 } else { 1_500 }, connect_ms)
         }
@@ -333,13 +474,14 @@ fn probe_once_with_relay(
     ip: Ipv4Addr,
     preferred: Option<Probe>,
     connect_ms: Option<u16>,
+    peers: &[Ipv4Addr],
     relay_proxy: Option<&str>,
 ) -> Option<(Probe, i64, u16)> {
     if let Some(probe) = preferred {
         return measure(probe, connect_ms, false, relay_proxy)
             .map(|ms| (probe, chrono::Utc::now().timestamp_millis(), ms));
     }
-    let list = candidates_for(ip, relay_proxy.is_some());
+    let list = candidates_for_peers(ip, peers, relay_proxy.is_some());
     let has_fallback = list.len() > 1;
     for probe in list {
         if let Some(ms) = measure(probe, connect_ms, has_fallback, relay_proxy) {
@@ -421,7 +563,8 @@ impl ServerPing {
     fn allow_relay_spawn(&self, net: &crate::relay::NetworkConfig) -> bool {
         match net.mode.as_str() {
             "relay" => {
-                (self.probe.is_none() || matches!(self.probe, Some(Probe::RelayPopTls(_))))
+                (self.probe.is_none()
+                    || matches!(self.probe, Some(Probe::RelayTls(_) | Probe::RelayIcmp(_))))
                     && self
                         .relay_checked
                         .is_none_or(|t| t.elapsed() >= Duration::from_secs(15))
@@ -502,7 +645,8 @@ impl ServerPing {
         if self.pending.is_none() && self.sent.is_none_or(|t| t.elapsed() >= interval) {
             self.sent = Some(Instant::now());
             let want_relay = matches!(net.mode.as_str(), "relay" | "auto")
-                && (self.probe.is_none() || matches!(self.probe, Some(Probe::RelayPopTls(_))));
+                && (self.probe.is_none()
+                    || matches!(self.probe, Some(Probe::RelayTls(_) | Probe::RelayIcmp(_))));
             let allow_spawn = want_relay && self.allow_relay_spawn(&net);
             if allow_spawn {
                 self.relay_checked = Some(Instant::now());
@@ -513,6 +657,11 @@ impl ServerPing {
             // Never wait on the HUD message loop, log tail or input handling.
             if std::thread::Builder::new()
                 .spawn(move || {
+                    let peers = if probe.is_none() {
+                        discover_process_tcp_peers(Target::Player.exe(), ip)
+                    } else {
+                        Vec::new()
+                    };
                     let relay_endpoint = want_relay
                         .then(|| resolve_relay_endpoint(&app, &net, allow_spawn))
                         .flatten();
@@ -520,6 +669,7 @@ impl ServerPing {
                         ip,
                         probe,
                         connect_ms,
+                        &peers,
                         relay_endpoint.as_ref().map(|e| e.proxy_url.as_str()),
                     ));
                 })
@@ -566,18 +716,51 @@ mod tests {
     fn relay_candidates_prefer_tunnel_and_network_switch_invalidates_stale_probe() {
         let udmux: Ipv4Addr = "128.116.33.33".parse().unwrap();
         let edge: Ipv4Addr = "128.116.33.3".parse().unwrap();
+        let discovered: Ipv4Addr = "128.116.33.7".parse().unwrap();
+        let unrelated_cdn: Ipv4Addr = "104.16.1.1".parse().unwrap();
         assert_eq!(
-            candidates_for(udmux, true),
+            rank_discovered_peers(udmux, &[unrelated_cdn, discovered, discovered]),
+            vec![discovered]
+        );
+        assert_eq!(
+            candidates_for_peers(udmux, &[unrelated_cdn, discovered], true),
             vec![
-                Probe::RelayPopTls(edge),
+                Probe::RelayTls(discovered),
+                Probe::RelayTls(edge),
+                Probe::RelayIcmp(udmux),
+                Probe::RelayIcmp(discovered),
+                Probe::RelayIcmp(edge),
                 Probe::DirectIcmp(udmux),
+                Probe::PopIcmp(discovered),
+                Probe::PopTls(discovered),
                 Probe::PopIcmp(edge),
                 Probe::PopTls(edge),
             ]
         );
+        // Non-128.116 Roblox servers (e.g. 209.206.41.10) still probe via relay TLS & ICMP!
+        let alt_server: Ipv4Addr = "209.206.41.10".parse().unwrap();
+        let alt_peer: Ipv4Addr = "209.206.41.3".parse().unwrap();
         assert_eq!(
-            candidates_for("1.1.1.1".parse().unwrap(), true),
-            vec![Probe::DirectIcmp("1.1.1.1".parse().unwrap())]
+            candidates_for_peers(alt_server, &[alt_peer, unrelated_cdn], true),
+            vec![
+                Probe::RelayTls(alt_peer),
+                Probe::RelayTls(alt_server),
+                Probe::RelayIcmp(alt_server),
+                Probe::RelayIcmp(alt_peer),
+                Probe::DirectIcmp(alt_server),
+                Probe::PopIcmp(alt_peer),
+                Probe::PopTls(alt_peer),
+                Probe::PopTls(alt_server),
+            ]
+        );
+        assert_eq!(
+            candidates_for_peers(alt_server, &[], true),
+            vec![
+                Probe::RelayTls(alt_server),
+                Probe::RelayIcmp(alt_server),
+                Probe::DirectIcmp(alt_server),
+                Probe::PopTls(alt_server),
+            ]
         );
 
         let mut ping = ServerPing::new(udmux);
@@ -610,7 +793,7 @@ mod tests {
     }
 
     #[test]
-    fn relay_proxy_tunnel_validates_loopback_and_measures_post_connect_tls_rtt() {
+    fn relay_probe_validates_loopback_and_parses_worker_rtt_response() {
         assert!(parse_relay_proxy("http://flowstrap:tok@127.0.0.1:12345").is_some());
         assert!(parse_relay_proxy("https://flowstrap:tok@127.0.0.1:12345").is_none());
         assert!(parse_relay_proxy("http://flowstrap:tok@example.com:12345").is_none());
@@ -625,45 +808,40 @@ mod tests {
             let mut req = [0u8; 512];
             let n = sock.read(&mut req).unwrap();
             let head = std::str::from_utf8(&req[..n]).unwrap();
-            assert!(head.starts_with("CONNECT 128.116.33.3:443 HTTP/1.1\r\n"));
+            assert!(head.starts_with("PROBE 209.206.41.10 tls 443 HTTP/1.1\r\n"));
             assert!(head.contains(&format!("Proxy-Authorization: {expected_auth}\r\n")));
-            // Simulate slow local tunnel setup (must NOT be counted in RTT).
-            std::thread::sleep(Duration::from_millis(80));
-            sock.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
-                .unwrap();
-            let mut hello = [0u8; 256];
-            let hn = sock.read(&mut hello).unwrap();
-            assert!(hn > 40 && hello[0] == 0x16 && hello[5] == 0x01);
-            std::thread::sleep(Duration::from_millis(25));
-            sock.write_all(&[0x16, 0x03, 0x03, 0x00, 0x04, 0x02])
+            sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n42")
                 .unwrap();
 
-            // Second connection rejects auth with 407.
             let (mut sock2, _) = listener.accept().unwrap();
             let mut req2 = [0u8; 512];
-            let _ = sock2.read(&mut req2).unwrap();
+            let n2 = sock2.read(&mut req2).unwrap();
+            let head2 = std::str::from_utf8(&req2[..n2]).unwrap();
+            assert!(head2.starts_with("PROBE 209.206.41.10 icmp 146 HTTP/1.1\r\n"));
             sock2
-                .write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n")
+                .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                .unwrap();
+
+            let (mut sock3, _) = listener.accept().unwrap();
+            let mut req3 = [0u8; 512];
+            let _ = sock3.read(&mut req3).unwrap();
+            sock3
+                .write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\nConnection: close\r\n\r\n")
                 .unwrap();
         });
 
         let proxy_url = format!("http://flowstrap:secret@127.0.0.1:{}", addr.port());
-        let measured = relay_tls_rtt(
-            &proxy_url,
-            "128.116.33.3".parse().unwrap(),
-            ROBLOX_EDGE_HOST,
-            Duration::from_secs(1),
-            Duration::from_secs(1),
-        );
-        assert!(measured.is_some_and(|ms| (20..70).contains(&ms)), "{measured:?}");
+        let target_ip: Ipv4Addr = "209.206.41.10".parse().unwrap();
         assert_eq!(
-            relay_tls_rtt(
-                &proxy_url,
-                "128.116.33.3".parse().unwrap(),
-                ROBLOX_EDGE_HOST,
-                Duration::from_secs(1),
-                Duration::from_secs(1),
-            ),
+            relay_probe(&proxy_url, target_ip, "tls", 443, Duration::from_secs(1)),
+            Some(42)
+        );
+        assert_eq!(
+            relay_probe(&proxy_url, target_ip, "icmp", 146, Duration::from_secs(1)),
+            None
+        );
+        assert_eq!(
+            relay_probe(&proxy_url, target_ip, "tls", 443, Duration::from_secs(1)),
             None
         );
         server.join().unwrap();
@@ -689,7 +867,12 @@ mod tests {
         for outside in ["128.116.128.33", "128.117.33.33", "1.1.1.1", "10.0.0.1"] {
             let ip: Ipv4Addr = outside.parse().unwrap();
             assert_eq!(roblox_edge(ip), None, "{outside}");
-            assert_eq!(candidates(ip), vec![Probe::DirectIcmp(ip)], "{outside}");
+            let expected = if public(ip) {
+                vec![Probe::DirectIcmp(ip), Probe::PopTls(ip)]
+            } else {
+                vec![Probe::DirectIcmp(ip)]
+            };
+            assert_eq!(candidates(ip), expected, "{outside}");
         }
     }
 
@@ -772,7 +955,7 @@ mod tests {
         let udmux: Ipv4Addr = "128.116.33.33".parse().unwrap();
         let edge: Ipv4Addr = "128.116.33.3".parse().unwrap();
         let (probe, _, rtt) =
-            probe_once_with_relay(udmux, None, Some(146), None).expect("expected live PoP RTT");
+            probe_once_with_relay(udmux, None, Some(146), &[], None).expect("expected live PoP RTT");
         assert!(matches!(probe, Probe::PopIcmp(ip) | Probe::PopTls(ip) if ip == edge));
         assert!((2..=2_000).contains(&rtt), "{probe:?} {rtt}ms");
         let tls =

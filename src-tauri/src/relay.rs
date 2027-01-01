@@ -13,7 +13,7 @@ use std::{
     collections::HashSet,
     fs,
     io::{self, BufRead, BufReader, Read, Write},
-    net::{IpAddr, Shutdown, TcpListener, TcpStream, ToSocketAddrs},
+    net::{IpAddr, Ipv4Addr, Shutdown, TcpListener, TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{Arc, Mutex, OnceLock},
@@ -328,13 +328,18 @@ pub fn normalize_process_name(raw: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
-/// Matches only canonical Roblox AS22697 PoP edge VIPs (`128.116.<0..127>.3`).
-pub fn is_roblox_edge_ipv4(host: &str) -> bool {
-    let Ok(ip) = host.parse::<std::net::Ipv4Addr>() else {
-        return false;
-    };
-    let [a, b, c, d] = ip.octets();
-    a == 128 && b == 116 && c < 128 && d == 3 && ip.to_string() == host
+pub fn is_public_unicast_ipv4(ip: Ipv4Addr) -> bool {
+    let [a, b, c, _] = ip.octets();
+    !(ip.is_private()
+        || ip.is_loopback()
+        || ip.is_link_local()
+        || ip.is_documentation()
+        || a == 0
+        || a >= 224
+        || matches!(
+            (a, b, c),
+            (100, 64..=127, _) | (192, 0, 0) | (192, 88, 99) | (198, 18..=19, _)
+        ))
 }
 
 fn is_allowed_target(host: &str, port: u16) -> bool {
@@ -349,7 +354,6 @@ fn is_allowed_target(host: &str, port: u16) -> bool {
         || h.ends_with(".roblox.com")
         || h == "rbxcdn.com"
         || h.ends_with(".rbxcdn.com")
-        || is_roblox_edge_ipv4(host)
 }
 
 fn generate_token() -> String {
@@ -516,6 +520,20 @@ fn probe_accelerator_interception() -> bool {
     is_accelerator_socket(local.ip(), peer.ip())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProbeRequest {
+    Icmp { ip: Ipv4Addr, connect_ms: Option<u16> },
+    Tls { ip: Ipv4Addr, port: u16 },
+}
+
+fn check_auth<'a>(mut lines: impl Iterator<Item = &'a str>, expected_auth: &str) -> bool {
+    lines.any(|line| {
+        line.split_once(':').is_some_and(|(k, v)| {
+            k.trim().eq_ignore_ascii_case("proxy-authorization") && v.trim() == expected_auth
+        })
+    })
+}
+
 fn parse_connect_head(head: &str, expected_auth: &str) -> Result<(String, u16), &'static str> {
     let mut lines = head.split("\r\n");
     let first = lines.next().ok_or("400 Bad Request")?;
@@ -525,17 +543,7 @@ fn parse_connect_head(head: &str, expected_auth: &str) -> Result<(String, u16), 
     if !method.eq_ignore_ascii_case("CONNECT") {
         return Err("405 Method Not Allowed");
     }
-
-    let mut authed = false;
-    for line in lines {
-        if let Some((k, v)) = line.split_once(':') {
-            if k.trim().eq_ignore_ascii_case("proxy-authorization") && v.trim() == expected_auth {
-                authed = true;
-                break;
-            }
-        }
-    }
-    if !authed {
+    if !check_auth(lines, expected_auth) {
         return Err("407 Proxy Authentication Required");
     }
 
@@ -545,6 +553,61 @@ fn parse_connect_head(head: &str, expected_auth: &str) -> Result<(String, u16), 
         return Err("403 Forbidden");
     }
     Ok((host.to_string(), port))
+}
+
+fn parse_probe_head(head: &str, expected_auth: &str) -> Result<ProbeRequest, &'static str> {
+    let mut lines = head.split("\r\n");
+    let first = lines.next().ok_or("400 Bad Request")?;
+    let mut parts = first.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let raw_ip = parts.next().ok_or("400 Bad Request")?;
+    let kind = parts.next().ok_or("400 Bad Request")?;
+    let arg_raw = parts.next().ok_or("400 Bad Request")?;
+    if !method.eq_ignore_ascii_case("PROBE") {
+        return Err("405 Method Not Allowed");
+    }
+    if !check_auth(lines, expected_auth) {
+        return Err("407 Proxy Authentication Required");
+    }
+
+    let ip: Ipv4Addr = raw_ip.parse().map_err(|_| "400 Bad Request")?;
+    if ip.to_string() != raw_ip || !is_public_unicast_ipv4(ip) {
+        return Err("403 Forbidden");
+    }
+    let arg: u16 = arg_raw.parse().map_err(|_| "400 Bad Request")?;
+    match kind {
+        "icmp" => Ok(ProbeRequest::Icmp {
+            ip,
+            connect_ms: (arg > 0).then_some(arg),
+        }),
+        "tls" => {
+            if arg != 443 {
+                return Err("403 Forbidden");
+            }
+            Ok(ProbeRequest::Tls { ip, port: arg })
+        }
+        _ => Err("400 Bad Request"),
+    }
+}
+
+#[cfg(windows)]
+fn execute_probe(req: ProbeRequest) -> Option<u16> {
+    match req {
+        ProbeRequest::Icmp { ip, connect_ms } => {
+            crate::overlay::latency::echo_timeout(ip, 1_200, connect_ms)
+        }
+        ProbeRequest::Tls { ip, port } => crate::overlay::latency::tls_rtt(
+            std::net::SocketAddr::from((ip, port)),
+            "roblox.com",
+            Duration::from_millis(2_000),
+            Duration::from_millis(1_500),
+        ),
+    }
+}
+
+#[cfg(not(windows))]
+fn execute_probe(_: ProbeRequest) -> Option<u16> {
+    None
 }
 
 fn handle_client(mut client: TcpStream, expected_auth: Arc<String>) {
@@ -572,6 +635,31 @@ fn handle_client(mut client: TcpStream, expected_auth: Arc<String>) {
     };
 
     let head = String::from_utf8_lossy(&buf[..end]);
+    let method = head.split_whitespace().next().unwrap_or("");
+    if method.eq_ignore_ascii_case("PROBE") {
+        let req = match parse_probe_head(&head, &expected_auth) {
+            Ok(req) => req,
+            Err(status) => {
+                let _ = write!(client, "HTTP/1.1 {status}\r\nConnection: close\r\n\r\n");
+                return;
+            }
+        };
+        match execute_probe(req) {
+            Some(ms) => {
+                let body = ms.to_string();
+                let _ = write!(
+                    client,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+            None => {
+                let _ = client.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+            }
+        }
+        return;
+    }
+
     let (host, port) = match parse_connect_head(&head, &expected_auth) {
         Ok(target) => target,
         Err(status) => {
@@ -687,14 +775,8 @@ mod tests {
         assert!(is_allowed_target("setup.rbxcdn.com", 443));
         assert!(is_allowed_target("setup-aws.rbxcdn.com", 443));
         assert!(is_allowed_target("roblox.com", 443));
-        assert!(is_allowed_target("128.116.33.3", 443));
-        assert!(is_allowed_target("128.116.0.3", 443));
-        assert!(is_allowed_target("128.116.127.3", 443));
-        assert!(!is_allowed_target("128.116.128.3", 443));
-        assert!(!is_allowed_target("128.116.33.33", 443));
-        assert!(!is_allowed_target("128.116.033.3", 443));
-        assert!(!is_allowed_target("128.116.33.3", 80));
-        assert!(!is_allowed_target("128.116.33.3 ", 443));
+        assert!(!is_allowed_target("128.116.33.3", 443));
+        assert!(!is_allowed_target("209.206.41.10", 443));
         assert!(!is_allowed_target("friends.roblox.com", 80));
         assert!(!is_allowed_target("evilroblox.com", 443));
         assert!(!is_allowed_target("127.0.0.1", 443));
@@ -770,6 +852,58 @@ mod tests {
         assert_eq!(
             parse_connect_head(&bad_host, &expected).unwrap_err(),
             "403 Forbidden"
+        );
+    }
+
+    #[test]
+    fn parses_probe_request_for_any_public_ipv4_and_blocks_private_or_non_443() {
+        let expected = format!("Basic {}", B64.encode("flowstrap:secret123"));
+        // Works for both AS22697 and non-128.116 Roblox servers (e.g. 209.206.41.10, 204.13.168.5)
+        let ok_icmp = format!(
+            "PROBE 209.206.41.10 icmp 146 HTTP/1.1\r\nProxy-Authorization: {expected}\r\n\r\n"
+        );
+        assert_eq!(
+            parse_probe_head(&ok_icmp, &expected).unwrap(),
+            ProbeRequest::Icmp {
+                ip: "209.206.41.10".parse().unwrap(),
+                connect_ms: Some(146),
+            }
+        );
+        let ok_tls = format!(
+            "PROBE 204.13.168.5 tls 443 HTTP/1.1\r\nProxy-Authorization: {expected}\r\n\r\n"
+        );
+        assert_eq!(
+            parse_probe_head(&ok_tls, &expected).unwrap(),
+            ProbeRequest::Tls {
+                ip: "204.13.168.5".parse().unwrap(),
+                port: 443,
+            }
+        );
+        for blocked in [
+            "127.0.0.1",
+            "10.0.0.1",
+            "192.168.1.1",
+            "198.18.0.5",
+            "100.64.1.1",
+            "128.116.033.3",
+        ] {
+            let req = format!(
+                "PROBE {blocked} icmp 0 HTTP/1.1\r\nProxy-Authorization: {expected}\r\n\r\n"
+            );
+            let err = parse_probe_head(&req, &expected).unwrap_err();
+            assert!(err == "403 Forbidden" || err == "400 Bad Request", "{blocked}: {err}");
+        }
+        let bad_port = format!(
+            "PROBE 209.206.41.10 tls 80 HTTP/1.1\r\nProxy-Authorization: {expected}\r\n\r\n"
+        );
+        assert_eq!(
+            parse_probe_head(&bad_port, &expected).unwrap_err(),
+            "403 Forbidden"
+        );
+        let bad_auth = "PROBE 209.206.41.10 icmp 0 HTTP/1.1\r\nProxy-Authorization: Basic nope\r\n\r\n";
+        assert_eq!(
+            parse_probe_head(bad_auth, &expected).unwrap_err(),
+            "407 Proxy Authentication Required"
         );
     }
 }

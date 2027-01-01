@@ -360,7 +360,7 @@
     "自动适配（失败时启用转发层）": "Auto (use relay on failure)",
     "加速器转发层（始终接管）": "Accelerator relay (always on)",
     "跟随系统代理": "Use system proxy",
-    "转发层仅建立 *.roblox.com、*.rbxcdn.com 及延迟探测节点（128.116.x.3:443）的加密隧道。若所选进程未被加速器接管，会自动尝试 RobloxPlayerBeta.exe 并在启动游戏前退出。": "The relay only tunnels *.roblox.com, *.rbxcdn.com, and latency probe PoP nodes (128.116.x.3:443). If the selected process is not routed by your accelerator, it falls back to RobloxPlayerBeta.exe and exits before launch.",
+    "转发层仅建立 *.roblox.com / *.rbxcdn.com 加密隧道，并在工作进程内对 Roblox 进程实时连接的公网服务器执行延迟探测。若所选进程未被加速器接管，会自动尝试 RobloxPlayerBeta.exe。": "The relay only tunnels *.roblox.com and *.rbxcdn.com, and runs RTT probes inside its worker process against live public servers connected by Roblox. If the selected process is not routed by your accelerator, it falls back to RobloxPlayerBeta.exe.",
     "测试转发层": "Test relay",
     "自定义转发进程名": "Custom relay process name",
     "填写加速器白名单中的任意 .exe 进程名（不含路径），例如 RobloxPlayerLauncher.exe。": "Enter any .exe process name from your accelerator allowlist (without path), e.g., RobloxPlayerLauncher.exe.",

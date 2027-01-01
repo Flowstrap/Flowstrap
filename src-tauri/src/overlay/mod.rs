@@ -20,7 +20,7 @@ pub(crate) mod layout;
 mod metrics;
 pub(crate) use metrics::Metrics;
 #[cfg(windows)]
-mod latency;
+pub(crate) mod latency;
 #[cfg(windows)]
 pub(crate) use latency::ServerPing;
 #[cfg(windows)]
