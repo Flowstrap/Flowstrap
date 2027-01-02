@@ -1,5 +1,49 @@
 # Changelog
 
+## [0.1.11-alpha](https://github.com/Flowstrap/Flowstrap/compare/v0.1.10-alpha...v0.1.11-alpha) (2027-01-02)
+
+
+### 新功能
+
+* allow updates while Roblox runs and add auto-width lyrics HUD ([ac6eb3d](https://github.com/Flowstrap/Flowstrap/commit/ac6eb3d664dc9deef49ad48c08b0a39523963a8f))
+* **cdn:** prioritize Flowstrap CDN across desktop, mobile, website, and gh-proxy ([644e45b](https://github.com/Flowstrap/Flowstrap/commit/644e45b82f8117859e8260d45166144e52a25f13))
+* **credits:** 鸣谢名单支持展示发电支持者的 Roblox 虚拟形象头像（xiaoph） ([1901157](https://github.com/Flowstrap/Flowstrap/commit/190115749790bd5e09ffcf6994d3ce85bf8f61b8))
+* **engine:** add window and display resolution controls for Windows ([45305ae](https://github.com/Flowstrap/Flowstrap/commit/45305ae99562cc25bedcfd51e90bdc4c610d4715))
+* **gh-proxy:** add Vercel CDN GitHub download accelerator and prioritize dl.flowstrap.app ([46b278a](https://github.com/Flowstrap/Flowstrap/commit/46b278a99fb9410a35e43e4b44f5512b7a154865))
+* **gh-proxy:** allowlist Yatmt/CRD-APK releases for Roblox APK acceleration ([6fdcb41](https://github.com/Flowstrap/Flowstrap/commit/6fdcb41bb100dbdfe4dd7252c9a4c19b399f6045))
+* **i18n:** rebuild desktop locales, add English pack and live language switcher ([e72b3ed](https://github.com/Flowstrap/Flowstrap/commit/e72b3ede97f865dbc5e5009e3943232dc091773d))
+* **i18n:** use dropdown select for language picker ([faac5b1](https://github.com/Flowstrap/Flowstrap/commit/faac5b11a9cf4469049920867f4e4f482bd22c8d))
+* **overlay:** add KuGou multi-source lyric lookup and simplify SMTC copy ([567f23d](https://github.com/Flowstrap/Flowstrap/commit/567f23d35ce48f8349cda1f01d9db0017c3aec2b))
+* **overlay:** add SMTC synced lyrics with M3E morphing status pill ([a8765ee](https://github.com/Flowstrap/Flowstrap/commit/a8765eebf1678b1dc4e95cb882cb98a075b0b3e4))
+* **overlay:** add WASAPI audio-state sync, duration backfill, and SMTC notice ([d8910f6](https://github.com/Flowstrap/Flowstrap/commit/d8910f62f2208842bfa8b15d7dc7a86301e7d44b))
+* **overlay:** add zero-injection window-title fallback for NetEase, QQ Music, and KuGou ([bd37b70](https://github.com/Flowstrap/Flowstrap/commit/bd37b70e8f77952c24a58fcd0ff0e7cb8739c66f))
+* **overlay:** animate recording pill with two-stage M3E spring bloom ([355b39f](https://github.com/Flowstrap/Flowstrap/commit/355b39f88556648c7b59b87f2ee5b38c4ee6b567))
+* **tray:** release main WebView2 when hidden in tray after launch ([31a8543](https://github.com/Flowstrap/Flowstrap/commit/31a8543f51cd13b93495bbd7438a48cfbf35fef5))
+
+
+### 问题修复
+
+* **gh-proxy:** prevent Content-Length mismatch on gzip-encoded upstream responses ([a7e45d6](https://github.com/Flowstrap/Flowstrap/commit/a7e45d644838af262b387f690ff3748a496b0cb9))
+* **i18n:** preserve source strings across switches and refresh m3e-select labels ([d217259](https://github.com/Flowstrap/Flowstrap/commit/d2172598948c2d2b22a15f191afe511688376712))
+* **overlay:** discover Roblox process peers and probe any public IP via relay ([1a71b55](https://github.com/Flowstrap/Flowstrap/commit/1a71b5521149d4c822608b1b90c4577760ec0c30)), closes [#13](https://github.com/Flowstrap/Flowstrap/issues/13)
+* **overlay:** exclude browsers, video players, and chat apps from SMTC polling ([e1e2299](https://github.com/Flowstrap/Flowstrap/commit/e1e229917ba1c3a3ecfbf6870ce31136fa53a8bc))
+* **overlay:** prefer actively playing desktop player over paused SMTC session ([7f4d1cf](https://github.com/Flowstrap/Flowstrap/commit/7f4d1cf0a90b0736a85936631dc945db6789da92))
+* **overlay:** prefer RelayIcmp over RelayTls after live UU test ([4f688dc](https://github.com/Flowstrap/Flowstrap/commit/4f688dc42de8acadc6810152a70dfa840f26eb62)), closes [#13](https://github.com/Flowstrap/Flowstrap/issues/13)
+* **overlay:** route latency probe via relay and mitigate Vulkan restore freeze ([79d5b95](https://github.com/Flowstrap/Flowstrap/commit/79d5b950fd1fc2201163d89b414f49b3f60f0d17)), closes [#13](https://github.com/Flowstrap/Flowstrap/issues/13)
+* route latency TLS probe via Roblox process relay and wait for E2E API ready ([41e4b86](https://github.com/Flowstrap/Flowstrap/commit/41e4b86533f47c306ab0b0f8c132502347715c4e))
+* **tests:** pin zh-CN locale in Playwright E2E tests for en-US CI runners ([74d09ea](https://github.com/Flowstrap/Flowstrap/commit/74d09ea6683c5169b7304287564599be6603c166))
+
+
+### 性能优化
+
+* **cdn:** allow Roblox update checks, add edge cache headers, and prefer dl.flowstrap.app ([3b6c7aa](https://github.com/Flowstrap/Flowstrap/commit/3b6c7aafb915b1a386ebfdb564fec1c8527a8f02))
+* **overlay:** cache D2D/DWrite renderer with VSync pacing and fix Spotify/NetEase lyrics sync ([d86e884](https://github.com/Flowstrap/Flowstrap/commit/d86e8845023074ca2b3b32d300b7d27b209a7a8c))
+
+
+### 文档更新
+
+* **website:** add Flowstrap Mobile 0.1.3 and 0.1.4 changelog entries and banner links ([d4a3980](https://github.com/Flowstrap/Flowstrap/commit/d4a3980ecd8286e22838259264d8478a118a48bd))
+
 ## [0.1.10-alpha](https://github.com/Flowstrap/Flowstrap/compare/v0.1.9-alpha...v0.1.10-alpha) (2026-12-27)
 
 
