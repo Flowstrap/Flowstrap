@@ -49,6 +49,8 @@ struct CachedLyrics {
     fetched_at: i64,
     source: String,
     instrumental: bool,
+    #[serde(default)]
+    duration_ms: u64,
     lines: Vec<LyricLine>,
 }
 
@@ -444,6 +446,7 @@ fn worker_loop(
     let com_ok = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() };
     let mut manager: Option<GlobalSystemMediaTransportControlsSessionManager> = None;
     let mut was_live = false;
+    let mut warned_fallback = false;
     loop {
         let cache_dir = {
             let mut guard = lock(&ctrl.0);
@@ -464,10 +467,16 @@ fn worker_loop(
                 .ok()
                 .and_then(|op| op.join().ok());
         }
-        let sample = manager
-            .as_ref()
-            .and_then(poll_smtc_session)
-            .or_else(poll_window_title_fallback);
+        let smtc_sample = manager.as_ref().and_then(poll_smtc_session);
+        let used_fallback = smtc_sample.is_none();
+        let sample = smtc_sample.or_else(poll_window_title_fallback);
+        if used_fallback && sample.is_some() && !warned_fallback {
+            warned_fallback = true;
+            crate::toast(
+                &app,
+                "当前播放器未输出 SMTC，已启用窗口标题 + 音频状态同步；如需拖动进度条精准同步，建议使用支持 SMTC 的播放器。",
+            );
+        }
         let now = Instant::now();
         let (mut notify, fetch_track) = {
             let mut st = lock(&shared);
@@ -499,8 +508,14 @@ fn worker_loop(
             let app_c = app.clone();
             std::thread::spawn(move || {
                 let doc = resolve_lyrics(&track, &key, cache_dir.as_deref());
+                let dur_ms = doc.duration_ms;
                 {
                     let mut st = lock(&shared_c);
+                    if dur_ms > 0 {
+                        if let Some(pb) = st.playback.as_mut().filter(|p| p.track_key == key && p.track.duration_ms == 0) {
+                            pb.track.duration_ms = dur_ms;
+                        }
+                    }
                     st.lyrics.insert(key, LyricsLoad::Ready(doc));
                 }
                 if gen_c.load(Ordering::Acquire) == ticket {
@@ -731,6 +746,10 @@ fn poll_window_title_fallback() -> Option<RawSmtcSample> {
         EnumWindows(Some(visit), (&mut found as *mut Option<(String, String, String)>) as LPARAM);
     }
     let (app_id, title, artist) = found?;
+    // Chromium-based players (like NetEase Cloud Music 3.x) often render audio
+    // from a child process sharing the same executable name, so match by exe.
+    let audio_active = query_exe_audio_active(&app_id);
+    let playing = audio_active.unwrap_or(true);
     Some(RawSmtcSample {
         track: MediaTrack {
             title,
@@ -740,12 +759,98 @@ fn poll_window_title_fallback() -> Option<RawSmtcSample> {
             browser_like: false,
             app_id,
         },
-        playing: true,
-        paused: false,
+        playing,
+        paused: !playing,
         raw_pos_ms: 0,
         last_updated_ticks: 0,
         now_filetime_ticks: current_filetime_ticks(),
     })
+}
+
+fn process_exe_name(pid: u32) -> Option<String> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    if pid == 0 {
+        return None;
+    }
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let handle = OwnedHandle::from_raw_handle(handle);
+        let mut buf = [0u16; 512];
+        let mut len = buf.len() as u32;
+        if QueryFullProcessImageNameW(handle.as_raw_handle(), 0, buf.as_mut_ptr(), &mut len) == 0 {
+            return None;
+        }
+        let full = String::from_utf16_lossy(&buf[..len as usize]);
+        full.rsplit('\\').next().map(|s| s.to_owned())
+    }
+}
+
+/// Checks Windows WASAPI render audio sessions belonging to any process with
+/// the given executable name. Returns:
+/// - `Some(true)` if at least one session is actively playing audio,
+/// - `Some(false)` if matching sessions exist and all are inactive (paused),
+/// - `None` if no matching session is registered.
+fn query_exe_audio_active(target_exe: &str) -> Option<bool> {
+    use windows::{
+        core::Interface,
+        Win32::{
+            Media::Audio::*,
+            System::Com::{CoCreateInstance, CLSCTX_ALL},
+        },
+    };
+    let mut saw_session = false;
+    unsafe {
+        let devices: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+        let collection = devices
+            .EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)
+            .ok()?;
+        for i in 0..collection.GetCount().unwrap_or(0) {
+            let Ok(manager) = collection
+                .Item(i)
+                .and_then(|d| d.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None))
+            else {
+                continue;
+            };
+            let Ok(sessions) = manager.GetSessionEnumerator() else {
+                continue;
+            };
+            for j in 0..sessions.GetCount().unwrap_or(0) {
+                let Ok(ctrl) = sessions
+                    .GetSession(j)
+                    .and_then(|s| s.cast::<IAudioSessionControl2>())
+                else {
+                    continue;
+                };
+                let Ok(state) = ctrl.GetState() else {
+                    continue;
+                };
+                if state == AudioSessionStateExpired {
+                    continue;
+                }
+                let Ok(pid) = ctrl.GetProcessId() else {
+                    continue;
+                };
+                let Some(exe) = process_exe_name(pid) else {
+                    continue;
+                };
+                if !exe.eq_ignore_ascii_case(target_exe) {
+                    continue;
+                }
+                saw_session = true;
+                if state == AudioSessionStateActive {
+                    return Some(true);
+                }
+            }
+        }
+    }
+    saw_session.then_some(false)
 }
 
 pub(crate) fn is_browser_or_video_app(aumid: &str) -> bool {
@@ -1028,6 +1133,7 @@ fn resolve_lyrics(track: &MediaTrack, cache_key: &str, cache_dir: Option<&Path>)
         fetched_at: Utc::now().timestamp(),
         source: "none".into(),
         instrumental: false,
+        duration_ms: 0,
         lines: Vec::new(),
     };
     if let Ok(client) = client {
@@ -1127,6 +1233,11 @@ fn fetch_lrclib(
 fn lrclib_item_to_doc(val: &serde_json::Value) -> Option<CachedLyrics> {
     let instrumental = val["instrumental"].as_bool().unwrap_or(false);
     let synced = val["syncedLyrics"].as_str().unwrap_or_default();
+    let duration_ms = val["duration"]
+        .as_f64()
+        .filter(|d| *d > 0.0)
+        .map(|d| (d * 1000.0).round() as u64)
+        .unwrap_or(0);
     let lines = parse_lrc(synced);
     if !instrumental && lines.is_empty() {
         return None;
@@ -1136,6 +1247,7 @@ fn lrclib_item_to_doc(val: &serde_json::Value) -> Option<CachedLyrics> {
         fetched_at: Utc::now().timestamp(),
         source: "lrclib".into(),
         instrumental,
+        duration_ms,
         lines,
     })
 }
@@ -1164,12 +1276,13 @@ fn fetch_netease(
     let songs = val["result"]["songs"].as_array()?;
     let title_low = title.to_ascii_lowercase();
     let artist_low = artist.to_ascii_lowercase();
-    let song_id = songs
+    let (song_id, duration_ms) = songs
         .iter()
         .filter_map(|song| {
             let id = song["id"].as_u64()?;
             let name = song["name"].as_str().unwrap_or_default().to_ascii_lowercase();
-            let dur_sec = song["duration"].as_u64().unwrap_or(0) / 1_000;
+            let raw_dur_ms = song["duration"].as_u64().unwrap_or(0);
+            let dur_sec = raw_dur_ms / 1_000;
             let dur_diff = if duration_sec > 0 && dur_sec > 0 {
                 dur_sec.abs_diff(duration_sec)
             } else {
@@ -1195,7 +1308,7 @@ fn fetch_netease(
                 return None;
             }
             let score = (if artist_match { 0 } else { 20 }) + dur_diff;
-            Some((score, id))
+            Some((score, (id, raw_dur_ms)))
         })
         .min_by_key(|(score, _)| *score)?
         .1;
@@ -1220,6 +1333,7 @@ fn fetch_netease(
             fetched_at: Utc::now().timestamp(),
             source: "netease".into(),
             instrumental: true,
+            duration_ms,
             lines: Vec::new(),
         });
     }
@@ -1231,6 +1345,7 @@ fn fetch_netease(
         fetched_at: Utc::now().timestamp(),
         source: "netease".into(),
         instrumental: false,
+        duration_ms,
         lines,
     })
 }
@@ -1387,6 +1502,7 @@ mod tests {
             fetched_at: Utc::now().timestamp(),
             source: "lrclib".into(),
             instrumental: false,
+            duration_ms: 180_000,
             lines: vec![
                 LyricLine {
                     time_ms: 10_000,
@@ -1483,6 +1599,7 @@ mod tests {
             fetched_at: Utc::now().timestamp(),
             source: "lrclib".into(),
             instrumental: false,
+            duration_ms: 210_000,
             lines: vec![LyricLine {
                 time_ms: 5_000,
                 text: "Cached lyric".into(),

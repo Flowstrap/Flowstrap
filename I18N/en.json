@@ -116,6 +116,7 @@
     "实时歌词": "Live lyrics",
     "双语翻译歌词": "Bilingual translated lyrics",
     "播放音乐时从胶囊中间撑开显示歌词，优先匹配双语翻译。": "Expands the center of the status pill to show synced lyrics when music plays, preferring bilingual translations.",
+    "建议优先使用支持 SMTC 的播放器（Spotify、Apple Music、LX Music 或网页版）；未输出 SMTC 的播放器将自动回退到窗口标题 + 音频状态同步。": "For exact seek-bar sync, use a player that supports SMTC (Spotify, Apple Music, LX Music, or web players). Players without SMTC fall back to window title + audio-state sync.",
     "歌词时间偏移": "Lyrics timing offset",
     "歌词偏早或偏晚时微调同步时间，点击中间数值归零。": "Fine-tune lyric sync if lines appear early or late; click the center value to reset.",
     "延后 0.2 秒": "Delay by 0.2s",
