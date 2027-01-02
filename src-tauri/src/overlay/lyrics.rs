@@ -474,7 +474,7 @@ fn worker_loop(
             warned_fallback = true;
             crate::toast(
                 &app,
-                "当前播放器未输出 SMTC，已启用窗口标题 + 音频状态同步；如需拖动进度条精准同步，建议使用支持 SMTC 的播放器。",
+                "当前播放器未输出 SMTC，完整同步请使用支持 SMTC 的音乐软件。",
             );
         }
         let now = Instant::now();
@@ -1112,6 +1112,24 @@ fn has_any_translation(lines: &[LyricLine]) -> bool {
     lines.iter().any(|l| l.translation.is_some())
 }
 
+fn has_east_asian_script(s: &str) -> bool {
+    s.chars().any(|c| {
+        ('\u{4E00}'..='\u{9FFF}').contains(&c)
+            || ('\u{3040}'..='\u{30FF}').contains(&c)
+            || ('\u{AC00}'..='\u{D7AF}').contains(&c)
+    })
+}
+
+fn prefer_domestic_lyrics(track: &MediaTrack, title: &str, artist: &str) -> bool {
+    let app = track.app_id.to_ascii_lowercase();
+    app.contains("cloudmusic")
+        || app.contains("qqmusic")
+        || app.contains("kugou")
+        || app.contains("kuwo")
+        || has_east_asian_script(title)
+        || has_east_asian_script(artist)
+}
+
 fn resolve_lyrics(track: &MediaTrack, cache_key: &str, cache_dir: Option<&Path>) -> CachedLyrics {
     if let Some(dir) = cache_dir {
         if let Some(cached) = read_cache(dir, cache_key) {
@@ -1137,18 +1155,43 @@ fn resolve_lyrics(track: &MediaTrack, cache_key: &str, cache_dir: Option<&Path>)
         lines: Vec::new(),
     };
     if let Ok(client) = client {
-        if let Some(lrc_doc) = fetch_lrclib(&client, &title, &artist, &track.album, duration_sec) {
-            doc = lrc_doc;
-        }
-        let need_netease = doc.lines.is_empty()
-            || (!has_any_translation(&doc.lines) && !contains_cjk(&doc.lines));
-        if need_netease && !doc.instrumental {
+        // Multi-source lookup inspired by LDDC: NetEase + KuGou + LRCLIB,
+        // ordered by player/language so CJK/ACG tracks hit bilingual lyrics first.
+        if prefer_domestic_lyrics(track, &title, &artist) {
             if let Some(ne_doc) = fetch_netease(&client, &title, &artist, duration_sec) {
-                if doc.lines.is_empty() {
-                    doc = ne_doc;
-                } else if has_any_translation(&ne_doc.lines) && !ne_doc.lines.is_empty() {
-                    // NetEase provides aligned original + Chinese translation.
-                    doc = ne_doc;
+                doc = ne_doc;
+            }
+            if doc.lines.is_empty() && !doc.instrumental {
+                if let Some(kg_doc) = fetch_kugou(&client, &title, &artist, track.duration_ms) {
+                    doc = kg_doc;
+                }
+            }
+            if doc.lines.is_empty() && !doc.instrumental {
+                if let Some(lrc_doc) =
+                    fetch_lrclib(&client, &title, &artist, &track.album, duration_sec)
+                {
+                    doc = lrc_doc;
+                }
+            }
+        } else {
+            if let Some(lrc_doc) = fetch_lrclib(&client, &title, &artist, &track.album, duration_sec)
+            {
+                doc = lrc_doc;
+            }
+            let need_netease = doc.lines.is_empty()
+                || (!has_any_translation(&doc.lines) && !contains_cjk(&doc.lines));
+            if need_netease && !doc.instrumental {
+                if let Some(ne_doc) = fetch_netease(&client, &title, &artist, duration_sec) {
+                    if doc.lines.is_empty()
+                        || (has_any_translation(&ne_doc.lines) && !ne_doc.lines.is_empty())
+                    {
+                        doc = ne_doc;
+                    }
+                }
+            }
+            if doc.lines.is_empty() && !doc.instrumental {
+                if let Some(kg_doc) = fetch_kugou(&client, &title, &artist, track.duration_ms) {
+                    doc = kg_doc;
                 }
             }
         }
@@ -1346,6 +1389,103 @@ fn fetch_netease(
         source: "netease".into(),
         instrumental: false,
         duration_ms,
+        lines,
+    })
+}
+
+fn fetch_kugou(
+    client: &Client,
+    title: &str,
+    artist: &str,
+    expected_duration_ms: u64,
+) -> Option<CachedLyrics> {
+    use base64::Engine;
+    if title.is_empty() {
+        return None;
+    }
+    let keyword = if artist.is_empty() {
+        title.to_owned()
+    } else {
+        format!("{title} {artist}")
+    };
+    let mut params = vec![
+        ("ver", "1".to_owned()),
+        ("man", "yes".to_owned()),
+        ("client", "pc".to_owned()),
+        ("keyword", keyword),
+    ];
+    if expected_duration_ms > 0 {
+        params.push(("duration", expected_duration_ms.to_string()));
+    }
+    let resp = client
+        .get("https://lyrics.kugou.com/search")
+        .query(&params)
+        .send()
+        .ok()?;
+    let val = read_json_limited(resp)?;
+    let candidates = val["candidates"].as_array()?;
+    let title_low = title.to_ascii_lowercase();
+    let artist_low = artist.to_ascii_lowercase();
+    let expected_sec = expected_duration_ms / 1_000;
+    let (id, accesskey, cand_dur_ms) = candidates
+        .iter()
+        .filter_map(|c| {
+            let id = c["id"].as_str()?;
+            let key = c["accesskey"].as_str()?;
+            let song = c["song"].as_str().unwrap_or_default().to_ascii_lowercase();
+            let singer = c["singer"].as_str().unwrap_or_default().to_ascii_lowercase();
+            let dur_ms = c["duration"].as_u64().unwrap_or(0);
+            let dur_sec = dur_ms / 1_000;
+            let dur_diff = if expected_sec > 0 && dur_sec > 0 {
+                dur_sec.abs_diff(expected_sec)
+            } else {
+                0
+            };
+            if expected_sec > 0 && dur_sec > 0 && dur_diff > 12 {
+                return None;
+            }
+            let title_ok =
+                song == title_low || song.contains(&title_low) || title_low.contains(&song);
+            if !title_ok {
+                return None;
+            }
+            let artist_ok = artist_low.is_empty()
+                || singer.contains(&artist_low)
+                || artist_low.contains(&singer);
+            let score = (if artist_ok { 0 } else { 20 }) + dur_diff;
+            Some((score, (id.to_owned(), key.to_owned(), dur_ms)))
+        })
+        .min_by_key(|(score, _)| *score)?
+        .1;
+
+    let dl_resp = client
+        .get("https://lyrics.kugou.com/download")
+        .query(&[
+            ("ver", "1"),
+            ("client", "pc"),
+            ("id", id.as_str()),
+            ("accesskey", accesskey.as_str()),
+            ("fmt", "lrc"),
+            ("charset", "utf8"),
+        ])
+        .send()
+        .ok()?;
+    let dl_val = read_json_limited(dl_resp)?;
+    let encoded = dl_val["content"].as_str()?;
+    let decoded_bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded.as_bytes())
+        .ok()?;
+    let raw_lrc = String::from_utf8(decoded_bytes).ok()?;
+    let lines = parse_lrc(&raw_lrc);
+    if lines.is_empty() {
+        return None;
+    }
+    Some(CachedLyrics {
+        version: 1,
+        fetched_at: Utc::now().timestamp(),
+        source: "kugou".into(),
+        instrumental: false,
+        duration_ms: cand_dur_ms,
         lines,
     })
 }
