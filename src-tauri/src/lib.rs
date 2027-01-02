@@ -916,6 +916,21 @@ pub(crate) fn warm_launcher_relay(
         .and_then(|shared| shared.active_if_matching(process_name))
 }
 
+pub(crate) fn warm_latency_relay(app: &AppHandle) -> Option<relay::RelayEndpoint> {
+    app.try_state::<relay::SharedRelay>()
+        .and_then(|shared| shared.active_latency())
+}
+
+pub(crate) fn ensure_latency_relay(
+    app: &AppHandle,
+    process_name: &str,
+    require_intercepted: bool,
+) -> Option<relay::RelayEndpoint> {
+    let shared = app.try_state::<relay::SharedRelay>()?;
+    let dir = launcher_relay_dir(app).ok()?;
+    shared.ensure_for_latency(&dir, process_name, require_intercepted)
+}
+
 pub(crate) fn shutdown_launcher_relay_if_process(app: &AppHandle, exe_name: &str) {
     if let Some(shared) = app.try_state::<relay::SharedRelay>() {
         shared.shutdown_if_process(exe_name);

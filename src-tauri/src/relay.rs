@@ -145,6 +145,33 @@ pub fn candidate_process_names(preferred: &str) -> Vec<String> {
     out
 }
 
+/// Process-name priority specifically for in-game server latency probing.
+/// Always prefers Roblox's own launcher/game process names ahead of generic
+/// browser/webview process names (such as `msedgewebview2.exe`), because game
+/// accelerators like UU route Roblox processes over the low-latency game tunnel
+/// while sending generic webview processes through slow web proxies.
+pub fn latency_candidate_process_names(preferred: &str) -> Vec<String> {
+    let mut out = Vec::with_capacity(3);
+    let normalized = normalize_process_name(preferred).ok();
+    let preferred_is_game = normalized
+        .as_deref()
+        .is_some_and(|n| n.eq_ignore_ascii_case(GAME_PROCESS_NAME));
+    let first = if preferred_is_game {
+        [GAME_PROCESS_NAME, DEFAULT_PROCESS_NAME]
+    } else {
+        [DEFAULT_PROCESS_NAME, GAME_PROCESS_NAME]
+    };
+    for name in first {
+        out.push(name.to_string());
+    }
+    if let Some(name) = normalized {
+        if !out.iter().any(|existing| existing.eq_ignore_ascii_case(&name)) {
+            out.push(name);
+        }
+    }
+    out
+}
+
 impl Drop for RelayHandle {
     fn drop(&mut self) {
         let _ = self.child.kill();
@@ -156,6 +183,7 @@ impl Drop for RelayHandle {
 #[derive(Default)]
 pub struct SharedRelay {
     inner: Mutex<Option<RelayHandle>>,
+    latency: Mutex<Option<RelayHandle>>,
 }
 
 impl SharedRelay {
@@ -281,6 +309,56 @@ impl SharedRelay {
         None
     }
 
+    pub fn active_latency(&self) -> Option<RelayEndpoint> {
+        let mut guard = self.latency.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(handle) = guard.as_mut() {
+            if handle.is_alive() {
+                return Some(handle.endpoint());
+            }
+            *guard = None;
+        }
+        None
+    }
+
+    /// Ensures a dedicated latency-probing relay worker is running using a
+    /// Roblox game process name (`RobloxPlayerLauncher.exe` -> `RobloxPlayerBeta.exe`
+    /// -> user's preferred name) without disrupting the launcher's download/API relay.
+    pub fn ensure_for_latency(
+        &self,
+        relay_dir: &Path,
+        preferred_process: &str,
+        require_intercepted: bool,
+    ) -> Option<RelayEndpoint> {
+        let mut guard = self.latency.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(handle) = guard.as_mut() {
+            if handle.is_alive() && (!require_intercepted || handle.status.intercepted) {
+                return Some(handle.endpoint());
+            }
+            *guard = None;
+        }
+
+        let candidates = latency_candidate_process_names(preferred_process);
+        let mut fallback: Option<RelayHandle> = None;
+        for candidate in candidates {
+            if let Ok(handle) = spawn_relay(relay_dir, &candidate) {
+                if handle.status.intercepted {
+                    let endpoint = handle.endpoint();
+                    *guard = Some(handle);
+                    return Some(endpoint);
+                }
+                if !require_intercepted && fallback.is_none() {
+                    fallback = Some(handle);
+                }
+            }
+        }
+        if let Some(handle) = fallback {
+            let endpoint = handle.endpoint();
+            *guard = Some(handle);
+            return Some(endpoint);
+        }
+        None
+    }
+
     pub fn probe(&self, relay_dir: &Path, process_name: &str) -> Result<RelayStatus, String> {
         let name = normalize_process_name(process_name)?;
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -299,11 +377,22 @@ impl SharedRelay {
         {
             *guard = None;
         }
+        drop(guard);
+        let mut lat = self.latency.lock().unwrap_or_else(|e| e.into_inner());
+        if lat
+            .as_ref()
+            .is_some_and(|h| h.status.process_name.eq_ignore_ascii_case(exe_name))
+        {
+            *lat = None;
+        }
     }
 
     pub fn shutdown(&self) {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         *guard = None;
+        drop(guard);
+        let mut lat = self.latency.lock().unwrap_or_else(|e| e.into_inner());
+        *lat = None;
     }
 }
 
@@ -596,12 +685,29 @@ fn execute_probe(req: ProbeRequest) -> Option<u16> {
         ProbeRequest::Icmp { ip, connect_ms } => {
             crate::overlay::latency::echo_timeout(ip, 1_200, connect_ms)
         }
-        ProbeRequest::Tls { ip, port } => crate::overlay::latency::tls_rtt(
-            std::net::SocketAddr::from((ip, port)),
-            "roblox.com",
-            Duration::from_millis(2_000),
-            Duration::from_millis(1_500),
-        ),
+        ProbeRequest::Tls { ip, port } => {
+            let addr = std::net::SocketAddr::from((ip, port));
+            let started = std::time::Instant::now();
+            if let Some(ms) = crate::overlay::latency::tls_rtt(
+                addr,
+                "roblox.com",
+                Duration::from_millis(2_000),
+                Duration::from_millis(1_500),
+            ) {
+                return Some(ms);
+            }
+            // Retry once if the first cold accelerated connection failed quickly
+            // (e.g. accelerator route setup reset on a newly joined PoP).
+            if started.elapsed() < Duration::from_millis(900) {
+                return crate::overlay::latency::tls_rtt(
+                    addr,
+                    "roblox.com",
+                    Duration::from_millis(2_000),
+                    Duration::from_millis(1_500),
+                );
+            }
+            None
+        }
     }
 }
 
@@ -829,6 +935,28 @@ mod tests {
             "192.168.1.5".parse().unwrap(),
             "128.116.1.1".parse().unwrap()
         ));
+        assert_eq!(
+            latency_candidate_process_names("msedgewebview2.exe"),
+            vec![
+                "RobloxPlayerLauncher.exe".to_string(),
+                "RobloxPlayerBeta.exe".to_string(),
+                "msedgewebview2.exe".to_string(),
+            ]
+        );
+        assert_eq!(
+            latency_candidate_process_names("RobloxPlayerBeta.exe"),
+            vec![
+                "RobloxPlayerBeta.exe".to_string(),
+                "RobloxPlayerLauncher.exe".to_string(),
+            ]
+        );
+        assert_eq!(
+            latency_candidate_process_names("RobloxPlayerLauncher.exe"),
+            vec![
+                "RobloxPlayerLauncher.exe".to_string(),
+                "RobloxPlayerBeta.exe".to_string(),
+            ]
+        );
     }
 
     #[test]

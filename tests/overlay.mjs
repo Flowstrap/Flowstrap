@@ -15,6 +15,7 @@ try {
   page.setDefaultTimeout(10000);
   page.on('pageerror', error => { errors.push(error.message); console.error(error.message); });
   await page.goto(origin);
+  await page.waitForFunction(() => Boolean(window.FlowstrapAPI));
   await page.locator('#desktopNav [data-page="integrations"]').click();
   const config = () => page.evaluate(() => window.FlowstrapAPI.getConfig());
   assert.equal((await config()).keepInBackground, false);
@@ -295,6 +296,7 @@ try {
   // Browser preview has no native installer bridge. Only supply update metadata.
   await page.setViewportSize({ width: 950, height: 620 });
   await page.goto(`${origin}/installer/index.html`);
+  await page.waitForFunction(() => Boolean(window.FlowstrapInstallerAPI));
   await page.evaluate(() => window.FlowstrapInstallerAPI.setUpdateInfo({
     currentVersion: '1.0.0', latestVersion: '1.0.1', updateAvailable: true, installer: {}
   }));

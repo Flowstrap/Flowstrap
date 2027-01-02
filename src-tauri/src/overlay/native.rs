@@ -618,6 +618,9 @@ pub(super) fn start(app: AppHandle) {
                 !p.valid()
                     || (msg.message == GAME_WINDOW && msg.lParam as u32 == EVENT_OBJECT_DESTROY)
             });
+            if msg.message == FOREGROUND && game.is_some() {
+                activity::wake();
+            }
             if lost || game.is_some() && game != target {
                 drawer.discard(&app);
                 state.capture.stop();

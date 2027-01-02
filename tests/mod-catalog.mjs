@@ -280,6 +280,7 @@ try {
 
   // Inject img-2 into mock thumbMap on page load once needed
   await page.goto(origin);
+  await page.waitForFunction(() => Boolean(window.FlowstrapAPI));
   await page.evaluate((sky3) => {
     const orig = window.__TAURI_INTERNALS__.invoke;
     window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
