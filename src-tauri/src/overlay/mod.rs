@@ -24,6 +24,8 @@ pub(crate) mod latency;
 #[cfg(windows)]
 pub(crate) use latency::ServerPing;
 #[cfg(windows)]
+pub(crate) mod lyrics;
+#[cfg(windows)]
 mod native;
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -38,6 +40,9 @@ pub(crate) struct Preferences {
     hud_performance: bool,
     hud_clock: bool,
     hud_capture: bool,
+    hud_lyrics: bool,
+    hud_lyrics_translation: bool,
+    hud_lyrics_offset_ms: i32,
     hud_opacity: u8,
     hud_compact: bool,
     monitor_fallback: bool,
@@ -63,6 +68,9 @@ impl Default for Preferences {
             hud_performance: true,
             hud_clock: true,
             hud_capture: true,
+            hud_lyrics: true,
+            hud_lyrics_translation: true,
+            hud_lyrics_offset_ms: 0,
             hud_opacity: 90,
             hud_compact: false,
             monitor_fallback: false,
@@ -131,6 +139,9 @@ impl Preferences {
     pub fn validate(&self) -> Result<(), String> {
         if self.hud_opacity > 100 {
             return Err("胶囊背景不透明度应为 0–100%".into());
+        }
+        if !(-5000..=5000).contains(&self.hud_lyrics_offset_ms) {
+            return Err("歌词时间偏移应在 -5.0 秒至 +5.0 秒之间".into());
         }
         if self.chat_x > 100
             || self.chat_y > 100
@@ -202,6 +213,8 @@ pub(crate) struct Overlay {
     #[cfg(windows)]
     capture: capture::Recorder,
     #[cfg(windows)]
+    lyrics: lyrics::LyricsTracker,
+    #[cfg(windows)]
     notices: Mutex<std::collections::VecDeque<native::island::Notice>>,
     thread: AtomicU32,
     ready: AtomicBool,
@@ -227,6 +240,7 @@ pub(crate) fn setup(app: &mut tauri::App) -> tauri::Result<()> {
                         .ready
                         .store(false, Ordering::Release);
                     handle.state::<Overlay>().chat.enable(false);
+                    handle.state::<Overlay>().lyrics.shutdown();
                     native::notify(&handle, native::QUIT);
                     if handle.try_state::<crate::linker::Linker>().is_some() {
                         crate::linker::shutdown(handle.clone());

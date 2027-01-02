@@ -3,7 +3,7 @@
 pub(super) mod chat;
 mod drawer;
 pub(super) mod island;
-mod slide;
+pub(super) mod slide;
 #[cfg(all(test, feature = "custom-protocol"))]
 mod smoke;
 use super::*;
@@ -742,6 +742,10 @@ pub(super) fn start(app: AppHandle) {
                 keys.reply,
                 &msg,
             );
+            state.lyrics.set_active(
+                &app,
+                prefs.enabled && prefs.hud && prefs.hud_lyrics && target.is_some(),
+            );
             hud.update(
                 &app,
                 target.filter(|_| {
@@ -783,6 +787,7 @@ pub(super) fn start(app: AppHandle) {
         chat.dispose(&app);
         island.dismiss(&app);
         drawer.discard(&app);
+        state.lyrics.shutdown();
         state.thread.store(0, Ordering::Release);
         keys.sync(&app, None, false, None);
     });

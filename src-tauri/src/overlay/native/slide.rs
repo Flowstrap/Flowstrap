@@ -87,7 +87,7 @@ pub(super) unsafe fn apply(menu: &WebviewWindow, hwnd: HWND, progress: f64, anch
         .is_ok()
 }
 
-pub(super) fn enabled() -> bool {
+pub(in crate::overlay) fn enabled() -> bool {
     let mut enabled = 1i32;
     unsafe {
         SystemParametersInfoW(

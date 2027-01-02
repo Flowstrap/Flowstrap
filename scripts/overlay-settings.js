@@ -8,7 +8,9 @@ export const overlayDefaults = {
   enabled: true, shortcut: 'Alt+F', saveShortcut: 'Alt+Shift+S', autoReplay: true, monitorFallback: false,
   showcase: false, thirdPartyOverlay: false,
   chatEnabled: true, chatShortcut: 'Alt+J', chatX: 100, chatY: 100, chatOpacity: 85, chatLines: 5, chatAvatars: true,
-  hud: true, hudRegion: true, hudPerformance: true, hudClock: true, hudCapture: true, hudOpacity: 90, hudCompact: false,
+  hud: true, hudRegion: true, hudPerformance: true, hudClock: true, hudCapture: true,
+  hudLyrics: true, hudLyricsTranslation: true, hudLyricsOffsetMs: 0,
+  hudOpacity: 90, hudCompact: false,
 };
 const $ = id => document.getElementById(id);
 const switches = {
@@ -16,6 +18,7 @@ const switches = {
   swShowcase: 'showcase', swThirdPartyOverlay: 'thirdPartyOverlay',
   chatEnabled: 'chatEnabled', chatAvatars: 'chatAvatars',
   hudRegion: 'hudRegion', hudPerformance: 'hudPerformance', hudClock: 'hudClock', hudCapture: 'hudCapture',
+  hudLyrics: 'hudLyrics', hudLyricsTranslation: 'hudLyricsTranslation',
 };
 const keys = { overlayShortcut: 'shortcut', replayShortcut: 'saveShortcut', chatShortcut: 'chatShortcut' };
 const anchors = ['左上角', '顶部居中', '右上角', '左侧居中', '正中间', '右侧居中', '左下角', '底部居中', '右下角'];
@@ -116,6 +119,14 @@ export function createOverlaySettings({ desktop, state, dirty, error, rejoin, rp
     for (const control of $('hudSettings').querySelectorAll('m3e-checkbox, m3e-slider, m3e-button')) {
       control.disabled = !prefs.enabled || !prefs.hud;
     }
+    const lyricsOff = !prefs.enabled || !prefs.hud || !prefs.hudLyrics;
+    $('hudLyricsTranslation').disabled = lyricsOff;
+    for (const btn of $('hudLyricsOffsetGroup').querySelectorAll('m3e-button')) {
+      btn.disabled = lyricsOff;
+    }
+    const offsetMs = Number(prefs.hudLyricsOffsetMs) || 0;
+    const offsetSec = (offsetMs / 1000).toFixed(1);
+    $('hudLyricsOffsetReset').textContent = offsetMs > 0 ? `+${offsetSec}s` : `${offsetSec}s`;
     $('hudOpacityThumb').value = prefs.hudOpacity;
     $('hudOpacityValue').textContent = `${prefs.hudOpacity}%`;
     selectSize?.(prefs.hudCompact ? 'compact' : 'standard');
@@ -128,7 +139,12 @@ export function createOverlaySettings({ desktop, state, dirty, error, rejoin, rp
     // resolved colors, including high contrast and custom seeds.
     const theme = $('appTheme');
     await theme.updateComplete;
-    const roles = ['surface', 'surface-container-high', 'on-surface', 'primary', 'error', 'on-error'];
+    const roles = [
+      'surface', 'surface-container-high', 'surface-container-highest',
+      'on-surface', 'on-surface-variant',
+      'primary', 'primary-container', 'on-primary-container',
+      'error', 'on-error',
+    ];
     const hud = Object.fromEntries(roles.map(role => [role, window.FlowstrapMonet.readComputedHex(theme, '--sys-' + role)]));
     const seed = model.theme.colorMode === 'time' ? getTimeColor().hex : model.theme.color;
     const args = { prefs, theme: { ...model.theme, color: seed || model.theme.color, contrast: model.contrast, hud } };
@@ -140,6 +156,13 @@ export function createOverlaySettings({ desktop, state, dirty, error, rejoin, rp
   function bind() {
     selectSize = bindChoice($('hudSize'), value => change('hudCompact', value === 'compact'));
     selectLines = bindChoice($('chatLines'), value => change('chatLines', Number(value)));
+    const stepLyricsOffset = delta => {
+      const next = Math.max(-5000, Math.min(5000, (Number(state().overlay.hudLyricsOffsetMs) || 0) + delta));
+      change('hudLyricsOffsetMs', next);
+    };
+    $('hudLyricsOffsetMinus').addEventListener('click', () => stepLyricsOffset(-200));
+    $('hudLyricsOffsetPlus').addEventListener('click', () => stepLyricsOffset(200));
+    $('hudLyricsOffsetReset').addEventListener('click', () => change('hudLyricsOffsetMs', 0));
     const schedule = () => {
       dirty();
       cancelAnimationFrame(scheduled);

@@ -2389,7 +2389,9 @@ html.is-bg-paused *::after,
 .hud-alpha { flex: 1 1 300px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 #hudOpacity, #chatOpacity { flex: 1 1 100px; min-width: 90px; }
 #hudOpacityValue, #chatOpacityValue { width: 4ch; text-align: end; font: 600 14px/1.4 var(--font-mono); color: var(--sys-primary); }
-#hudSize, #chatLines { flex: none; }
+#hudSize, #chatLines, #hudLyricsOffsetGroup { flex: none; }
+.hud-lyrics-offset { flex-wrap: wrap; }
+#hudLyricsOffsetReset { font-family: var(--font-mono); font-variant-numeric: tabular-nums; min-width: 68px; }
 #chatSettings [hidden] { display: none; }
 .chat-privacy { margin: 10px 16px 0; }
 #chatPosition {

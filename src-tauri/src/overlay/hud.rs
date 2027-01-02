@@ -1,5 +1,8 @@
 //! A content-sized native status pill. It has no input surface, WebView or
 //! hotkey affordance. FPS sampling can run before the first visible reading.
+//! When system media playback is active and lyrics are enabled, the pill
+//! smoothly splits and expands via an M3E spring to show synced lyrics in the
+//! center while repackaging telemetry into compact flanking badges.
 mod dxgi;
 mod frames;
 pub(crate) use dxgi::stop_trace;
@@ -8,11 +11,15 @@ use super::{
     capture::Status,
     layout::Position,
     lock,
+    lyrics::LyricView,
     native::{self, Player},
     AppHandle, Manager, Overlay, Preferences, Room,
 };
 use chrono::Local;
-use std::ptr::{null, null_mut};
+use std::{
+    ptr::{null, null_mut},
+    time::{Duration, Instant},
+};
 use surface::{Palette, Surface};
 use windows_sys::{
     core::w,
@@ -22,6 +29,9 @@ use windows_sys::{
         UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
     },
 };
+
+const ANIM_FRAME_MS: u32 = 16;
+const LINE_TRANSITION_MS: f32 = 260.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Icon {
@@ -34,11 +44,26 @@ enum Icon {
     Ping,
     Clock,
     Play,
+    Music,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct LyricStage {
+    pub primary: String,
+    pub secondary: String,
+    pub prev_primary: Option<String>,
+    pub prev_secondary: Option<String>,
+    /// 0..=1000 quantized progress of lyric line vertical cross-slide.
+    pub line_step: u16,
 }
 
 #[derive(PartialEq, Eq)]
 struct Pill {
     items: Vec<(Icon, String)>,
+    lyrics: Option<LyricStage>,
+    /// 0..=1100 quantized M3E morph value (0 = compact single-row, 1000 = expanded
+    /// lyrics mode, >1000 = gentle expressive spring overshoot).
+    morph_step: u16,
     colors: Palette,
     opacity: u8,
     compact: bool,
@@ -48,6 +73,151 @@ struct Pill {
     available_height: i32,
     top: i32,
     available: i32,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Spring {
+    value: f32,
+    velocity: f32,
+    target: f32,
+    last: Option<Instant>,
+}
+
+impl Spring {
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    fn step(&mut self, target: f32, now: Instant, animated: bool, expressive: bool) -> (f32, bool) {
+        if !animated {
+            self.value = target;
+            self.velocity = 0.0;
+            self.target = target;
+            self.last = None;
+            return (target, false);
+        }
+        self.target = target;
+        if (self.target - self.value).abs() < 0.002 && self.velocity.abs() < 0.005 {
+            self.value = self.target;
+            self.velocity = 0.0;
+            self.last = None;
+            return (self.value, false);
+        }
+        let dt = self
+            .last
+            .map(|l| now.saturating_duration_since(l).as_secs_f32().min(0.05))
+            .unwrap_or(1.0 / 60.0);
+        let (stiffness, damping) = match (target > 0.5, expressive) {
+            (true, true) => (270.0_f32, 23.5_f32),
+            (false, true) => (330.0_f32, 29.5_f32),
+            (_, false) => (360.0_f32, 38.0_f32),
+        };
+        let mut remaining = dt.max(0.001);
+        while remaining > 0.0 {
+            let h = remaining.min(0.008);
+            let accel = stiffness * (self.target - self.value) - damping * self.velocity;
+            self.velocity += accel * h;
+            self.value += self.velocity * h;
+            if self.value < 0.0 {
+                self.value = 0.0;
+                if self.velocity < 0.0 {
+                    self.velocity = 0.0;
+                }
+            }
+            remaining -= h;
+        }
+        if (self.target - self.value).abs() < 0.002 && self.velocity.abs() < 0.005 {
+            self.value = self.target;
+            self.velocity = 0.0;
+            self.last = None;
+            (self.value, false)
+        } else {
+            self.last = Some(now);
+            (self.value, true)
+        }
+    }
+}
+
+#[derive(Default)]
+struct LyricMotion {
+    morph: Spring,
+    shown: Option<LyricView>,
+    prev_primary: Option<String>,
+    prev_secondary: Option<String>,
+    line_started: Option<Instant>,
+}
+
+impl LyricMotion {
+    fn reset(&mut self) {
+        self.morph.reset();
+        self.shown = None;
+        self.prev_primary = None;
+        self.prev_secondary = None;
+        self.line_started = None;
+    }
+
+    fn advance(
+        &mut self,
+        incoming: Option<LyricView>,
+        now: Instant,
+        animated: bool,
+        expressive: bool,
+    ) -> (Option<LyricStage>, u16, bool, Option<u64>) {
+        let target = if incoming.is_some() { 1.0 } else { 0.0 };
+        let next_wake = incoming.as_ref().and_then(|v| v.next_change_ms);
+        if let Some(view) = incoming {
+            let changed_line = self.shown.as_ref().is_some_and(|old| {
+                old.line_id != view.line_id
+                    && (old.primary != view.primary || old.secondary != view.secondary)
+            });
+            if changed_line && animated && self.morph.value > 0.35 {
+                if let Some(old) = self.shown.as_ref() {
+                    self.prev_primary = Some(old.primary.clone());
+                    self.prev_secondary = Some(old.secondary.clone());
+                    self.line_started = Some(now);
+                }
+            } else if !animated {
+                self.prev_primary = None;
+                self.prev_secondary = None;
+                self.line_started = None;
+            }
+            self.shown = Some(view);
+        }
+
+        let (morph_val, morph_moving) = self.morph.step(target, now, animated, expressive);
+        let morph_step = (morph_val.clamp(0.0, 1.1) * 1000.0).round() as u16;
+        if morph_step == 0 && target == 0.0 {
+            self.shown = None;
+            self.prev_primary = None;
+            self.prev_secondary = None;
+            self.line_started = None;
+            return (None, 0, false, None);
+        }
+
+        let (line_step, line_moving) = if let Some(started) = self.line_started {
+            let elapsed_ms = now.saturating_duration_since(started).as_secs_f32() * 1000.0;
+            if elapsed_ms >= LINE_TRANSITION_MS {
+                self.prev_primary = None;
+                self.prev_secondary = None;
+                self.line_started = None;
+                (1000u16, false)
+            } else {
+                let p = (elapsed_ms / LINE_TRANSITION_MS).clamp(0.0, 1.0);
+                ((p * 1000.0).round() as u16, true)
+            }
+        } else {
+            (1000u16, false)
+        };
+
+        let stage = self.shown.as_ref().map(|v| LyricStage {
+            primary: v.primary.clone(),
+            secondary: v.secondary.clone(),
+            prev_primary: self.prev_primary.clone(),
+            prev_secondary: self.prev_secondary.clone(),
+            line_step,
+        });
+        (stage, morph_step, morph_moving || line_moving, next_wake)
+    }
 }
 
 fn duration(seconds: u64) -> String {
@@ -145,8 +315,12 @@ fn items(
 pub(super) struct Hud {
     hwnd: HWND,
     tick: usize,
+    anim_tick: usize,
+    lyric_wake: usize,
+    lyric_wake_due: Option<Instant>,
     last: Option<Pill>,
     frames: frames::Frames,
+    motion: LyricMotion,
 }
 
 impl Hud {
@@ -155,10 +329,13 @@ impl Hud {
         (!self.hwnd.is_null() && unsafe { GetWindowRect(self.hwnd, &mut r) } != 0).then_some(r)
     }
     pub fn timer(&self, id: usize) -> bool {
-        self.tick != 0 && self.tick == id
+        id != 0 && (id == self.tick || id == self.anim_tick || id == self.lyric_wake)
     }
     fn dismiss(&mut self) {
         self.schedule(false);
+        self.schedule_anim(false);
+        self.clear_lyric_wake();
+        self.motion.reset();
         self.hide();
         self.frames = frames::Frames::default();
     }
@@ -170,6 +347,50 @@ impl Hud {
                 KillTimer(null_mut(), self.tick);
                 self.tick = 0;
             }
+        }
+    }
+    fn schedule_anim(&mut self, active: bool) {
+        unsafe {
+            if active && self.anim_tick == 0 {
+                self.anim_tick = SetTimer(null_mut(), 0, ANIM_FRAME_MS, None);
+            } else if !active && self.anim_tick != 0 {
+                KillTimer(null_mut(), self.anim_tick);
+                self.anim_tick = 0;
+            }
+        }
+    }
+    fn clear_lyric_wake(&mut self) {
+        unsafe {
+            if self.lyric_wake != 0 {
+                KillTimer(null_mut(), self.lyric_wake);
+                self.lyric_wake = 0;
+            }
+        }
+        self.lyric_wake_due = None;
+    }
+    fn schedule_lyric_wake(&mut self, now: Instant, wait_ms: Option<u64>) {
+        let Some(ms) = wait_ms else {
+            self.clear_lyric_wake();
+            return;
+        };
+        let clamped = ms.clamp(24, 980);
+        let desired_due = now + Duration::from_millis(clamped);
+        if let Some(existing) = self.lyric_wake_due {
+            let diff = if existing > desired_due {
+                existing.duration_since(desired_due)
+            } else {
+                desired_due.duration_since(existing)
+            };
+            if self.lyric_wake != 0 && existing > now && diff < Duration::from_millis(35) {
+                return;
+            }
+        }
+        self.clear_lyric_wake();
+        unsafe {
+            self.lyric_wake = SetTimer(null_mut(), 0, clamped as u32, None);
+        }
+        if self.lyric_wake != 0 {
+            self.lyric_wake_due = Some(desired_due);
         }
     }
     fn hide(&mut self) {
@@ -255,6 +476,22 @@ impl Hud {
                 fps,
             )
         };
+        let now = Instant::now();
+        let incoming_lyric = if settings.prefs.hud && settings.prefs.hud_lyrics {
+            state.lyrics.snapshot(
+                now,
+                settings.prefs.hud_lyrics_translation,
+                settings.prefs.hud_lyrics_offset_ms,
+            )
+        } else {
+            None
+        };
+        let animated = native::slide::enabled();
+        let expressive = settings.theme["expressiveMotion"].as_bool().unwrap_or(true);
+        let (lyrics_stage, morph_step, animating, next_lyric_wake) =
+            self.motion
+                .advance(incoming_lyric, now, animated, expressive);
+
         let dpi = unsafe { GetDpiForWindow(p.window()) }.max(96);
         let inset = dpi as i32 / 6;
         let available = r.right - r.left - 2 * inset;
@@ -263,17 +500,26 @@ impl Hud {
         }
         self.schedule(
             performance
+                || lyrics_stage.is_some()
                 || parts.iter().any(|(icon, _)| {
                     matches!(icon, Icon::Clock | Icon::Record | Icon::Saved | Icon::Play)
                 }),
         );
-        if parts.is_empty() {
+        self.schedule_anim(animating);
+        if !animating {
+            self.schedule_lyric_wake(now, next_lyric_wake);
+        } else {
+            self.clear_lyric_wake();
+        }
+        if parts.is_empty() && lyrics_stage.is_none() {
             return self.hide();
         }
         let pill = Pill {
             opacity: settings.prefs.hud_opacity,
             compact: settings.prefs.hud_compact,
             items: parts,
+            lyrics: lyrics_stage,
+            morph_step,
             colors,
             dpi,
             anchor: lock(&state.layout).hud,
@@ -347,17 +593,101 @@ mod tests {
                 null(),
             );
             assert!(!hwnd.is_null());
-            let mut hud = Hud {
-                hwnd,
-                tick: 0,
-                last: None,
-                frames: Default::default(),
-            };
+            let mut hud = Hud::default();
+            hud.hwnd = hwnd;
             hud.dismiss();
             assert!(hud.hwnd.is_null());
             assert_eq!(IsWindow(hwnd), 0);
         }
     }
+
+    #[test]
+    fn spring_expands_with_expressive_overshoot_and_settles_cleanly() {
+        let mut spring = Spring::default();
+        let mut now = Instant::now();
+        let mut max_val = 0.0_f32;
+        let mut settled = false;
+        for _ in 0..80 {
+            now += Duration::from_millis(16);
+            let (v, moving) = spring.step(1.0, now, true, true);
+            max_val = max_val.max(v);
+            if !moving {
+                settled = true;
+                break;
+            }
+        }
+        assert!(settled, "expressive spring should settle well under 1.3s");
+        assert!(
+            max_val > 1.005 && max_val < 1.08,
+            "expressive spring should have gentle overshoot: {max_val}"
+        );
+        assert!((spring.value - 1.0).abs() < 0.001);
+
+        // Collapse back to 0 without going negative.
+        let mut collapsed = false;
+        for _ in 0..80 {
+            now += Duration::from_millis(16);
+            let (v, moving) = spring.step(0.0, now, true, true);
+            assert!(v >= 0.0);
+            if !moving {
+                collapsed = true;
+                break;
+            }
+        }
+        assert!(collapsed);
+        assert_eq!(spring.value, 0.0);
+    }
+
+    #[test]
+    fn lyric_motion_triggers_line_cross_slide_and_holds_stage_while_collapsing() {
+        let mut motion = LyricMotion::default();
+        let mut now = Instant::now();
+        let view_a = LyricView {
+            track_key: "t|a|60".into(),
+            line_id: 1,
+            primary: "First line".into(),
+            secondary: "第一句".into(),
+            next_change_ms: Some(3000),
+            synced: true,
+        };
+        // Snap immediately when animations are disabled.
+        let (stage, morph_step, moving, wake) = motion.advance(Some(view_a.clone()), now, false, true);
+        assert_eq!(morph_step, 1000);
+        assert!(!moving);
+        assert_eq!(wake, Some(3000));
+        assert_eq!(stage.unwrap().primary, "First line");
+
+        // Switch line with animations enabled -> captures prev_primary and runs transition.
+        now += Duration::from_millis(100);
+        let view_b = LyricView {
+            line_id: 2,
+            primary: "Second line".into(),
+            secondary: "第二句".into(),
+            ..view_a
+        };
+        let (stage, _, moving, _) = motion.advance(Some(view_b.clone()), now, true, true);
+        let stage = stage.unwrap();
+        assert!(moving);
+        assert_eq!(stage.prev_primary.as_deref(), Some("First line"));
+        assert_eq!(stage.primary, "Second line");
+        assert!(stage.line_step < 1000);
+
+        // After transition completes, prev_primary clears.
+        now += Duration::from_millis(300);
+        let (stage, _, moving, _) = motion.advance(Some(view_b), now, true, true);
+        let stage = stage.unwrap();
+        assert!(!moving);
+        assert!(stage.prev_primary.is_none());
+        assert_eq!(stage.line_step, 1000);
+
+        // Stopping music holds `stage` visible while morphing down to 0.
+        now += Duration::from_millis(16);
+        let (stage, morph_step, moving, _) = motion.advance(None, now, true, true);
+        assert!(stage.is_some());
+        assert!(morph_step > 0 && morph_step < 1000);
+        assert!(moving);
+    }
+
     #[test]
     fn combinations_are_live_and_never_invent_measurements() {
         use std::time::{Duration, Instant};

@@ -475,9 +475,28 @@
                       <label for="hudPerformance"><m3e-checkbox id="hudPerformance"></m3e-checkbox>FPS / Ping</label>
                       <label for="hudClock"><m3e-checkbox id="hudClock"></m3e-checkbox>本地时间</label>
                       <label for="hudCapture"><m3e-checkbox id="hudCapture"></m3e-checkbox>录制与回放</label>
+                      <label for="hudLyrics"><m3e-checkbox id="hudLyrics"></m3e-checkbox>实时歌词</label>
                     </div>
                     <div id="hudHelp" class="item-desc">游玩时长和 Ping 需要活动追踪，地区需要服务器位置提示。</div>
                     <m3e-button variant="text" id="hudTrackingGuide" aria-controls="swActivityTracking">前往活动追踪</m3e-button>
+                  </div>
+                  <div class="m3e-list-item">
+                    <div class="item-copy">
+                      <div class="item-title" id="hudLyricsTransLabel">双语翻译歌词</div>
+                      <div class="item-desc">播放音乐时从胶囊中间撑开显示歌词，优先匹配双语翻译。</div>
+                    </div>
+                    <m3e-switch id="hudLyricsTranslation" icons="selected" aria-labelledby="hudLyricsTransLabel"></m3e-switch>
+                  </div>
+                  <div class="m3e-list-item hud-lyrics-offset">
+                    <div class="item-copy">
+                      <div class="item-title" id="hudLyricsOffsetLabel">歌词时间偏移</div>
+                      <div class="item-desc">歌词偏早或偏晚时微调同步时间，点击中间数值归零。</div>
+                    </div>
+                    <m3e-button-group variant="connected" id="hudLyricsOffsetGroup" aria-labelledby="hudLyricsOffsetLabel">
+                      <m3e-button variant="tonal" id="hudLyricsOffsetMinus" aria-label="延后 0.2 秒">-0.2s</m3e-button>
+                      <m3e-button variant="tonal" id="hudLyricsOffsetReset" title="点击归零">0.0s</m3e-button>
+                      <m3e-button variant="tonal" id="hudLyricsOffsetPlus" aria-label="提前 0.2 秒">+0.2s</m3e-button>
+                    </m3e-button-group>
                   </div>
                   <div class="m3e-list-item hud-style">
                     <div class="hud-alpha">
