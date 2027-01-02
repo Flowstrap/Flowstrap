@@ -64,6 +64,10 @@ struct Pill {
     /// 0..=1100 quantized M3E morph value (0 = compact single-row, 1000 = expanded
     /// lyrics mode, >1000 = gentle expressive spring overshoot).
     morph_step: u16,
+    /// 0..=1100 quantized recording capsule bloom progress (0 = hidden, 1000 = visible).
+    rec_step: u16,
+    /// Active or folding-out recording timer label while `rec_step > 0`.
+    record_label: Option<String>,
     colors: Palette,
     opacity: u8,
     compact: bool,
@@ -88,7 +92,14 @@ impl Spring {
         *self = Self::default();
     }
 
-    fn step(&mut self, target: f32, now: Instant, animated: bool, expressive: bool) -> (f32, bool) {
+    fn step_tuned(
+        &mut self,
+        target: f32,
+        now: Instant,
+        animated: bool,
+        stiffness: f32,
+        damping: f32,
+    ) -> (f32, bool) {
         if !animated {
             self.value = target;
             self.velocity = 0.0;
@@ -107,11 +118,6 @@ impl Spring {
             .last
             .map(|l| now.saturating_duration_since(l).as_secs_f32().min(0.05))
             .unwrap_or(1.0 / 60.0);
-        let (stiffness, damping) = match (target > 0.5, expressive) {
-            (true, true) => (270.0_f32, 23.5_f32),
-            (false, true) => (330.0_f32, 29.5_f32),
-            (_, false) => (360.0_f32, 38.0_f32),
-        };
         let mut remaining = dt.max(0.001);
         while remaining > 0.0 {
             let h = remaining.min(0.008);
@@ -136,20 +142,51 @@ impl Spring {
             (self.value, true)
         }
     }
+
+    fn step(&mut self, target: f32, now: Instant, animated: bool, expressive: bool) -> (f32, bool) {
+        let (stiffness, damping) = match (target > 0.5, expressive) {
+            (true, true) => (270.0_f32, 23.5_f32),
+            (false, true) => (330.0_f32, 29.5_f32),
+            (_, false) => (360.0_f32, 38.0_f32),
+        };
+        self.step_tuned(target, now, animated, stiffness, damping)
+    }
+
+    fn step_badge(&mut self, target: f32, now: Instant, animated: bool, expressive: bool) -> (f32, bool) {
+        let (stiffness, damping) = match (target > 0.5, expressive) {
+            (true, true) => (310.0_f32, 25.5_f32),
+            (false, true) => (360.0_f32, 32.0_f32),
+            (_, false) => (380.0_f32, 39.0_f32),
+        };
+        self.step_tuned(target, now, animated, stiffness, damping)
+    }
 }
 
 #[derive(Default)]
 struct LyricMotion {
     morph: Spring,
+    rec: Spring,
+    last_record_label: Option<String>,
     shown: Option<LyricView>,
     prev_primary: Option<String>,
     prev_secondary: Option<String>,
     line_started: Option<Instant>,
 }
 
+struct MotionFrame {
+    lyrics: Option<LyricStage>,
+    morph_step: u16,
+    rec_step: u16,
+    record_label: Option<String>,
+    animating: bool,
+    next_wake: Option<u64>,
+}
+
 impl LyricMotion {
     fn reset(&mut self) {
         self.morph.reset();
+        self.rec.reset();
+        self.last_record_label = None;
         self.shown = None;
         self.prev_primary = None;
         self.prev_secondary = None;
@@ -159,10 +196,11 @@ impl LyricMotion {
     fn advance(
         &mut self,
         incoming: Option<LyricView>,
+        incoming_record: Option<String>,
         now: Instant,
         animated: bool,
         expressive: bool,
-    ) -> (Option<LyricStage>, u16, bool, Option<u64>) {
+    ) -> MotionFrame {
         let target = if incoming.is_some() { 1.0 } else { 0.0 };
         let next_wake = incoming.as_ref().and_then(|v| v.next_change_ms);
         if let Some(view) = incoming {
@@ -184,6 +222,19 @@ impl LyricMotion {
             self.shown = Some(view);
         }
 
+        let rec_target = if incoming_record.is_some() { 1.0 } else { 0.0 };
+        if let Some(label) = incoming_record {
+            self.last_record_label = Some(label);
+        }
+        let (rec_val, rec_moving) = self.rec.step_badge(rec_target, now, animated, expressive);
+        let rec_step = (rec_val.clamp(0.0, 1.08) * 1000.0).round() as u16;
+        if rec_step == 0 && rec_target == 0.0 {
+            self.last_record_label = None;
+        }
+        let record_label = (rec_step > 0)
+            .then(|| self.last_record_label.clone())
+            .flatten();
+
         let (morph_val, morph_moving) = self.morph.step(target, now, animated, expressive);
         let morph_step = (morph_val.clamp(0.0, 1.1) * 1000.0).round() as u16;
         if morph_step == 0 && target == 0.0 {
@@ -191,7 +242,14 @@ impl LyricMotion {
             self.prev_primary = None;
             self.prev_secondary = None;
             self.line_started = None;
-            return (None, 0, false, None);
+            return MotionFrame {
+                lyrics: None,
+                morph_step: 0,
+                rec_step,
+                record_label,
+                animating: rec_moving,
+                next_wake: None,
+            };
         }
 
         let (line_step, line_moving) = if let Some(started) = self.line_started {
@@ -209,14 +267,21 @@ impl LyricMotion {
             (1000u16, false)
         };
 
-        let stage = self.shown.as_ref().map(|v| LyricStage {
+        let lyrics = self.shown.as_ref().map(|v| LyricStage {
             primary: v.primary.clone(),
             secondary: v.secondary.clone(),
             prev_primary: self.prev_primary.clone(),
             prev_secondary: self.prev_secondary.clone(),
             line_step,
         });
-        (stage, morph_step, morph_moving || line_moving, next_wake)
+        MotionFrame {
+            lyrics,
+            morph_step,
+            rec_step,
+            record_label,
+            animating: morph_moving || line_moving || rec_moving,
+            next_wake,
+        }
     }
 }
 
@@ -486,11 +551,19 @@ impl Hud {
         } else {
             None
         };
+        let incoming_record = parts
+            .iter()
+            .find(|(icon, _)| *icon == Icon::Record)
+            .map(|(_, label)| label.clone());
         let animated = native::slide::enabled();
         let expressive = settings.theme["expressiveMotion"].as_bool().unwrap_or(true);
-        let (lyrics_stage, morph_step, animating, next_lyric_wake) =
-            self.motion
-                .advance(incoming_lyric, now, animated, expressive);
+        let motion = self.motion.advance(
+            incoming_lyric,
+            incoming_record,
+            now,
+            animated,
+            expressive,
+        );
 
         let dpi = unsafe { GetDpiForWindow(p.window()) }.max(96);
         let inset = dpi as i32 / 6;
@@ -500,26 +573,28 @@ impl Hud {
         }
         self.schedule(
             performance
-                || lyrics_stage.is_some()
+                || motion.lyrics.is_some()
                 || parts.iter().any(|(icon, _)| {
                     matches!(icon, Icon::Clock | Icon::Record | Icon::Saved | Icon::Play)
                 }),
         );
-        self.schedule_anim(animating);
-        if !animating {
-            self.schedule_lyric_wake(now, next_lyric_wake);
+        self.schedule_anim(motion.animating);
+        if !motion.animating {
+            self.schedule_lyric_wake(now, motion.next_wake);
         } else {
             self.clear_lyric_wake();
         }
-        if parts.is_empty() && lyrics_stage.is_none() {
+        if parts.is_empty() && motion.lyrics.is_none() && motion.record_label.is_none() {
             return self.hide();
         }
         let pill = Pill {
             opacity: settings.prefs.hud_opacity,
             compact: settings.prefs.hud_compact,
             items: parts,
-            lyrics: lyrics_stage,
-            morph_step,
+            lyrics: motion.lyrics,
+            morph_step: motion.morph_step,
+            rec_step: motion.rec_step,
+            record_label: motion.record_label,
             colors,
             dpi,
             anchor: lock(&state.layout).hud,
@@ -651,11 +726,33 @@ mod tests {
             synced: true,
         };
         // Snap immediately when animations are disabled.
-        let (stage, morph_step, moving, wake) = motion.advance(Some(view_a.clone()), now, false, true);
-        assert_eq!(morph_step, 1000);
-        assert!(!moving);
-        assert_eq!(wake, Some(3000));
-        assert_eq!(stage.unwrap().primary, "First line");
+        let frame = motion.advance(Some(view_a.clone()), None, now, false, true);
+        assert_eq!(frame.morph_step, 1000);
+        assert_eq!(frame.rec_step, 0);
+        assert!(!frame.animating);
+        assert_eq!(frame.next_wake, Some(3000));
+        assert_eq!(frame.lyrics.unwrap().primary, "First line");
+
+        // Starting recording while lyrics are expanded smoothly blooms rec_step.
+        now += Duration::from_millis(16);
+        let frame = motion.advance(Some(view_a.clone()), Some("00:01".into()), now, true, true);
+        assert!(frame.animating);
+        assert!(frame.rec_step > 0 && frame.rec_step < 1000);
+        assert_eq!(frame.record_label.as_deref(), Some("00:01"));
+        for _ in 0..40 {
+            now += Duration::from_millis(16);
+            motion.advance(Some(view_a.clone()), Some("00:02".into()), now, true, true);
+        }
+        // Stopping recording holds the last timer label while folding smoothly back to 0.
+        now += Duration::from_millis(16);
+        let frame = motion.advance(Some(view_a.clone()), None, now, true, true);
+        assert!(frame.animating);
+        assert!(frame.rec_step > 0 && frame.rec_step < 1000);
+        assert_eq!(frame.record_label.as_deref(), Some("00:02"));
+        for _ in 0..40 {
+            now += Duration::from_millis(16);
+            motion.advance(Some(view_a.clone()), None, now, true, true);
+        }
 
         // Switch line with animations enabled -> captures prev_primary and runs transition.
         now += Duration::from_millis(100);
@@ -665,27 +762,27 @@ mod tests {
             secondary: "第二句".into(),
             ..view_a
         };
-        let (stage, _, moving, _) = motion.advance(Some(view_b.clone()), now, true, true);
-        let stage = stage.unwrap();
-        assert!(moving);
+        let frame = motion.advance(Some(view_b.clone()), None, now, true, true);
+        let stage = frame.lyrics.unwrap();
+        assert!(frame.animating);
         assert_eq!(stage.prev_primary.as_deref(), Some("First line"));
         assert_eq!(stage.primary, "Second line");
         assert!(stage.line_step < 1000);
 
         // After transition completes, prev_primary clears.
         now += Duration::from_millis(300);
-        let (stage, _, moving, _) = motion.advance(Some(view_b), now, true, true);
-        let stage = stage.unwrap();
-        assert!(!moving);
+        let frame = motion.advance(Some(view_b), None, now, true, true);
+        let stage = frame.lyrics.unwrap();
+        assert!(!frame.animating);
         assert!(stage.prev_primary.is_none());
         assert_eq!(stage.line_step, 1000);
 
         // Stopping music holds `stage` visible while morphing down to 0.
         now += Duration::from_millis(16);
-        let (stage, morph_step, moving, _) = motion.advance(None, now, true, true);
-        assert!(stage.is_some());
-        assert!(morph_step > 0 && morph_step < 1000);
-        assert!(moving);
+        let frame = motion.advance(None, None, now, true, true);
+        assert!(frame.lyrics.is_some());
+        assert!(frame.morph_step > 0 && frame.morph_step < 1000);
+        assert!(frame.animating);
     }
 
     #[test]

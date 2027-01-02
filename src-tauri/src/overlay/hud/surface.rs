@@ -374,7 +374,8 @@ unsafe fn measure_compact_segments(
     write: &IDWriteFactory,
     format: &IDWriteTextFormat,
     digits: &IDWriteTypography,
-    pill: &Pill,
+    items: &[(Icon, String)],
+    available: i32,
     height: f32,
     dp: impl Fn(f32, f32) -> f32,
 ) -> Option<(Vec<CompactSegment>, f32)> {
@@ -385,7 +386,7 @@ unsafe fn measure_compact_segments(
     let inset = dp(4., 3.);
     let mut layout = Vec::new();
     let mut right = 0.;
-    for (kind, text) in &pill.items {
+    for (kind, text) in items {
         let wide: Vec<_> = text.encode_utf16().collect();
         let run = write.CreateTextLayout(&wide, format, 4096., height).ok()?;
         run.SetTypography(
@@ -419,7 +420,7 @@ unsafe fn measure_compact_segments(
             + bounds.width.ceil().max(min_width)
             + if active { dp(11., 8.) } else { 0. };
         let outer = if active { inset } else { pad };
-        if end + outer > pill.available as f32 {
+        if end + outer > available as f32 {
             continue;
         }
         layout.push(CompactSegment {
@@ -540,10 +541,23 @@ impl Surface {
         let height = dp(40., 32.);
         let icon = dp(20., 16.);
         let inset = dp(4., 3.);
+        let pad = dp(14., 10.);
+        let gap = dp(18., 12.);
         let c = &pill.colors;
         if height > pill.available_height as f32 {
             return None;
         }
+        let rec_animating = pill.rec_step > 0 && pill.rec_step < 1000 && pill.record_label.is_some();
+        let effective_items: Vec<(Icon, String)> = if rec_animating
+            && !pill.items.iter().any(|(k, _)| *k == Icon::Record)
+        {
+            let mut v = Vec::with_capacity(pill.items.len() + 1);
+            v.push((Icon::Record, pill.record_label.clone().unwrap()));
+            v.extend(pill.items.iter().cloned());
+            v
+        } else {
+            pill.items.clone()
+        };
         unsafe {
             let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
             let format = write
@@ -568,10 +582,37 @@ impl Surface {
                     parameter: 1,
                 })
                 .ok()?;
-            let (layout, width) = measure_compact_segments(&write, &format, &digits, pill, height, dp)?;
-            if layout.is_empty() || width <= 0. {
+            let (layout, full_width) = measure_compact_segments(
+                &write,
+                &format,
+                &digits,
+                &effective_items,
+                pill.available,
+                height,
+                dp,
+            )?;
+            if layout.is_empty() || full_width <= 0. {
                 return None;
             }
+            let rec_m = if rec_animating {
+                pill.rec_step as f32 / 1000.0
+            } else {
+                1.0
+            };
+            let rec_t = rec_m.clamp(0.0, 1.0);
+            let has_rec_seg = layout.first().is_some_and(|s| s.kind == Icon::Record);
+            let rec_extra_shift = if rec_animating && has_rec_seg {
+                let rec_end = layout[0].end;
+                let rest_shift = if layout.len() > 1 {
+                    (rec_end + gap) - pad
+                } else {
+                    rec_end + inset
+                };
+                -(1.0 - rec_m) * rest_shift
+            } else {
+                0.0
+            };
+            let width = (full_width + rec_extra_shift).max(height).round();
             let surface = Self::allocate(width as i32, height as i32)?;
             let factory: ID2D1Factory =
                 D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).ok()?;
@@ -614,39 +655,83 @@ impl Surface {
             let bg = brush(c.surface, pill.opacity as f32 / 100.)?;
             let fg = brush(c.text, 1.)?;
             let accent = brush(c.accent, 1.)?;
-            let rec = brush(c.error, 1.)?;
-            let on_rec = brush(c.on_error, 1.)?;
+            let rec_bg_a = if rec_animating {
+                ease_out_cubic((rec_t / 0.45).clamp(0.0, 1.0))
+            } else {
+                1.0
+            };
+            let rec_ink_a = if rec_animating {
+                ease_out_cubic(((rec_t - 0.25) / 0.65).clamp(0.0, 1.0))
+            } else {
+                1.0
+            };
+            let rec = brush(c.error, rec_bg_a)?;
+            let on_rec = brush(c.on_error, rec_ink_a)?;
             target.BeginDraw();
             target.Clear(Some(&color(0, 0.)));
             target.FillRoundedRectangle(&capsule(0., 0., width, height), &bg);
             for seg in layout {
-                let (glyph, text) = if seg.kind == Icon::Record {
-                    target.FillRoundedRectangle(
-                        &capsule(inset, inset, seg.end - inset, height - 2. * inset),
-                        &rec,
-                    );
-                    (&on_rec, &on_rec)
+                if seg.kind == Icon::Record {
+                    let full_rec_w = seg.end - inset;
+                    let draw_w = (full_rec_w * rec_m).max(0.0);
+                    let full_rec_h = height - 2. * inset;
+                    let draw_h = if rec_animating {
+                        full_rec_h * (0.76 + 0.24 * rec_t)
+                    } else {
+                        full_rec_h
+                    };
+                    let rec_y = (height - draw_h) * 0.5;
+                    if draw_w > 1.0 {
+                        target.FillRoundedRectangle(
+                            &capsule(inset, rec_y, draw_w, draw_h),
+                            &rec,
+                        );
+                    }
+                    if rec_ink_a > 0.01 {
+                        let slide_x = if rec_animating {
+                            -dp(4., 3.) * (1.0 - rec_ink_a)
+                        } else {
+                            0.0
+                        };
+                        symbol(
+                            &target,
+                            seg.kind,
+                            seg.icon_left + slide_x + icon / 2.,
+                            height / 2.,
+                            icon,
+                            &on_rec,
+                            &stroke,
+                        );
+                        target.DrawTextLayout(
+                            Vector2 {
+                                X: seg.label + slide_x,
+                                Y: seg.y,
+                            },
+                            &seg.run,
+                            &on_rec,
+                            D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
+                        );
+                    }
                 } else {
-                    (&accent, &fg)
-                };
-                symbol(
-                    &target,
-                    seg.kind,
-                    seg.icon_left + icon / 2.,
-                    height / 2.,
-                    icon,
-                    glyph,
-                    &stroke,
-                );
-                target.DrawTextLayout(
-                    Vector2 {
-                        X: seg.label,
-                        Y: seg.y,
-                    },
-                    &seg.run,
-                    text,
-                    D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
-                );
+                    symbol(
+                        &target,
+                        seg.kind,
+                        seg.icon_left + rec_extra_shift + icon / 2.,
+                        height / 2.,
+                        icon,
+                        &accent,
+                        &stroke,
+                    );
+                    target.DrawTextLayout(
+                        Vector2 {
+                            X: seg.label + rec_extra_shift,
+                            Y: seg.y,
+                        },
+                        &seg.run,
+                        &fg,
+                        D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
+                    );
+                }
             }
             target.EndDraw(None, None).ok()?;
             GdiFlush();
@@ -729,15 +814,33 @@ impl Surface {
                 })
                 .ok()?;
 
-            let (compact_segments, measured_compact_w) =
-                measure_compact_segments(&write, &compact_fmt, &digits, pill, compact_h, dp)?;
+            let (compact_segments, measured_compact_w) = measure_compact_segments(
+                &write,
+                &compact_fmt,
+                &digits,
+                &pill.items,
+                pill.available,
+                compact_h,
+                dp,
+            )?;
             let compact_w = if measured_compact_w > 0. {
                 measured_compact_w
             } else {
                 dp(160., 128.).min(pill.available as f32)
             };
 
-            let (record_text, screen_active, left_raw, right_raw) = split_wing_items(&pill.items);
+            let (item_record_text, screen_active, left_raw, right_raw) = split_wing_items(&pill.items);
+            let record_text = pill.record_label.clone().or(item_record_text);
+            let rec_m = if record_text.is_some() {
+                if pill.rec_step > 0 {
+                    (pill.rec_step as f32 / 1000.0).clamp(0.0, 1.08)
+                } else {
+                    1.0
+                }
+            } else {
+                0.0
+            };
+            let rec_t = rec_m.clamp(0.0, 1.0);
             let left_entries: Vec<_> = left_raw.into_iter().map(|(k, s)| (k, s, false)).collect();
             let mut left_wing = measure_wing(
                 &write,
@@ -764,8 +867,14 @@ impl Surface {
                 dp(148., 120.),
             );
 
-            let record_w = if record_text.is_some() {
-                dp(60., 50.)
+            let full_record_w = dp(60., 50.);
+            let record_w = if rec_m > 0.001 {
+                full_record_w * rec_m
+            } else {
+                0.0
+            };
+            let record_gap = if rec_m > 0.001 {
+                zone_gap * rec_t
             } else {
                 0.0
             };
@@ -774,15 +883,12 @@ impl Surface {
             let min_stage_w = dp(176., 140.);
             let max_avail = pill.available as f32;
 
-            let fixed_left_w = (if record_w > 0.0 {
-                record_w + zone_gap
-            } else {
-                0.0
-            }) + (if screen_w > 0.0 {
-                screen_w + zone_gap
-            } else {
-                0.0
-            });
+            let fixed_left_w = (record_w + record_gap)
+                + (if screen_w > 0.0 {
+                    screen_w + zone_gap
+                } else {
+                    0.0
+                });
 
             let wing_total = |lw: &Option<MeasuredWing>, rw: &Option<MeasuredWing>| {
                 outer_pad * 2.0
@@ -857,7 +963,7 @@ impl Surface {
                 .ok()?;
 
             // Clip inner content cleanly to the morphing rounded capsule while transitioning.
-            let clip_layer = if t < 0.999 {
+            let clip_layer = if t < 0.999 || (rec_m > 0.001 && rec_t < 0.999) {
                 let geom = factory.CreateRoundedRectangleGeometry(&outer_rr).ok()?;
                 let layer = target.CreateLayer(None).ok()?;
                 Some((geom, layer))
@@ -968,52 +1074,87 @@ impl Surface {
                     .CreateSolidColorBrush(&color(c.accent, wing_p), None)
                     .ok()?;
 
-                if let Some(ref rec_str) = record_text {
+                if let Some(ref rec_str) = record_text.filter(|_| rec_m > 0.001) {
                     let rx = cursor_x + wing_slide;
-                    let rec_bg = target
-                        .CreateSolidColorBrush(&color(c.error, wing_p), None)
-                        .ok()?;
-                    let rec_fg = target
-                        .CreateSolidColorBrush(&color(c.on_error, wing_p), None)
-                        .ok()?;
-                    target.FillRoundedRectangle(
-                        &rounded(rx, chip_y, record_w, draw_chip_h, draw_chip_r),
-                        &rec_bg,
-                    );
-                    symbol(
-                        &target,
-                        Icon::Record,
-                        rx + record_w * 0.5,
-                        chip_y + draw_chip_h * 0.30,
-                        dp(13., 11.),
-                        &rec_fg,
-                        &stroke,
-                    );
-                    let wide: Vec<_> = rec_str.encode_utf16().collect();
-                    if let Ok(run) = write.CreateTextLayout(&wide, &mini_fmt, record_w - dp(8., 6.), mini_row_h) {
-                        let _ = run.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-                        let _ = run.SetTypography(
-                            &digits,
-                            DWRITE_TEXT_RANGE {
-                                startPosition: 0,
-                                length: wide.len() as u32,
-                            },
-                        );
-                        let y_nudge = run
-                            .GetOverhangMetrics()
-                            .map(|ink| (ink.top - ink.bottom) * 0.5)
-                            .unwrap_or(0.0);
-                        target.DrawTextLayout(
-                            Vector2 {
-                                X: rx + dp(4., 3.),
-                                Y: chip_y + draw_chip_h * 0.50 + y_nudge,
-                            },
-                            &run,
-                            &rec_fg,
-                            D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
+                    let rec_bg_a = ease_out_cubic((rec_t / 0.42).clamp(0.0, 1.0)) * wing_p;
+                    let rec_dot_a = ease_out_cubic(((rec_t - 0.16) / 0.42).clamp(0.0, 1.0)) * wing_p;
+                    let rec_txt_a = ease_out_cubic(((rec_t - 0.58) / 0.38).clamp(0.0, 1.0)) * wing_p;
+                    let bloom_h = draw_chip_h * (0.72 + 0.28 * rec_t);
+                    let bloom_y = chip_y + (draw_chip_h - bloom_h) * 0.5;
+                    let bloom_r = draw_chip_r.min(bloom_h * 0.5).min(record_w * 0.5);
+                    if record_w > 1.0 && rec_bg_a > 0.01 {
+                        let rec_bg = target
+                            .CreateSolidColorBrush(&color(c.error, rec_bg_a), None)
+                            .ok()?;
+                        target.FillRoundedRectangle(
+                            &rounded(rx, bloom_y, record_w, bloom_h, bloom_r),
+                            &rec_bg,
                         );
                     }
-                    cursor_x += record_w + zone_gap;
+                    if rec_dot_a > 0.01 && record_w > dp(12., 10.) {
+                        let rec_dot_fg = target
+                            .CreateSolidColorBrush(&color(c.on_error, rec_dot_a), None)
+                            .ok()?;
+                        let rec_clip = D2D_RECT_F {
+                            left: rx,
+                            top: bloom_y,
+                            right: rx + record_w,
+                            bottom: bloom_y + bloom_h,
+                        };
+                        target.PushAxisAlignedClip(&rec_clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                        let content_cx = rx + record_w * 0.5;
+                        let dot_y = bloom_y + bloom_h * (0.50 - 0.20 * rec_txt_a);
+                        symbol(
+                            &target,
+                            Icon::Record,
+                            content_cx,
+                            dot_y,
+                            dp(13., 11.),
+                            &rec_dot_fg,
+                            &stroke,
+                        );
+                        if rec_txt_a > 0.01 {
+                            if let Ok(rec_txt_fg) =
+                                target.CreateSolidColorBrush(&color(c.on_error, rec_txt_a), None)
+                            {
+                                let wide: Vec<_> = rec_str.encode_utf16().collect();
+                                let text_box_w = full_record_w - dp(8., 6.);
+                                if let Ok(run) = write.CreateTextLayout(
+                                    &wide,
+                                    &mini_fmt,
+                                    text_box_w,
+                                    mini_row_h,
+                                ) {
+                                    let _ = run.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                                    let _ = run.SetTypography(
+                                        &digits,
+                                        DWRITE_TEXT_RANGE {
+                                            startPosition: 0,
+                                            length: wide.len() as u32,
+                                        },
+                                    );
+                                    let y_nudge = run
+                                        .GetOverhangMetrics()
+                                        .map(|ink| (ink.top - ink.bottom) * 0.5)
+                                        .unwrap_or(0.0);
+                                    target.DrawTextLayout(
+                                        Vector2 {
+                                            X: content_cx - text_box_w * 0.5,
+                                            Y: bloom_y
+                                                + bloom_h * 0.50
+                                                + y_nudge
+                                                + dp(3., 2.) * (1.0 - rec_txt_a),
+                                        },
+                                        &run,
+                                        &rec_txt_fg,
+                                        D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
+                                    );
+                                }
+                            }
+                        }
+                        target.PopAxisAlignedClip();
+                    }
+                    cursor_x += record_w + record_gap;
                 }
 
                 if screen_active {
@@ -1097,7 +1238,7 @@ impl Surface {
                 }
             } else {
                 if record_w > 0.0 {
-                    cursor_x += record_w + zone_gap;
+                    cursor_x += record_w + record_gap;
                 }
                 if screen_w > 0.0 {
                     cursor_x += screen_w + zone_gap;
@@ -1487,6 +1628,8 @@ mod tests {
                 items: vec![],
                 lyrics: None,
                 morph_step: 0,
+                rec_step: 0,
+                record_label: None,
                 colors: Palette::from_theme(&serde_json::Value::Null),
                 dpi,
                 compact,
@@ -1599,8 +1742,16 @@ mod tests {
             ),
             ("clear", &light, 192, true, 0, vec![(Clock, "08:16")]),
         ] {
+            let items_vec: Vec<(Icon, String)> =
+                items.into_iter().map(|(i, s)| (i, s.into())).collect();
+            let rec_label = items_vec
+                .iter()
+                .find(|(i, _)| *i == Icon::Record)
+                .map(|(_, s)| s.clone());
             let pill = Pill {
-                items: items.into_iter().map(|(i, s)| (i, s.into())).collect(),
+                rec_step: if rec_label.is_some() { 1000 } else { 0 },
+                record_label: rec_label,
+                items: items_vec,
                 lyrics: None,
                 morph_step: 0,
                 colors: Palette::from_theme(theme),
@@ -1702,31 +1853,46 @@ mod tests {
             prev_secondary: None,
             line_step: 1000,
         };
-        let cases: Vec<(&str, &serde_json::Value, u32, bool, u8, u16, Vec<(Icon, String)>, Option<LyricStage>)> = vec![
-            ("dark-m000-compact", &dark, 144, false, 92, 0, base_items.clone(), None),
-            ("dark-m035-split", &dark, 144, false, 92, 350, base_items.clone(), Some(stage_steady.clone())),
-            ("dark-m070-expand", &dark, 144, false, 92, 700, base_items.clone(), Some(stage_steady.clone())),
-            ("dark-m100-lyrics", &dark, 144, false, 92, 1000, base_items.clone(), Some(stage_steady.clone())),
-            ("dark-m100-lineslide", &dark, 144, false, 92, 1000, base_items.clone(), Some(stage_slide.clone())),
-            ("dark-m100-long-ellipsis", &dark, 144, false, 92, 1000, base_items.clone(), Some(stage_long)),
-            ("dark-m100-recording", &dark, 144, false, 92, 1000, {
+        let cases: Vec<(&str, &serde_json::Value, u32, bool, u8, u16, u16, Vec<(Icon, String)>, Option<LyricStage>)> = vec![
+            ("dark-m000-compact", &dark, 144, false, 92, 0, 0, base_items.clone(), None),
+            ("dark-m035-split", &dark, 144, false, 92, 350, 0, base_items.clone(), Some(stage_steady.clone())),
+            ("dark-m070-expand", &dark, 144, false, 92, 700, 0, base_items.clone(), Some(stage_steady.clone())),
+            ("dark-m100-lyrics", &dark, 144, false, 92, 1000, 0, base_items.clone(), Some(stage_steady.clone())),
+            ("dark-m100-lineslide", &dark, 144, false, 92, 1000, 0, base_items.clone(), Some(stage_slide.clone())),
+            ("dark-m100-long-ellipsis", &dark, 144, false, 92, 1000, 0, base_items.clone(), Some(stage_long)),
+            ("dark-m100-rec-bloom", &dark, 144, false, 92, 1000, 420, {
                 let mut v = vec![(Record, "01:24".into())];
                 v.extend(base_items.clone());
                 v
             }, Some(stage_steady.clone())),
-            ("light-m100-lyrics", &light, 144, false, 94, 1000, base_items.clone(), Some(stage_steady.clone())),
-            ("light-m100-compact-mode", &light, 144, true, 92, 1000, base_items.clone(), Some(stage_steady.clone())),
+            ("dark-m100-recording", &dark, 144, false, 92, 1000, 1000, {
+                let mut v = vec![(Record, "01:24".into())];
+                v.extend(base_items.clone());
+                v
+            }, Some(stage_steady.clone())),
+            ("light-m100-lyrics", &light, 144, false, 94, 1000, 0, base_items.clone(), Some(stage_steady.clone())),
+            ("light-m100-compact-mode", &light, 144, true, 92, 1000, 0, base_items.clone(), Some(stage_steady.clone())),
         ];
         let out_dir = std::env::var_os("FLOWSTRAP_TEST_HUD_DIR").map(std::path::PathBuf::from);
         if let Some(ref dir) = out_dir {
             std::fs::create_dir_all(dir).unwrap();
         }
         let mut prev_h = 0;
-        for (name, theme, dpi, compact, opacity, morph_step, items, lyrics) in cases {
+        for (name, theme, dpi, compact, opacity, morph_step, rec_step, items, lyrics) in cases {
+            let record_label = (rec_step > 0)
+                .then(|| {
+                    items
+                        .iter()
+                        .find(|(i, _)| *i == Icon::Record)
+                        .map(|(_, s)| s.clone())
+                })
+                .flatten();
             let pill = Pill {
                 items,
                 lyrics,
                 morph_step,
+                rec_step,
+                record_label,
                 colors: Palette::from_theme(theme),
                 dpi,
                 compact,
