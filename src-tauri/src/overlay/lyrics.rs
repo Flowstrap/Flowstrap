@@ -464,7 +464,10 @@ fn worker_loop(
                 .ok()
                 .and_then(|op| op.join().ok());
         }
-        let sample = manager.as_ref().and_then(poll_smtc_session);
+        let sample = manager
+            .as_ref()
+            .and_then(poll_smtc_session)
+            .or_else(poll_window_title_fallback);
         let now = Instant::now();
         let (mut notify, fetch_track) = {
             let mut st = lock(&shared);
@@ -629,6 +632,118 @@ fn poll_smtc_session(
         paused,
         raw_pos_ms,
         last_updated_ticks,
+        now_filetime_ticks: current_filetime_ticks(),
+    })
+}
+
+fn parse_window_title_track(exe: &str, raw_title: &str) -> Option<(String, String)> {
+    let trimmed = clean_display_text(raw_title);
+    if trimmed.is_empty() {
+        return None;
+    }
+    let low_exe = exe.to_ascii_lowercase();
+    let idle = match low_exe.as_str() {
+        "cloudmusic.exe" => matches!(trimmed.as_str(), "网易云音乐" | "NetEase Cloud Music"),
+        "qqmusic.exe" => matches!(trimmed.as_str(), "QQ音乐" | "QQMusic"),
+        "kugou.exe" => matches!(trimmed.as_str(), "酷狗音乐" | "KuGou"),
+        _ => return None,
+    };
+    if idle {
+        return None;
+    }
+    let (title, raw_artist) = if let Some((t, a)) = trimmed.rsplit_once(" - ") {
+        (t.trim(), a.trim())
+    } else if let Some((t, a)) = trimmed.rsplit_once(" – ") {
+        (t.trim(), a.trim())
+    } else {
+        return None;
+    };
+    if title.is_empty() {
+        return None;
+    }
+    // NetEase separates multiple artists with "/" (e.g. "Why Mona/Unlike Pluto/Joanna Jones").
+    let artist = raw_artist
+        .split('/')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some((title.to_owned(), artist))
+}
+
+// Fallback for desktop players (notably NetEase Cloud Music and older QQ Music
+// builds) that do not register a Windows SMTC media session by default. Reads
+// only the top-level window title and process executable name — zero injection.
+fn poll_window_title_fallback() -> Option<RawSmtcSample> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::core::BOOL;
+    use windows_sys::Win32::{
+        Foundation::{HWND, LPARAM},
+        System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION},
+        UI::WindowsAndMessaging::{EnumWindows, GetWindowTextW, GetWindowThreadProcessId},
+    };
+
+    unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let out = &mut *(lparam as *mut Option<(String, String, String)>);
+        let mut title_buf = [0u16; 512];
+        let title_len = GetWindowTextW(hwnd, title_buf.as_mut_ptr(), title_buf.len() as i32);
+        if title_len <= 0 {
+            return 1;
+        }
+        let mut pid = 0u32;
+        if GetWindowThreadProcessId(hwnd, &mut pid) == 0 || pid == 0 {
+            return 1;
+        }
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return 1;
+        }
+        let handle = OwnedHandle::from_raw_handle(handle);
+        let mut name_buf = [0u16; 512];
+        let mut name_len = name_buf.len() as u32;
+        if QueryFullProcessImageNameW(
+            handle.as_raw_handle(),
+            0,
+            name_buf.as_mut_ptr(),
+            &mut name_len,
+        ) == 0
+        {
+            return 1;
+        }
+        let full = String::from_utf16_lossy(&name_buf[..name_len as usize]);
+        let exe = full.rsplit('\\').next().unwrap_or("");
+        if !matches!(
+            exe.to_ascii_lowercase().as_str(),
+            "cloudmusic.exe" | "qqmusic.exe" | "kugou.exe"
+        ) {
+            return 1;
+        }
+        let raw_title = String::from_utf16_lossy(&title_buf[..title_len as usize]);
+        if let Some((title, artist)) = parse_window_title_track(exe, &raw_title) {
+            *out = Some((exe.to_owned(), title, artist));
+            return 0;
+        }
+        1
+    }
+
+    let mut found: Option<(String, String, String)> = None;
+    unsafe {
+        EnumWindows(Some(visit), (&mut found as *mut Option<(String, String, String)>) as LPARAM);
+    }
+    let (app_id, title, artist) = found?;
+    Some(RawSmtcSample {
+        track: MediaTrack {
+            title,
+            artist,
+            album: String::new(),
+            duration_ms: 0,
+            browser_like: false,
+            app_id,
+        },
+        playing: true,
+        paused: false,
+        raw_pos_ms: 0,
+        last_updated_ticks: 0,
         now_filetime_ticks: current_filetime_ticks(),
     })
 }
@@ -1334,6 +1449,30 @@ mod tests {
         assert!(snap.is_live(t_pause + Duration::from_millis(500)));
         assert!(!snap.is_live(t_pause + Duration::from_millis(PAUSE_GRACE_MS)));
         assert_eq!(snap.position_ms(t_pause + Duration::from_millis(1_000), 0), 3_000);
+    }
+
+    #[test]
+    fn parses_netease_and_qq_window_titles() {
+        assert_eq!(
+            parse_window_title_track(
+                "cloudmusic.exe",
+                "Wannabe - Why Mona/Unlike Pluto/Joanna Jones"
+            ),
+            Some((
+                "Wannabe".into(),
+                "Why Mona, Unlike Pluto, Joanna Jones".into()
+            ))
+        );
+        assert_eq!(
+            parse_window_title_track("cloudmusic.exe", "あさが来る！ (FloweR ver) - Chinozo"),
+            Some(("あさが来る！ (FloweR ver)".into(), "Chinozo".into()))
+        );
+        assert_eq!(parse_window_title_track("cloudmusic.exe", "网易云音乐"), None);
+        assert_eq!(parse_window_title_track("QQMusic.exe", "QQ音乐"), None);
+        assert_eq!(
+            parse_window_title_track("QQMusic.exe", "晴天 - 周杰伦"),
+            Some(("晴天".into(), "周杰伦".into()))
+        );
     }
 
     #[test]
