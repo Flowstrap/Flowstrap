@@ -1687,7 +1687,6 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 
   async function updatePlayer(channel) {
     if (launching || splash.active) return;
-    if (clientStatus.playerRunning) return showSnackbar('请先关闭 Roblox Player，再重试', 'alert');
     updatingPlayer = true;
     setLaunching(true);
     const opening = splash.begin('update');

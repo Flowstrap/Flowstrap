@@ -45,9 +45,10 @@ try {
   assert.equal((await config()).overlay.chatOpacity, 0);
   await page.locator('#chatOpacityThumb').press('End');
   assert.equal((await config()).overlay.chatOpacity, 100);
-  // Verify HUD lyrics controls (checkbox, translation switch, timing offset).
+  // Verify HUD lyrics controls (checkbox, translation & auto-width switches, timing offset).
   assert.equal((await config()).overlay.hudLyrics, true);
   assert.equal((await config()).overlay.hudLyricsTranslation, true);
+  assert.equal((await config()).overlay.hudLyricsAutoWidth, true);
   assert.equal((await config()).overlay.hudLyricsOffsetMs, 0);
   await page.locator('#hudLyricsOffsetPlus').click();
   assert.equal((await config()).overlay.hudLyricsOffsetMs, 200);
@@ -61,12 +62,18 @@ try {
   assert.equal(await page.locator('#hudLyricsOffsetReset').textContent(), '0.0s');
   await page.locator('#hudLyricsTranslation').click();
   assert.equal((await config()).overlay.hudLyricsTranslation, false);
+  await page.locator('#hudLyricsAutoWidth').click();
+  assert.equal((await config()).overlay.hudLyricsAutoWidth, false);
+  await page.locator('#hudLyricsAutoWidth').click();
+  assert.equal((await config()).overlay.hudLyricsAutoWidth, true);
   await page.locator('#hudLyrics').click();
   assert.equal((await config()).overlay.hudLyrics, false);
   assert.equal(await page.locator('#hudLyricsTranslation').evaluate(el => el.disabled), true);
+  assert.equal(await page.locator('#hudLyricsAutoWidth').evaluate(el => el.disabled), true);
   await page.locator('#hudLyrics').click();
   assert.equal((await config()).overlay.hudLyrics, true);
   assert.equal(await page.locator('#hudLyricsTranslation').evaluate(el => el.disabled), false);
+  assert.equal(await page.locator('#hudLyricsAutoWidth').evaluate(el => el.disabled), false);
   // The launcher checks the persisted channel on startup. Simulate an old
   // check finishing after a switch and a staged package being superseded.
   const launcher = await browser.newPage({ locale: 'zh-CN', viewport: { width: 960, height: 680 }, reducedMotion: 'reduce' });

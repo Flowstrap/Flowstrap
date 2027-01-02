@@ -449,7 +449,6 @@ pub async fn check_update_with_network(
     let target = Target::Player;
     let root = storage::root(app)?.join("clients").join(target.api()).join(channel);
     guard_path(&root.join("current.json"))?;
-    require_stopped(target)?;
     progress(app, 3, "正在检查 Player 版本", channel)?;
     let net = net_override.unwrap_or_else(|| launcher_network_config(app));
     let (latest, http) = fetch_version_with_network(app, &net, target, channel).await?;
@@ -457,7 +456,15 @@ pub async fn check_update_with_network(
     let current = local(&root, target);
     let damaged = current.is_none() && installation::status(&root, target) == "damaged";
     let prepared = install(app, &http, &root, target, channel, &latest).await?;
-    let message = update_message(channel, current.as_ref(), &latest, damaged, prepared.rebuilt);
+    let mut message = update_message(channel, current.as_ref(), &latest, damaged, prepared.rebuilt);
+    let changed = current
+        .as_ref()
+        .is_none_or(|old| old.client_version_upload != latest.client_version_upload)
+        || damaged
+        || prepared.rebuilt;
+    if changed && !activity::running(target.exe()).unwrap_or_default().is_empty() {
+        message.push_str("（下次启动生效）");
+    }
     Ok(UpdateResult {
         channel: channel.into(), local_version: Some(latest.version.clone()),
         latest_version: Some(latest.version), update_available: false,
@@ -763,14 +770,28 @@ pub struct PreparedClient {
 
 fn require_stopped(target: Target) -> Result<(), String> {
     if !activity::running(target.exe())?.is_empty() {
-        let name = match target { Target::Player => "Roblox Player", Target::Studio => "Roblox Studio" };
+        let name = match target {
+            Target::Player => "Roblox Player",
+            Target::Studio => "Roblox Studio",
+        };
         return Err(format!("请先关闭 {name}，再重试"));
     }
     Ok(())
 }
 
+fn require_dir_unused(target: Target, dir: &Path) -> Result<(), String> {
+    if activity::running_in_dir(target.exe(), dir)? {
+        let name = match target {
+            Target::Player => "Roblox Player",
+            Target::Studio => "Roblox Studio",
+        };
+        return Err(format!("当前正在运行此版本的 {name}，请先关闭后再修复"));
+    }
+    Ok(())
+}
+
 pub fn mark_failed_launch(dir: &Path, target: Target) -> Result<(), String> {
-    require_stopped(target)?;
+    require_dir_unused(target, dir)?;
     installation::mark_damaged(dir)
 }
 
@@ -788,9 +809,12 @@ async fn install(app: &AppHandle, http: &reqwest::Client, root: &Path, target: T
         let data = storage::root(app)?;
         let cache = &data.join("packages");
         let backup = data.join("backups").join(target.api()).join(channel).join(upload);
-        let repair = dest.exists() || backup.exists() ||
-            (root.join("current.json").exists() && local(root, target).is_none());
-        if repair { require_stopped(target)?; }
+        let replacing_dest = dest.exists() || backup.exists();
+        let repair = replacing_dest
+            || (root.join("current.json").exists() && local(root, target).is_none());
+        if replacing_dest {
+            require_dir_unused(target, &dest)?;
+        }
         let title = if repair { "正在修复 Roblox 客户端" } else { "正在安装 Roblox 组件" };
         let status = |pct: u8, name: &str| {
             ensure_not_cancelled(app)?;
@@ -835,14 +859,20 @@ async fn install(app: &AppHandle, http: &reqwest::Client, root: &Path, target: T
 <Settings><ContentFolder>content</ContentFolder><BaseUrl>http://www.roblox.com</BaseUrl></Settings>"#).map_err(io_error)?;
         status(76, "正在核对新客户端和数字签名")?;
         installation::verify_staged(staging.path(), target, |exe| verify_publisher(exe, &|| ensure_not_cancelled(app)))?;
-        if repair || dest.exists() || backup.exists() { require_stopped(target)?; }
+        if replacing_dest || dest.exists() || backup.exists() {
+            require_dir_unused(target, &dest)?;
+        }
         Some((staging, backup))
     } else { None };
     // Atomically refuse late cancellation before the first rename (or before
     // selecting a verified, already cached version). Launch stays cancellable.
     let state = app.state::<RuntimeState>();
     if matches!(*lock(&state.launch), Phase::Updating | Phase::UpdateCancelled) {
-        require_stopped(target)?;
+        if let Some((_, ref backup)) = staged {
+            if dest.exists() || backup.exists() {
+                require_dir_unused(target, &dest)?;
+            }
+        }
         lock(&state.launch).publish_update()?;
         progress(app, 96, "正在确认客户端版本", &format!("{channel} · {}", version.version))?;
     } else if !reused {

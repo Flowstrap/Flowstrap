@@ -2,7 +2,7 @@
 //! into a premultiplied BGRA surface. GDI is only the transport to USER32.
 //! Supports smooth M3E center-split morphing between the compact single-row
 //! status pill and the expanded 3-zone synced lyrics layout.
-use super::{Icon, Pill};
+use super::{Icon, LyricStage, Pill};
 use std::{collections::HashMap, mem::ManuallyDrop, ptr::null_mut};
 use windows::{
     core::w,
@@ -254,6 +254,26 @@ struct MeasuredWing {
     width: f32,
 }
 
+struct MorphedWings {
+    record_text: Option<String>,
+    rec_m: f32,
+    rec_t: f32,
+    full_record_w: f32,
+    record_w: f32,
+    record_gap: f32,
+    screen_active: bool,
+    screen_w: f32,
+    left_wing: Option<MeasuredWing>,
+    right_wing: Option<MeasuredWing>,
+    fixed_left_w: f32,
+    wings_w: f32,
+    avail_for_stage: f32,
+    default_stage_w: f32,
+    min_stage_w: f32,
+    auto_min_stage_w: f32,
+    auto_cap_stage_w: f32,
+}
+
 fn shorten_chars(text: &str, max_chars: usize) -> String {
     if text.chars().count() <= max_chars {
         return text.to_owned();
@@ -396,7 +416,7 @@ impl Renderer {
         if let Some(hit) = self.layouts.get(&key) {
             return Some(hit.clone());
         }
-        if self.layouts.len() >= 96 {
+        if self.layouts.len() >= 192 {
             self.layouts.clear();
         }
         let fmt = {
@@ -865,6 +885,193 @@ impl Renderer {
         Some(MeasuredWing { rows, width })
     }
 
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn measure_morphed_wings(
+        &mut self,
+        dpi: u32,
+        compact: bool,
+        available: i32,
+        items: &[(Icon, String)],
+        record_label: Option<&str>,
+        rec_step: u16,
+    ) -> MorphedWings {
+        let scale = dpi as f32 / 96.;
+        let dp = |standard: f32, comp: f32| {
+            ((if compact { comp } else { standard }) * scale).round()
+        };
+        let outer_pad = dp(6., 5.);
+        let zone_gap = dp(6., 5.);
+        let mini_icon = dp(13., 11.);
+        let mini_icon_gap = dp(5., 4.);
+        let mini_pad_x = dp(11., 9.);
+        let mini_row_h = dp(20., 16.);
+
+        let (item_record_text, screen_active, left_raw, right_raw) = split_wing_items(items);
+        let record_text = record_label.map(str::to_owned).or(item_record_text);
+        let rec_m = if record_text.is_some() {
+            if rec_step > 0 {
+                (rec_step as f32 / 1000.0).clamp(0.0, 1.08)
+            } else {
+                1.0
+            }
+        } else {
+            0.0
+        };
+        let rec_t = rec_m.clamp(0.0, 1.0);
+        let left_entries: Vec<_> = left_raw.into_iter().map(|(k, s)| (k, s, false)).collect();
+        let mut left_wing = self.measure_wing(
+            dpi,
+            compact,
+            &left_entries,
+            mini_row_h,
+            mini_icon,
+            mini_icon_gap,
+            mini_pad_x,
+            dp(90., 74.),
+            dp(130., 108.),
+        );
+        let mut right_wing = self.measure_wing(
+            dpi,
+            compact,
+            &right_raw,
+            mini_row_h,
+            mini_icon,
+            mini_icon_gap,
+            mini_pad_x,
+            dp(92., 76.),
+            dp(148., 120.),
+        );
+
+        let full_record_w = dp(60., 50.);
+        let record_w = if rec_m > 0.001 {
+            full_record_w * rec_m
+        } else {
+            0.0
+        };
+        let record_gap = if rec_m > 0.001 {
+            zone_gap * rec_t
+        } else {
+            0.0
+        };
+        let screen_w = if screen_active { dp(52., 44.) } else { 0.0 };
+        let default_stage_w = dp(310., 246.);
+        let min_stage_w = dp(176., 140.);
+        let auto_min_stage_w = dp(216., 174.);
+        let auto_max_stage_w = dp(620., 490.);
+        let max_avail = available as f32;
+
+        let fixed_left_w = (record_w + record_gap)
+            + (if screen_w > 0.0 {
+                screen_w + zone_gap
+            } else {
+                0.0
+            });
+
+        let wing_total = |lw: &Option<MeasuredWing>, rw: &Option<MeasuredWing>| {
+            outer_pad * 2.0
+                + fixed_left_w
+                + lw.as_ref().map(|w| w.width + zone_gap).unwrap_or(0.0)
+                + rw.as_ref().map(|w| w.width + zone_gap).unwrap_or(0.0)
+        };
+
+        if wing_total(&left_wing, &right_wing) + min_stage_w > max_avail {
+            right_wing = None;
+        }
+        if wing_total(&left_wing, &right_wing) + min_stage_w > max_avail {
+            left_wing = None;
+        }
+        let wings_w = wing_total(&left_wing, &right_wing);
+        let avail_for_stage =
+            (max_avail - wings_w).max(min_stage_w.min((max_avail - outer_pad * 2.0).max(0.0)));
+        let auto_cap_stage_w = avail_for_stage.min(auto_max_stage_w);
+        MorphedWings {
+            record_text,
+            rec_m,
+            rec_t,
+            full_record_w,
+            record_w,
+            record_gap,
+            screen_active,
+            screen_w,
+            left_wing,
+            right_wing,
+            fixed_left_w,
+            wings_w,
+            avail_for_stage,
+            default_stage_w,
+            min_stage_w,
+            auto_min_stage_w,
+            auto_cap_stage_w,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn measure_auto_stage_width(
+        &mut self,
+        dpi: u32,
+        compact: bool,
+        primary: &str,
+        secondary: &str,
+        auto_min_stage_w: f32,
+        auto_cap_stage_w: f32,
+    ) -> Option<f32> {
+        let scale = dpi as f32 / 96.;
+        let dp = |standard: f32, comp: f32| {
+            ((if compact { comp } else { standard }) * scale).round()
+        };
+        let badge_d = dp(30., 24.);
+        let primary_h = dp(20., 16.);
+        let secondary_h = dp(16., 13.);
+        let p_w = self
+            .cached_layout(3, dpi, compact, 4096., primary_h, primary, false, false)?
+            .width;
+        let s_w = if !secondary.trim().is_empty() {
+            self.cached_layout(4, dpi, compact, 4096., secondary_h, secondary, false, false)
+                .map(|m| m.width)
+                .unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        // Include a 2px safety cushion for glyph overhang and anti-aliasing.
+        let desired = dp(10., 8.) + badge_d + dp(10., 8.) + p_w.max(s_w) + 2.0 + dp(14., 10.);
+        Some(desired.clamp(auto_min_stage_w.min(auto_cap_stage_w), auto_cap_stage_w))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn lyric_stage_width_target(
+        &mut self,
+        dpi: u32,
+        compact: bool,
+        available: i32,
+        items: &[(Icon, String)],
+        record_label: Option<&str>,
+        rec_step: u16,
+        stage: &LyricStage,
+        auto_width: bool,
+    ) -> Option<f32> {
+        unsafe {
+            let wings = self.measure_morphed_wings(
+                dpi,
+                compact,
+                available,
+                items,
+                record_label,
+                rec_step,
+            );
+            if !auto_width {
+                return Some(wings.avail_for_stage.min(wings.default_stage_w));
+            }
+            self.measure_auto_stage_width(
+                dpi,
+                compact,
+                &stage.primary,
+                &stage.secondary,
+                wings.auto_min_stage_w,
+                wings.auto_cap_stage_w,
+            )
+        }
+    }
+
     fn paint_compact(&mut self, pill: &Pill) -> bool {
         let scale = pill.dpi as f32 / 96.;
         let dp = |standard: f32, compact: f32| {
@@ -1085,84 +1292,44 @@ impl Renderer {
                 (segs, w)
             };
 
-            let (item_record_text, screen_active, left_raw, right_raw) =
-                split_wing_items(&pill.items);
-            let record_text = pill.record_label.clone().or(item_record_text);
-            let rec_m = if record_text.is_some() {
-                if pill.rec_step > 0 {
-                    (pill.rec_step as f32 / 1000.0).clamp(0.0, 1.08)
-                } else {
-                    1.0
-                }
-            } else {
-                0.0
-            };
-            let rec_t = rec_m.clamp(0.0, 1.0);
-            let left_entries: Vec<_> = left_raw.into_iter().map(|(k, s)| (k, s, false)).collect();
-            let mut left_wing = self.measure_wing(
+            let wings = self.measure_morphed_wings(
                 pill.dpi,
                 pill.compact,
-                &left_entries,
-                mini_row_h,
-                mini_icon,
-                mini_icon_gap,
-                mini_pad_x,
-                dp(90., 74.),
-                dp(130., 108.),
+                pill.available,
+                &pill.items,
+                pill.record_label.as_deref(),
+                pill.rec_step,
             );
-            let mut right_wing = self.measure_wing(
-                pill.dpi,
-                pill.compact,
-                &right_raw,
-                mini_row_h,
-                mini_icon,
-                mini_icon_gap,
-                mini_pad_x,
-                dp(92., 76.),
-                dp(148., 120.),
-            );
-
-            let full_record_w = dp(60., 50.);
-            let record_w = if rec_m > 0.001 {
-                full_record_w * rec_m
-            } else {
-                0.0
-            };
-            let record_gap = if rec_m > 0.001 {
-                zone_gap * rec_t
-            } else {
-                0.0
-            };
-            let screen_w = if screen_active { dp(52., 44.) } else { 0.0 };
-            let target_stage_w = dp(310., 246.);
-            let min_stage_w = dp(176., 140.);
             let max_avail = pill.available as f32;
-
-            let fixed_left_w = (record_w + record_gap)
-                + (if screen_w > 0.0 {
-                    screen_w + zone_gap
-                } else {
-                    0.0
-                });
-
-            let wing_total = |lw: &Option<MeasuredWing>, rw: &Option<MeasuredWing>| {
-                outer_pad * 2.0
-                    + fixed_left_w
-                    + lw.as_ref().map(|w| w.width + zone_gap).unwrap_or(0.0)
-                    + rw.as_ref().map(|w| w.width + zone_gap).unwrap_or(0.0)
+            let stage_w = match pill.stage_width_px {
+                Some(px) => (px as f32).clamp(
+                    wings.min_stage_w.min(wings.avail_for_stage),
+                    wings.avail_for_stage,
+                ),
+                None if pill.lyrics_auto_width => self
+                    .measure_auto_stage_width(
+                        pill.dpi,
+                        pill.compact,
+                        &stage.primary,
+                        &stage.secondary,
+                        wings.auto_min_stage_w,
+                        wings.auto_cap_stage_w,
+                    )
+                    .unwrap_or_else(|| wings.avail_for_stage.min(wings.default_stage_w)),
+                None => wings.avail_for_stage.min(wings.default_stage_w),
             };
-
-            if wing_total(&left_wing, &right_wing) + min_stage_w > max_avail {
-                right_wing = None;
-            }
-            if wing_total(&left_wing, &right_wing) + min_stage_w > max_avail {
-                left_wing = None;
-            }
-            let wings_w = wing_total(&left_wing, &right_wing);
-            let stage_w = (max_avail - wings_w)
-                .min(target_stage_w)
-                .max(min_stage_w.min(max_avail - outer_pad * 2.0));
-            let expanded_w = (wings_w + stage_w).min(max_avail).max(compact_h);
+            let expanded_w = (wings.wings_w + stage_w).min(max_avail).max(compact_h);
+            let record_text = wings.record_text;
+            let rec_m = wings.rec_m;
+            let rec_t = wings.rec_t;
+            let full_record_w = wings.full_record_w;
+            let record_w = wings.record_w;
+            let record_gap = wings.record_gap;
+            let screen_active = wings.screen_active;
+            let screen_w = wings.screen_w;
+            let left_wing = wings.left_wing;
+            let right_wing = wings.right_wing;
+            let fixed_left_w = wings.fixed_left_w;
 
             let (cur_w, cur_h) = if pill.morph_step == 1000 {
                 (expanded_w.round(), expanded_h.round())
@@ -1219,7 +1386,16 @@ impl Renderer {
             let text_p = ease_out_cubic(((t - 0.36) / 0.64).clamp(0.0, 1.0));
             let draw_w = avail_center_w * (0.86 + 0.14 * stage_p);
             let badge_d = dp(30., 24.).min(draw_chip_h - dp(8., 6.));
-            let text_w = (draw_w - (dp(10., 8.) + badge_d + dp(10., 8.)) - dp(12., 9.)).max(dp(40., 32.));
+            // Shape lyric text against the constant settled stage cap so horizontal
+            // width-spring glides stay 100% cache-hit with zero ellipsis flicker;
+            // `PushAxisAlignedClip` smoothly reveals/clips the animated stage box.
+            let stage_chrome = dp(10., 8.) + badge_d + dp(10., 8.) + dp(14., 10.);
+            let shape_stage_w = if pill.lyrics_auto_width {
+                wings.auto_cap_stage_w
+            } else {
+                wings.avail_for_stage.min(wings.default_stage_w)
+            };
+            let text_w = (shape_stage_w - stage_chrome).max(dp(40., 32.));
             let primary_h = dp(20., 16.);
             let secondary_h = dp(16., 13.);
             let line_gap = dp(3., 2.);
@@ -1592,11 +1768,11 @@ impl Renderer {
 
                 if text_p > 0.01 {
                     let text_left = stage_x + dp(10., 8.) + badge_d + dp(10., 8.);
-                    let text_right = stage_x + draw_w - dp(12., 9.);
+                    let text_right = (stage_x + draw_w - dp(10., 8.)).max(text_left);
                     let clip_rect = D2D_RECT_F {
                         left: text_left - 2.0,
                         top: chip_y + dp(4., 3.),
-                        right: text_right + 2.0,
+                        right: text_right,
                         bottom: chip_y + draw_chip_h - dp(4., 3.),
                     };
                     target.PushAxisAlignedClip(&clip_rect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
@@ -1851,6 +2027,8 @@ mod tests {
             let mut pill = Pill {
                 items: vec![],
                 lyrics: None,
+                lyrics_auto_width: false,
+                stage_width_px: None,
                 morph_step: 0,
                 rec_step: 0,
                 record_label: None,
@@ -1975,6 +2153,8 @@ mod tests {
                 record_label: rec_label,
                 items: items_vec,
                 lyrics: None,
+                lyrics_auto_width: false,
+                stage_width_px: None,
                 morph_step: 0,
                 colors: Palette::from_theme(theme),
                 dpi,
@@ -2112,6 +2292,8 @@ mod tests {
             let pill = Pill {
                 items,
                 lyrics,
+                lyrics_auto_width: false,
+                stage_width_px: None,
                 morph_step,
                 rec_step,
                 record_label,
@@ -2180,6 +2362,8 @@ mod tests {
                 prev_secondary: Some("Wouldn't You Agree · Unlike Pluto".into()),
                 line_step: 520,
             }),
+            lyrics_auto_width: false,
+            stage_width_px: None,
             morph_step: 1000,
             rec_step: 0,
             record_label: None,
@@ -2207,6 +2391,8 @@ mod tests {
                 prev_secondary: Some("Wouldn't You Agree · Unlike Pluto".into()),
                 line_step: 520,
             }),
+            lyrics_auto_width: false,
+            stage_width_px: None,
             morph_step: 1000,
             rec_step: 0,
             record_label: None,
@@ -2238,12 +2424,14 @@ mod tests {
         let cmp_cold_bytes: Vec<u8> = cmp_cold.pixels.iter().flat_map(|p| p.to_le_bytes()).collect();
         assert_eq!(cmp_snap.pixels.as_ref(), cmp_cold_bytes.as_slice());
 
-        // Warm animation frame budget check (60 consecutive line-slide frames).
+        // Warm animation frame budget check (60 consecutive line-slide + width-glide frames).
         let t0 = std::time::Instant::now();
         for i in 0..60u16 {
             let mut f = Pill {
                 items: expanded.items.clone(),
                 lyrics: expanded.lyrics.clone(),
+                lyrics_auto_width: true,
+                stage_width_px: Some(360 + i32::from(i) * 4),
                 morph_step: 1000,
                 rec_step: 0,
                 record_label: None,
@@ -2251,7 +2439,7 @@ mod tests {
                 dpi: 144,
                 compact: false,
                 opacity: 92,
-                available: 1100,
+                available: 1400,
                 left: 24,
                 anchor: expanded.anchor,
                 available_height: 600,
@@ -2261,6 +2449,107 @@ mod tests {
             assert!(renderer.paint(&f));
         }
         let elapsed = t0.elapsed();
-        println!("Persistent Renderer: 60 morphed lyric frames in {elapsed:?} ({:.2} ms/frame)", elapsed.as_secs_f64() * 1000.0 / 60.0);
+        println!("Persistent Renderer: 60 morphed lyric+width frames in {elapsed:?} ({:.2} ms/frame)", elapsed.as_secs_f64() * 1000.0 / 60.0);
+    }
+
+    #[test]
+    fn auto_width_expands_for_long_lyrics_and_respects_toggle_and_bounds() {
+        let dark = serde_json::json!({
+            "scheme": "dark",
+            "hud": {
+                "surface-container-high": "#251E19",
+                "surface-container-highest": "#332A23",
+                "on-surface": "#EFE3DA",
+                "on-surface-variant": "#D0C2B7",
+                "primary": "#FFB784",
+                "primary-container": "#004F5E",
+                "on-primary-container": "#D6F6FF",
+                "error": "#FFB4AB",
+                "on-error": "#690005"
+            }
+        });
+        let items: Vec<(Icon, String)> = vec![
+            (Fps, "54 FPS".into()),
+            (Ping, "建连 148 ms".into()),
+            (World, "Singapore".into()),
+            (Play, "05:16".into()),
+            (Clock, "19:04".into()),
+        ];
+        let short_stage = LyricStage {
+            primary: "夜に駆ける".into(),
+            secondary: "奔向夜晚".into(),
+            prev_primary: None,
+            prev_secondary: None,
+            line_step: 1000,
+        };
+        let long_stage = LyricStage {
+            primary: "\"You see through walls with the power of your mind\"".into(),
+            secondary: "“你用内力透视墙壁” 我知道".into(),
+            prev_primary: None,
+            prev_secondary: None,
+            line_step: 1000,
+        };
+        let mega_stage = LyricStage {
+            primary: "Across the midnight skyline where the city lights keep humming softly through the quiet endless winter avenue".into(),
+            secondary: "穿过午夜天际线，城市灯火在远处安静而漫长的冬夜大道上轻声低鸣回荡不息".into(),
+            prev_primary: None,
+            prev_secondary: None,
+            line_step: 1000,
+        };
+        let make = |stage: LyricStage, auto_width: bool, available: i32| Pill {
+            items: items.clone(),
+            lyrics: Some(stage),
+            lyrics_auto_width: auto_width,
+            stage_width_px: None,
+            morph_step: 1000,
+            rec_step: 0,
+            record_label: None,
+            colors: Palette::from_theme(&dark),
+            dpi: 144,
+            compact: false,
+            opacity: 92,
+            available,
+            left: 24,
+            anchor: crate::overlay::layout::Layout::default().hud,
+            available_height: 600,
+            top: 24,
+        };
+
+        let fixed_long = Surface::paint(&make(long_stage.clone(), false, 1600)).unwrap();
+        let auto_short = Surface::paint(&make(short_stage, true, 1600)).unwrap();
+        let auto_long = Surface::paint(&make(long_stage.clone(), true, 1600)).unwrap();
+        let auto_mega = Surface::paint(&make(mega_stage.clone(), true, 1600)).unwrap();
+        let auto_narrow = Surface::paint(&make(mega_stage, true, 900)).unwrap();
+
+        assert!(
+            auto_short.size.cx < fixed_long.size.cx,
+            "short auto lyric ({}) should stay sleeker than fixed stage ({})",
+            auto_short.size.cx,
+            fixed_long.size.cx
+        );
+        assert!(
+            auto_long.size.cx > fixed_long.size.cx + 40,
+            "long auto lyric ({}) should expand past fixed stage ({})",
+            auto_long.size.cx,
+            fixed_long.size.cx
+        );
+        assert!(
+            auto_mega.size.cx >= auto_long.size.cx && auto_mega.size.cx <= 1600,
+            "capped auto lyric ({}) should remain bounded",
+            auto_mega.size.cx
+        );
+        assert!(
+            auto_narrow.size.cx <= 900,
+            "narrow window auto lyric ({}) must never overflow available width",
+            auto_narrow.size.cx
+        );
+
+        if let Some(dir) = std::env::var_os("FLOWSTRAP_TEST_HUD_DIR").map(std::path::PathBuf::from) {
+            std::fs::create_dir_all(&dir).unwrap();
+            save_bgra_png(&dir.join("auto-fixed-long.png"), fixed_long.size.cx, fixed_long.size.cy, &fixed_long.pixels);
+            save_bgra_png(&dir.join("auto-short.png"), auto_short.size.cx, auto_short.size.cy, &auto_short.pixels);
+            save_bgra_png(&dir.join("auto-long.png"), auto_long.size.cx, auto_long.size.cy, &auto_long.pixels);
+            save_bgra_png(&dir.join("auto-mega-capped.png"), auto_mega.size.cx, auto_mega.size.cy, &auto_mega.pixels);
+        }
     }
 }

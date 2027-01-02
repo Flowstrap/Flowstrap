@@ -9,7 +9,7 @@ export const overlayDefaults = {
   showcase: false, thirdPartyOverlay: false,
   chatEnabled: true, chatShortcut: 'Alt+J', chatX: 100, chatY: 100, chatOpacity: 85, chatLines: 5, chatAvatars: true,
   hud: true, hudRegion: true, hudPerformance: true, hudClock: true, hudCapture: true,
-  hudLyrics: true, hudLyricsTranslation: true, hudLyricsOffsetMs: 0,
+  hudLyrics: true, hudLyricsTranslation: true, hudLyricsAutoWidth: true, hudLyricsOffsetMs: 0,
   hudOpacity: 90, hudCompact: false,
 };
 const $ = id => document.getElementById(id);
@@ -18,7 +18,7 @@ const switches = {
   swShowcase: 'showcase', swThirdPartyOverlay: 'thirdPartyOverlay',
   chatEnabled: 'chatEnabled', chatAvatars: 'chatAvatars',
   hudRegion: 'hudRegion', hudPerformance: 'hudPerformance', hudClock: 'hudClock', hudCapture: 'hudCapture',
-  hudLyrics: 'hudLyrics', hudLyricsTranslation: 'hudLyricsTranslation',
+  hudLyrics: 'hudLyrics', hudLyricsTranslation: 'hudLyricsTranslation', hudLyricsAutoWidth: 'hudLyricsAutoWidth',
 };
 const keys = { overlayShortcut: 'shortcut', replayShortcut: 'saveShortcut', chatShortcut: 'chatShortcut' };
 const anchors = ['左上角', '顶部居中', '右上角', '左侧居中', '正中间', '右侧居中', '左下角', '底部居中', '右下角'];
@@ -121,6 +121,7 @@ export function createOverlaySettings({ desktop, state, dirty, error, rejoin, rp
     }
     const lyricsOff = !prefs.enabled || !prefs.hud || !prefs.hudLyrics;
     $('hudLyricsTranslation').disabled = lyricsOff;
+    $('hudLyricsAutoWidth').disabled = lyricsOff;
     for (const btn of $('hudLyricsOffsetGroup').querySelectorAll('m3e-button')) {
       btn.disabled = lyricsOff;
     }

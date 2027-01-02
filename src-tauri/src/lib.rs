@@ -825,9 +825,8 @@ fn apply_pending_update(app: &AppHandle, restart: bool) -> Result<(), String> {
         if activity::running("flowstrap.exe")?.iter().any(|id| *id != std::process::id()) {
             return Err("请先关闭其他 Flowstrap 窗口".into());
         }
-        if restart && (overlay::capture_busy(app) || !activity::running(Target::Player.exe())?.is_empty()
-            || !activity::running(Target::Studio.exe())?.is_empty()) {
-            return Err("请先结束录制并关闭 Roblox 和 Studio".into());
+        if restart && overlay::capture_busy(app) {
+            return Err("请先结束当前录制或等待回放保存完成".into());
         }
     }
     setup.launch_update(restart)?;

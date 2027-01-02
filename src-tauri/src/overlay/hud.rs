@@ -66,6 +66,10 @@ pub(super) struct LyricStage {
 struct Pill {
     items: Vec<(Icon, String)>,
     lyrics: Option<LyricStage>,
+    lyrics_auto_width: bool,
+    /// Animated physical pixel width for the center lyrics stage when expanded
+    /// (`None` resolves directly to the settled target width).
+    stage_width_px: Option<i32>,
     /// 0..=1100 quantized M3E morph value (0 = compact single-row, 1000 = expanded
     /// lyrics mode, >1000 = gentle expressive spring overshoot).
     morph_step: u16,
@@ -165,12 +169,63 @@ impl Spring {
         };
         self.step_tuned(target, now, animated, stiffness, damping)
     }
+
+    fn step_width(&mut self, target: f32, now: Instant, animated: bool, expressive: bool) -> (f32, bool) {
+        if !animated || self.value <= 0.0 {
+            self.value = target;
+            self.velocity = 0.0;
+            self.target = target;
+            self.last = None;
+            return (target, false);
+        }
+        self.target = target;
+        if (self.target - self.value).abs() < 0.35 && self.velocity.abs() < 1.5 {
+            self.value = self.target;
+            self.velocity = 0.0;
+            self.last = None;
+            return (self.value, false);
+        }
+        let (stiffness, damping) = if expressive {
+            (220.0_f32, 26.5_f32)
+        } else {
+            (320.0_f32, 36.0_f32)
+        };
+        let dt = self
+            .last
+            .map(|l| now.saturating_duration_since(l).as_secs_f32().min(0.05))
+            .unwrap_or(1.0 / 60.0);
+        let mut remaining = dt.max(0.001);
+        while remaining > 0.0 {
+            let h = remaining.min(0.008);
+            let accel = stiffness * (self.target - self.value) - damping * self.velocity;
+            self.velocity += accel * h;
+            self.value += self.velocity * h;
+            if self.value < 1.0 {
+                self.value = 1.0;
+                if self.velocity < 0.0 {
+                    self.velocity = 0.0;
+                }
+            }
+            remaining -= h;
+        }
+        if (self.target - self.value).abs() < 0.35 && self.velocity.abs() < 1.5 {
+            self.value = self.target;
+            self.velocity = 0.0;
+            self.last = None;
+            (self.value, false)
+        } else {
+            self.last = Some(now);
+            (self.value, true)
+        }
+    }
 }
 
 #[derive(Default)]
 struct LyricMotion {
     morph: Spring,
     rec: Spring,
+    stage_w: Spring,
+    stage_scale: Option<(u32, bool)>,
     last_record_label: Option<String>,
     shown: Option<LyricView>,
     prev_primary: Option<String>,
@@ -191,11 +246,34 @@ impl LyricMotion {
     fn reset(&mut self) {
         self.morph.reset();
         self.rec.reset();
+        self.stage_w.reset();
+        self.stage_scale = None;
         self.last_record_label = None;
         self.shown = None;
         self.prev_primary = None;
         self.prev_secondary = None;
         self.line_started = None;
+    }
+
+    fn advance_stage_width(
+        &mut self,
+        target_px: Option<f32>,
+        scale_key: (u32, bool),
+        now: Instant,
+        animated: bool,
+        expressive: bool,
+    ) -> (Option<i32>, bool) {
+        let Some(target) = target_px else {
+            self.stage_w.reset();
+            self.stage_scale = None;
+            return (None, false);
+        };
+        if self.stage_scale != Some(scale_key) {
+            self.stage_w.reset();
+            self.stage_scale = Some(scale_key);
+        }
+        let (val, moving) = self.stage_w.step_width(target, now, animated, expressive);
+        (Some(val.round() as i32), moving)
     }
 
     fn advance(
@@ -655,6 +733,33 @@ impl Hud {
         if available < 5 * inset || r.bottom - r.top < 5 * inset {
             return self.dismiss();
         }
+        let target_stage_w = if let Some(ref stage) = motion.lyrics {
+            if self.renderer.is_none() {
+                self.renderer = Renderer::new();
+            }
+            self.renderer.as_mut().and_then(|renderer| {
+                renderer.lyric_stage_width_target(
+                    dpi,
+                    settings.prefs.hud_compact,
+                    available,
+                    &parts,
+                    motion.record_label.as_deref(),
+                    motion.rec_step,
+                    stage,
+                    settings.prefs.hud_lyrics_auto_width,
+                )
+            })
+        } else {
+            None
+        };
+        let (stage_width_px, width_moving) = self.motion.advance_stage_width(
+            target_stage_w,
+            (dpi, settings.prefs.hud_compact),
+            now,
+            animated,
+            expressive,
+        );
+        let animating = motion.animating || width_moving;
         self.schedule(
             performance
                 || motion.lyrics.is_some()
@@ -662,8 +767,8 @@ impl Hud {
                     matches!(icon, Icon::Clock | Icon::Record | Icon::Saved | Icon::Play)
                 }),
         );
-        self.schedule_anim(app, motion.animating);
-        if !motion.animating {
+        self.schedule_anim(app, animating);
+        if !animating {
             self.schedule_lyric_wake(now, motion.next_wake);
         } else {
             self.clear_lyric_wake();
@@ -676,6 +781,8 @@ impl Hud {
             compact: settings.prefs.hud_compact,
             items: parts,
             lyrics: motion.lyrics,
+            lyrics_auto_width: settings.prefs.hud_lyrics_auto_width,
+            stage_width_px,
             morph_step: motion.morph_step,
             rec_step: motion.rec_step,
             record_label: motion.record_label,
@@ -891,6 +998,40 @@ mod tests {
         assert!(frame.lyrics.is_some());
         assert!(frame.morph_step > 0 && frame.morph_step < 1000);
         assert!(frame.animating);
+    }
+
+    #[test]
+    fn stage_width_spring_snaps_initial_and_glides_between_lyric_lengths() {
+        let mut motion = LyricMotion::default();
+        let mut now = Instant::now();
+        // First expanded frame snaps straight to target width so the morph
+        // expands cleanly in one motion instead of double-jumping.
+        let (w0, moving0) = motion.advance_stage_width(Some(320.0), (144, false), now, true, true);
+        assert_eq!(w0, Some(320));
+        assert!(!moving0);
+
+        // Switching to a wider lyric smoothly glides toward 540px.
+        now += Duration::from_millis(16);
+        let (w1, moving1) = motion.advance_stage_width(Some(540.0), (144, false), now, true, true);
+        assert!(moving1);
+        assert!(w1.unwrap() > 320 && w1.unwrap() < 540);
+        let mut settled = false;
+        for _ in 0..80 {
+            now += Duration::from_millis(16);
+            let (w, moving) = motion.advance_stage_width(Some(540.0), (144, false), now, true, true);
+            if !moving {
+                assert_eq!(w, Some(540));
+                settled = true;
+                break;
+            }
+        }
+        assert!(settled, "stage width spring should settle smoothly");
+
+        // Changing DPI / compact mode snaps cleanly without springing across scales.
+        now += Duration::from_millis(16);
+        let (w_dpi, moving_dpi) = motion.advance_stage_width(Some(360.0), (96, false), now, true, true);
+        assert_eq!(w_dpi, Some(360));
+        assert!(!moving_dpi);
     }
 
     #[test]

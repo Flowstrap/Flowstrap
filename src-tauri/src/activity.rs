@@ -51,6 +51,59 @@ pub(super) fn running(exe:&str)->Result<Vec<u32>,String> {
     Ok(running_pair(exe, "")?.0)
 }
 
+#[cfg(windows)]
+fn normalize_win_path(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let stripped = raw
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&raw)
+        .replace('/', "\\");
+    stripped.trim_end_matches('\\').to_ascii_lowercase()
+}
+
+#[cfg(windows)]
+fn process_image_path(pid: u32) -> Option<PathBuf> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::Threading::*;
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let handle = OwnedHandle::from_raw_handle(handle);
+        let mut buf = vec![0u16; 1024];
+        let mut len = buf.len() as u32;
+        if QueryFullProcessImageNameW(handle.as_raw_handle(), 0, buf.as_mut_ptr(), &mut len) == 0 {
+            return None;
+        }
+        Some(PathBuf::from(String::from_utf16_lossy(&buf[..len as usize])))
+    }
+}
+
+/// Returns true if any running instance of `exe` executes out of `dir` (or if
+/// a running instance's image path cannot be inspected, failing safely).
+#[cfg(windows)]
+pub(super) fn running_in_dir(exe: &str, dir: &Path) -> Result<bool, String> {
+    let pids = running(exe)?;
+    if pids.is_empty() {
+        return Ok(false);
+    }
+    let resolved_dir = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let target_dir = normalize_win_path(&resolved_dir);
+    let target_prefix = format!("{target_dir}\\");
+    for pid in pids {
+        let Some(image) = process_image_path(pid) else {
+            return Ok(true);
+        };
+        let resolved_image = fs::canonicalize(&image).unwrap_or(image);
+        let normalized = normalize_win_path(&resolved_image);
+        if normalized.starts_with(&target_prefix) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 #[cfg(not(windows))]
 pub(super) fn running_pair(_: &str, _: &str) -> Result<(Vec<u32>, Vec<u32>), String> {
     Err("仅支持 Windows".into())
@@ -58,6 +111,11 @@ pub(super) fn running_pair(_: &str, _: &str) -> Result<(Vec<u32>, Vec<u32>), Str
 
 #[cfg(not(windows))]
 pub(super) fn running(_: &str)->Result<Vec<u32>,String>{Err("仅支持 Windows".into())}
+
+#[cfg(not(windows))]
+pub(super) fn running_in_dir(_: &str, _: &Path) -> Result<bool, String> {
+    Err("仅支持 Windows".into())
+}
 
 // Never bootstrap a newly opened Player from a previous process's crash log.
 #[cfg(windows)]
@@ -767,5 +825,16 @@ mod tests {
         let next = join(&mut s, 6, 11, 55);
         assert!(!next.restricted);
         assert_ne!(next.started, first.started);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn running_in_dir_distinguishes_active_binary_directory_from_other_folders() {
+        let exe = std::env::current_exe().unwrap();
+        let name = exe.file_name().unwrap().to_str().unwrap();
+        let dir = exe.parent().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        assert!(running_in_dir(name, dir).unwrap());
+        assert!(!running_in_dir(name, other.path()).unwrap());
     }
 }
