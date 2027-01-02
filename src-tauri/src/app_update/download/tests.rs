@@ -17,9 +17,17 @@ fn asset(bytes: &[u8]) -> InstallerAsset {
 fn proxy_only_wraps_an_official_public_installer() {
     let mut a = asset(b"MZ");
     let direct = a.url.clone();
+    let cdn = format!("https://dl.flowstrap.app/api/proxy?url={direct}");
     let proxy = format!("https://gh-proxy.org/{direct}");
-    assert_eq!(routes(&a, true).unwrap(), [proxy.clone(), direct.clone()]);
-    assert_eq!(routes(&a, false).unwrap(), [direct.clone(), proxy.clone()]);
+    assert_eq!(
+        routes(&a, true).unwrap(),
+        vec![cdn.clone(), proxy.clone(), direct.clone()]
+    );
+    assert_eq!(
+        routes(&a, false).unwrap(),
+        vec![direct.clone(), cdn.clone(), proxy.clone()]
+    );
+    assert!(!super::super::is_allowed_github_url(&cdn));
     assert!(!super::super::is_allowed_github_url(&proxy));
     for url in [
         proxy,

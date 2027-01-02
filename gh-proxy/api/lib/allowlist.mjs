@@ -18,6 +18,18 @@ const ALLOWED_INITIAL_RULES = {
     /^\/repos\/Flowstrap\/Flowstrap-Mobile\/actions\/(?:runs|artifacts)(?:\/[^?#]*)?$/,
     /^\/repos\/Yatmt\/CRD-APK\/releases(?:\/[^?#]*)?$/,
     /^\/repos\/klikos-modloader\/marketplace\/(?:git\/trees|contents)\/[^?#]+$/
+  ],
+  'clientsettingscdn.roblox.com': [
+    /^\/v2\/client-version\/(?:WindowsPlayer|WindowsStudio64)(?:\/channel\/[A-Za-z0-9._-]+)?$/
+  ],
+  'clientsettings.roblox.com': [
+    /^\/v2\/client-version\/(?:WindowsPlayer|WindowsStudio64)(?:\/channel\/[A-Za-z0-9._-]+)?$/
+  ],
+  'setup.rbxcdn.com': [
+    /^\/DeployHistory\.txt$/
+  ],
+  'setup-rbxcdn.github.io': [
+    /^\/DeployHistory\.txt$/
   ]
 };
 
@@ -98,9 +110,21 @@ export function computeCacheControl(initialUrl) {
   }
   if (host === 'api.github.com') {
     if (path.endsWith('/zip')) {
-      return 'public, max-age=300, s-maxage=1800';
+      if (host === 'clientsettingscdn.roblox.com' || host === 'clientsettings.roblox.com') {
+    return 'public, max-age=15, s-maxage=30, stale-while-revalidate=60';
+  }
+  if ((host === 'setup.rbxcdn.com' || host === 'setup-rbxcdn.github.io') && path === '/DeployHistory.txt') {
+    return 'public, max-age=60, s-maxage=300, stale-while-revalidate=600';
+  }
+  return 'public, max-age=300, s-maxage=1800';
     }
     return 'public, max-age=30, s-maxage=60, stale-while-revalidate=120';
+  }
+  if (host === 'clientsettingscdn.roblox.com' || host === 'clientsettings.roblox.com') {
+    return 'public, max-age=15, s-maxage=30, stale-while-revalidate=60';
+  }
+  if ((host === 'setup.rbxcdn.com' || host === 'setup-rbxcdn.github.io') && path === '/DeployHistory.txt') {
+    return 'public, max-age=60, s-maxage=300, stale-while-revalidate=600';
   }
   return 'public, max-age=300, s-maxage=1800';
 }

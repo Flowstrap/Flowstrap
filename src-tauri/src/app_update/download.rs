@@ -12,6 +12,7 @@ use std::{
 use tempfile::NamedTempFile;
 
 pub(super) const GH_PROXY: &str = "https://gh-proxy.org/";
+pub(super) const FLOWSTRAP_CDN: &str = "https://dl.flowstrap.app/api/proxy?url=";
 const PROBE_BYTES: u64 = 256 * 1024;
 const HEAD_START: Duration = Duration::from_secs(3);
 
@@ -33,8 +34,8 @@ pub(super) fn prefer_proxy() -> bool {
     false
 }
 
-fn routes(asset: &InstallerAsset, proxy_first: bool) -> Result<[String; 2], String> {
-    // Only the exact, already vetted repository/tag/file can go to GH Proxy.
+fn routes(asset: &InstallerAsset, proxy_first: bool) -> Result<Vec<String>, String> {
+    // Only the exact, already vetted repository/tag/file can go to a proxy.
     // Never forward an API URL or a signed redirect URL from GitHub's CDN.
     let (tag, name) = asset
         .url
@@ -51,11 +52,14 @@ fn routes(asset: &InstallerAsset, proxy_first: bool) -> Result<[String; 2], Stri
     {
         return Err("安装包地址无效".into());
     }
-    let mut urls = [asset.url.clone(), format!("{GH_PROXY}{}", asset.url)];
-    if proxy_first {
-        urls.swap(0, 1);
-    }
-    Ok(urls)
+    let cdn = format!("{FLOWSTRAP_CDN}{}", asset.url);
+    let gh_proxy = format!("{GH_PROXY}{}", asset.url);
+    let direct = asset.url.clone();
+    Ok(if proxy_first {
+        vec![cdn, gh_proxy, direct]
+    } else {
+        vec![direct, cdn, gh_proxy]
+    })
 }
 
 struct Stream {
@@ -139,10 +143,13 @@ async fn open(client: &Client, url: &str, size: u64) -> Result<Stream, String> {
 // backup must not cancel a slow but still viable preferred connection.
 async fn choose(
     client: &Client,
-    urls: &[String; 2],
+    urls: &[String],
     size: u64,
     grace: Duration,
 ) -> (usize, Result<Stream, String>) {
+    if urls.len() < 2 {
+        return (0, open(client, &urls[0], size).await);
+    }
     let first = open(client, &urls[0], size);
     tokio::pin!(first);
     if let Ok(result) = tokio::time::timeout(grace, &mut first).await {
@@ -255,7 +262,7 @@ async fn receive(
 
 async fn transfer(
     client: &Client,
-    urls: &[String; 2],
+    urls: &[String],
     asset: &InstallerAsset,
     dir: &Path,
     progress: &Cell<u64>,
@@ -263,27 +270,31 @@ async fn transfer(
 ) -> Result<NamedTempFile, String> {
     let (winner, stream) = choose(client, urls, asset.size, grace).await;
     let started = stream.is_ok();
-    let first_error = match receive(client, &urls[winner], stream, asset, dir, progress).await {
+    let mut errors = Vec::new();
+    match receive(client, &urls[winner], stream, asset, dir, progress).await {
         Ok(tmp) => return Ok(tmp),
         Err(Failure::Disk(e)) => return Err(crate::io_error(e)),
-        Err(Failure::Source(e)) => e,
+        Err(Failure::Source(e)) => errors.push(e),
     };
-    // A failed connection should still get parallel downloads on the backup.
-    // If a transfer failed after starting, retry in compatibility mode instead.
-    // Never mix sources or replace a previously verified cache on failure.
-    progress.set(0);
-    let url = &urls[1 - winner];
-    let retry = if started {
-        request(client, url, 0, asset.size, asset.size).await
-    } else {
-        open(client, url, asset.size).await
-    };
-    receive(client, url, retry, asset, dir, progress)
-        .await
-        .map_err(|err| match err {
-            Failure::Disk(e) => crate::io_error(e),
-            Failure::Source(e) => format!("GitHub 和 GH Proxy 均下载失败：{first_error}；{e}"),
-        })
+    // Try remaining fallback routes in order. Never mix sources or replace
+    // a previously verified cache on failure.
+    for (idx, url) in urls.iter().enumerate() {
+        if idx == winner {
+            continue;
+        }
+        progress.set(0);
+        let retry = if started {
+            request(client, url, 0, asset.size, asset.size).await
+        } else {
+            open(client, url, asset.size).await
+        };
+        match receive(client, url, retry, asset, dir, progress).await {
+            Ok(tmp) => return Ok(tmp),
+            Err(Failure::Disk(e)) => return Err(crate::io_error(e)),
+            Err(Failure::Source(e)) => errors.push(e),
+        }
+    }
+    Err(format!("所有下载线路均失败：{}", errors.join("；")))
 }
 
 pub(super) async fn fetch(
@@ -308,7 +319,7 @@ pub(super) async fn fetch(
 
 async fn run(
     client: &Client,
-    urls: &[String; 2],
+    urls: &[String],
     asset: &InstallerAsset,
     dir: &Path,
     progress: &mut impl FnMut(u8) -> Result<(), String>,

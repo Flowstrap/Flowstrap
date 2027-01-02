@@ -134,7 +134,10 @@ async function handleProxy(request, method) {
     outHeaders.set('Access-Control-Allow-Origin', '*');
 
     if (upstream.status === 200 || upstream.status === 206 || upstream.status === 304) {
-      outHeaders.set('Cache-Control', computeCacheControl(validated.url));
+      const cc = computeCacheControl(validated.url);
+      outHeaders.set('Cache-Control', cc);
+      outHeaders.set('Vercel-CDN-Cache-Control', cc);
+      outHeaders.set('CDN-Cache-Control', cc);
     } else {
       outHeaders.set('Cache-Control', 'no-store');
     }

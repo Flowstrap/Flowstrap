@@ -44,8 +44,22 @@ test('allows Flowstrap repos and marketplace, rejects unrelated open-proxy targe
     validateInitialTargetUrl('https://github.com/Yatmt/CRD-APK/releases/download/2.750.2046/roblox.apk').ok,
     true
   );
+  assert.equal(
+    validateInitialTargetUrl('https://clientsettingscdn.roblox.com/v2/client-version/WindowsPlayer').ok,
+    true
+  );
+  assert.equal(
+    validateInitialTargetUrl('https://clientsettings.roblox.com/v2/client-version/WindowsStudio64/channel/zlive').ok,
+    true
+  );
+  assert.equal(
+    validateInitialTargetUrl('https://setup.rbxcdn.com/DeployHistory.txt').ok,
+    true
+  );
 
   // Blocked open-proxy targets
+  assert.equal(validateInitialTargetUrl('https://clientsettings.roblox.com/v2/settings/application/PCDesktopClient').ok, false);
+  assert.equal(validateInitialTargetUrl('https://setup.rbxcdn.com/other.zip').ok, false);
   assert.equal(validateInitialTargetUrl('https://github.com/other/repo/releases/download/v1/x.bin').ok, false);
   assert.equal(validateInitialTargetUrl('https://evil.example.com/payload.apk').ok, false);
   assert.equal(validateInitialTargetUrl('https://objects.githubusercontent.com/direct-hit').ok, false);
