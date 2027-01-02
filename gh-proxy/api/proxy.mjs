@@ -46,6 +46,9 @@ function extractRawTarget(requestUrl) {
 function buildUpstreamHeaders(request, targetHost) {
   const headers = new Headers();
   headers.set('User-Agent', UPSTREAM_USER_AGENT);
+  // Request uncompressed upstream payloads so Undici's auto-decompression never
+  // causes a Content-Length mismatch (e.g. gzip-inflated short JSON responses).
+  headers.set('Accept-Encoding', 'identity');
   const isNightlyRedirector = targetHost === 'nightly.link';
   if (!isNightlyRedirector) {
     const range = request.headers.get('range');
@@ -146,7 +149,9 @@ async function handleProxy(request, method) {
     }
 
     const outHeaders = new Headers();
+    const upstreamDecoded = upstream.headers.has('content-encoding');
     for (const key of PASSTHROUGH_RESPONSE_HEADERS) {
+      if (upstreamDecoded && key === 'content-length') continue;
       const val = upstream.headers.get(key);
       if (val) outHeaders.set(key, val);
     }
