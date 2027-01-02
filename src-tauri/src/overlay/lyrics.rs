@@ -549,10 +549,22 @@ fn current_filetime_ticks() -> i64 {
     unix_100ns.saturating_add(FILETIME_UNIX_EPOCH_TICKS)
 }
 
+fn session_aumid(session: &GlobalSystemMediaTransportControlsSession) -> String {
+    session
+        .SourceAppUserModelId()
+        .map(|s| s.to_string_lossy())
+        .unwrap_or_default()
+}
+
 fn choose_best_session(
     manager: &GlobalSystemMediaTransportControlsSessionManager,
 ) -> Option<GlobalSystemMediaTransportControlsSession> {
-    let current = manager.GetCurrentSession().ok();
+    // Exclude browsers and video/chat apps so web videos never hijack lyrics
+    // or send unrelated video titles to lyrics APIs.
+    let current = manager
+        .GetCurrentSession()
+        .ok()
+        .filter(|s| !is_browser_or_video_app(&session_aumid(s)));
     if let Some(ref s) = current {
         if session_status(s) == Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
         {
@@ -560,26 +572,27 @@ fn choose_best_session(
         }
     }
     if let Ok(list) = manager.GetSessions() {
-        let mut best_browser = None;
+        let mut paused_music = None;
         for session in list {
-            if session_status(&session)
-                == Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
-            {
-                let aumid = session
-                    .SourceAppUserModelId()
-                    .map(|s| s.to_string_lossy())
-                    .unwrap_or_default();
-                if !is_browser_or_video_app(&aumid) {
+            if is_browser_or_video_app(&session_aumid(&session)) {
+                continue;
+            }
+            match session_status(&session) {
+                Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing) => {
                     return Some(session);
                 }
-                if best_browser.is_none() {
-                    best_browser = Some(session);
+                Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Paused)
+                    if paused_music.is_none() =>
+                {
+                    paused_music = Some(session);
                 }
+                _ => {}
             }
         }
-        if best_browser.is_some() {
-            return best_browser;
+        if current.is_some() {
+            return current;
         }
+        return paused_music;
     }
     current
 }
@@ -619,10 +632,10 @@ fn poll_smtc_session(
     if !playing && !paused {
         return None;
     }
-    let app_id = session
-        .SourceAppUserModelId()
-        .map(|s| s.to_string_lossy())
-        .unwrap_or_default();
+    let app_id = session_aumid(&session);
+    if is_browser_or_video_app(&app_id) {
+        return None;
+    }
     let media = session.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
     let raw_title = media.Title().map(|s| s.to_string_lossy()).unwrap_or_default();
     let raw_artist = media
@@ -874,6 +887,7 @@ pub(crate) fn is_browser_or_video_app(aumid: &str) -> bool {
     let low = aumid.to_ascii_lowercase();
     [
         "chrome",
+        "chromium",
         "msedge",
         "firefox",
         "opera",
@@ -883,7 +897,11 @@ pub(crate) fn is_browser_or_video_app(aumid: &str) -> bool {
         "360se",
         "360chrome",
         "qqbrowser",
+        "sogouexplorer",
+        "quark",
         "bilibili",
+        "douyu",
+        "huya",
         "potplayer",
         "vlc",
         "mpv",
@@ -893,6 +911,11 @@ pub(crate) fn is_browser_or_video_app(aumid: &str) -> bool {
         "iina",
         "kodi",
         "plex",
+        "discord",
+        "telegram",
+        "wechat",
+        "weixin",
+        "qq.exe",
     ]
     .iter()
     .any(|needle| low.contains(needle))
@@ -1722,6 +1745,35 @@ mod tests {
         assert!(snap.is_live(t_pause + Duration::from_millis(500)));
         assert!(!snap.is_live(t_pause + Duration::from_millis(PAUSE_GRACE_MS)));
         assert_eq!(snap.position_ms(t_pause + Duration::from_millis(1_000), 0), 3_000);
+    }
+
+    #[test]
+    fn excludes_browsers_video_players_and_chat_apps_from_smtc() {
+        for blocked in [
+            "Chrome",
+            "chrome.exe",
+            "msedge.exe",
+            "firefox.exe",
+            "bilibili.exe",
+            "PotPlayerMini64.exe",
+            "vlc.exe",
+            "Discord.exe",
+            "QQ.exe",
+            "WeChat.exe",
+        ] {
+            assert!(is_browser_or_video_app(blocked), "should ignore {blocked}");
+        }
+        for allowed in [
+            "Spotify.exe",
+            "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App",
+            "lx-music-desktop.exe",
+            "cloudmusic.exe",
+            "QQMusic.exe",
+            "foobar2000.exe",
+            "MusicBee.exe",
+        ] {
+            assert!(!is_browser_or_video_app(allowed), "should allow {allowed}");
+        }
     }
 
     #[test]
