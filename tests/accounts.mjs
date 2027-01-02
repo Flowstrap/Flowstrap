@@ -31,7 +31,7 @@ let browser;
 
 try {
   browser = await chromium.launch({ channel: process.env.FLOWSTRAP_TEST_BROWSER || 'msedge' });
-  const page = await browser.newPage({ viewport: { width: 1280, height: 820 }, reducedMotion: 'reduce' });
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1280, height: 820 }, reducedMotion: 'reduce' });
   page.setDefaultTimeout(10000);
   page.on('pageerror', error => {
     errors.push(error.message);

@@ -11,7 +11,7 @@ const errors = [];
 let browser;
 try {
   browser = await chromium.launch({ channel: process.env.FLOWSTRAP_TEST_BROWSER || 'msedge' });
-  const page = await browser.newPage({ viewport: { width: 1280, height: 820 }, reducedMotion: 'reduce' });
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1280, height: 820 }, reducedMotion: 'reduce' });
   page.setDefaultTimeout(10000);
   page.on('pageerror', error => { errors.push(error.message); console.error(error.message); });
   await page.goto(origin);
@@ -69,7 +69,7 @@ try {
   assert.equal(await page.locator('#hudLyricsTranslation').evaluate(el => el.disabled), false);
   // The launcher checks the persisted channel on startup. Simulate an old
   // check finishing after a switch and a staged package being superseded.
-  const launcher = await browser.newPage({ viewport: { width: 960, height: 680 }, reducedMotion: 'reduce' });
+  const launcher = await browser.newPage({ locale: 'zh-CN', viewport: { width: 960, height: 680 }, reducedMotion: 'reduce' });
   launcher.setDefaultTimeout(10000);
   launcher.on('pageerror', error => { errors.push(error.message); console.error(error.message); });
   await launcher.addInitScript(() => {
