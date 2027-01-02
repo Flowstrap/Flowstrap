@@ -1,5 +1,6 @@
 import {
   computeCacheControl,
+  resolveActionsArtifactFallback,
   validateInitialTargetUrl,
   validateRedirectHopUrl
 } from './lib/allowlist.mjs';
@@ -45,12 +46,15 @@ function extractRawTarget(requestUrl) {
 function buildUpstreamHeaders(request, targetHost) {
   const headers = new Headers();
   headers.set('User-Agent', UPSTREAM_USER_AGENT);
-  const range = request.headers.get('range');
-  if (range) headers.set('Range', range);
-  const ifNoneMatch = request.headers.get('if-none-match');
-  if (ifNoneMatch) headers.set('If-None-Match', ifNoneMatch);
-  const ifModifiedSince = request.headers.get('if-modified-since');
-  if (ifModifiedSince) headers.set('If-Modified-Since', ifModifiedSince);
+  const isNightlyRedirector = targetHost === 'nightly.link';
+  if (!isNightlyRedirector) {
+    const range = request.headers.get('range');
+    if (range) headers.set('Range', range);
+    const ifNoneMatch = request.headers.get('if-none-match');
+    if (ifNoneMatch) headers.set('If-None-Match', ifNoneMatch);
+    const ifModifiedSince = request.headers.get('if-modified-since');
+    if (ifModifiedSince) headers.set('If-Modified-Since', ifModifiedSince);
+  }
   const accept = request.headers.get('accept');
   if (accept) {
     headers.set('Accept', accept);
@@ -66,9 +70,13 @@ function buildUpstreamHeaders(request, targetHost) {
 async function fetchFollowingVerifiedRedirects(initialUrl, request, method) {
   let currentUrl = initialUrl;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const headers = buildUpstreamHeaders(request, currentUrl.hostname.toLowerCase());
+    const targetHost = currentUrl.hostname.toLowerCase();
+    const headers = buildUpstreamHeaders(request, targetHost);
+    // nightly.link returns 404 for HEAD; use GET only on the redirect hop,
+    // then issue the client's original method (HEAD/GET + Range) to Azure Blob.
+    const hopMethod = targetHost === 'nightly.link' ? 'GET' : method;
     const response = await fetch(currentUrl.toString(), {
-      method,
+      method: hopMethod,
       headers,
       redirect: 'manual',
       signal: request.signal
@@ -88,6 +96,9 @@ async function fetchFollowingVerifiedRedirects(initialUrl, request, method) {
       continue;
     }
 
+    if (method === 'HEAD' && hopMethod !== 'HEAD') {
+      await response.body?.cancel().catch(() => {});
+    }
     return response;
   }
 
@@ -119,7 +130,17 @@ async function handleProxy(request, method) {
       );
     }
 
-    const upstream = await fetchFollowingVerifiedRedirects(validated.url, request, method);
+    const artifactFallback = resolveActionsArtifactFallback(validated.url);
+    let upstream;
+    if (artifactFallback && !process.env.GITHUB_TOKEN) {
+      upstream = await fetchFollowingVerifiedRedirects(artifactFallback, request, method);
+    } else {
+      upstream = await fetchFollowingVerifiedRedirects(validated.url, request, method);
+      if (artifactFallback && (upstream.status === 401 || upstream.status === 403)) {
+        await upstream.body?.cancel().catch(() => {});
+        upstream = await fetchFollowingVerifiedRedirects(artifactFallback, request, method);
+      }
+    }
     if (upstream.headers.get('content-type')?.includes('application/json') && upstream.status === 403 && !upstream.headers.has('x-ratelimit-limit')) {
       return upstream;
     }

@@ -1,7 +1,10 @@
 const ALLOWED_INITIAL_RULES = {
   'github.com': [
     /^\/Flowstrap\/Flowstrap\/releases\/download\/[^?#]+$/,
+    /^\/Flowstrap\/Flowstrap\/releases\.atom$/,
+    /^\/Flowstrap\/Flowstrap\/actions\/(?:workflows\/ci\.yml|runs\/\d+)$/,
     /^\/Flowstrap\/Flowstrap-Mobile\/releases\/download\/[^?#]+$/,
+    /^\/Flowstrap\/Flowstrap-Mobile\/releases\.atom$/,
     /^\/Flowstrap\/Flowstrap\/archive\/[^?#]+$/,
     /^\/Flowstrap\/Flowstrap-Mobile\/archive\/[^?#]+$/,
     /^\/Yatmt\/CRD-APK\/releases\/download\/[^?#]+$/
@@ -9,15 +12,21 @@ const ALLOWED_INITIAL_RULES = {
   'raw.githubusercontent.com': [
     /^\/Flowstrap\/Flowstrap\/[^?#]+$/,
     /^\/Flowstrap\/Flowstrap-Mobile\/[^?#]+$/,
-    /^\/klikos-modloader\/marketplace\/[^?#]+$/
+    /^\/klikos-modloader\/marketplace\/[^?#]+$/,
+    /^\/google\/fonts\/[0-9a-f]{40}\/ofl\/[^?#]+\.(?:ttf|otf)$/
   ],
   'api.github.com': [
     /^\/repos\/Flowstrap\/Flowstrap\/releases(?:\/[^?#]*)?$/,
-    /^\/repos\/Flowstrap\/Flowstrap\/actions\/(?:runs|artifacts)(?:\/[^?#]*)?$/,
+    /^\/repos\/Flowstrap\/Flowstrap\/actions\/(?:runs|artifacts|workflows\/[A-Za-z0-9._-]+\.yml\/runs)(?:\/[^?#]*)?$/,
     /^\/repos\/Flowstrap\/Flowstrap-Mobile\/releases(?:\/[^?#]*)?$/,
-    /^\/repos\/Flowstrap\/Flowstrap-Mobile\/actions\/(?:runs|artifacts)(?:\/[^?#]*)?$/,
+    /^\/repos\/Flowstrap\/Flowstrap-Mobile\/actions\/(?:runs|artifacts|workflows\/[A-Za-z0-9._-]+\.yml\/runs)(?:\/[^?#]*)?$/,
     /^\/repos\/Yatmt\/CRD-APK\/releases(?:\/[^?#]*)?$/,
-    /^\/repos\/klikos-modloader\/marketplace\/(?:git\/trees|contents)\/[^?#]+$/
+    /^\/repos\/klikos-modloader\/marketplace\/(?:git\/trees|contents)\/[^?#]+$/,
+    /^\/repositories\/(?:520583586|1320240172)\/git\/(?:trees\/HEAD|blobs\/[0-9a-f]{40})$/
+  ],
+  'nightly.link': [
+    /^\/Flowstrap\/Flowstrap\/actions\/artifacts\/[1-9]\d*\.zip$/,
+    /^\/Flowstrap\/Flowstrap-Mobile\/actions\/artifacts\/[1-9]\d*\.zip$/
   ],
   'clientsettingscdn.roblox.com': [
     /^\/v2\/client-version\/(?:WindowsPlayer|WindowsStudio64)(?:\/channel\/[A-Za-z0-9._-]+)?$/
@@ -32,6 +41,9 @@ const ALLOWED_INITIAL_RULES = {
     /^\/DeployHistory\.txt$/
   ]
 };
+
+const FLOWSTRAP_ARTIFACT_API =
+  /^\/repos\/Flowstrap\/(Flowstrap|Flowstrap-Mobile)\/actions\/artifacts\/([1-9]\d*)\/zip$/;
 
 const ALLOWED_REDIRECT_HOSTS = [
   /^github\.com$/,
@@ -98,25 +110,36 @@ export function validateRedirectHopUrl(rawUrl) {
   return { ok: true, url };
 }
 
+export function resolveActionsArtifactFallback(initialUrl) {
+  if (initialUrl.hostname.toLowerCase() !== 'api.github.com') return null;
+  const match = FLOWSTRAP_ARTIFACT_API.exec(initialUrl.pathname);
+  if (!match) return null;
+  const [, repo, artifactId] = match;
+  return new URL(`https://nightly.link/Flowstrap/${repo}/actions/artifacts/${artifactId}.zip`);
+}
+
 export function computeCacheControl(initialUrl) {
   const host = initialUrl.hostname.toLowerCase();
   const path = initialUrl.pathname;
 
-  if (host === 'github.com' && path.includes('/releases/download/')) {
-    return 'public, max-age=86400, s-maxage=604800, immutable';
+  if (host === 'github.com') {
+    if (path.includes('/releases/download/')) {
+      return 'public, max-age=86400, s-maxage=604800, immutable';
+    }
+    return 'public, max-age=30, s-maxage=60, stale-while-revalidate=120';
   }
   if (host === 'raw.githubusercontent.com' && /\/[0-9a-f]{40}\//i.test(path)) {
     return 'public, max-age=86400, s-maxage=604800, immutable';
   }
+  if (host === 'nightly.link') {
+    return 'public, max-age=3600, s-maxage=86400, immutable';
+  }
   if (host === 'api.github.com') {
+    if (/\/git\/blobs\/[0-9a-f]{40}$/i.test(path)) {
+      return 'public, max-age=86400, s-maxage=604800, immutable';
+    }
     if (path.endsWith('/zip')) {
-      if (host === 'clientsettingscdn.roblox.com' || host === 'clientsettings.roblox.com') {
-    return 'public, max-age=15, s-maxage=30, stale-while-revalidate=60';
-  }
-  if ((host === 'setup.rbxcdn.com' || host === 'setup-rbxcdn.github.io') && path === '/DeployHistory.txt') {
-    return 'public, max-age=60, s-maxage=300, stale-while-revalidate=600';
-  }
-  return 'public, max-age=300, s-maxage=1800';
+      return 'public, max-age=3600, s-maxage=86400, immutable';
     }
     return 'public, max-age=30, s-maxage=60, stale-while-revalidate=120';
   }

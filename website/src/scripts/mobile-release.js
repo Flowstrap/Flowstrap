@@ -3,16 +3,17 @@ const panel = $('#mobile-release-panel');
 const messages = panel && JSON.parse($('#mobile-messages').textContent);
 
 const hasValidHash = sha => /^[a-f0-9]{64}$/i.test(sha);
+const flowstrapCdnUrl = target => `https://dl.flowstrap.app/api/proxy?url=${encodeURIComponent(target)}`;
 const dailyArtifactId = url => /^https:\/\/nightly\.link\/Flowstrap\/Flowstrap-Mobile\/actions\/artifacts\/([1-9]\d*)\.zip$/i.exec(url || '')?.[1] || null;
-const mirrorUrlFor = data => {
+const cdnUrlFor = data => {
   if (!hasValidHash(data.sha256)) return null;
   if (data.archive) {
     const id = dailyArtifactId(data.url);
-    return id ? `https://gh-proxy.org/https://api.github.com/repos/Flowstrap/Flowstrap-Mobile/actions/artifacts/${id}/zip` : null;
+    return id ? flowstrapCdnUrl(data.url) : null;
   }
   if (!/^v?\d[\w.+-]{0,79}$/i.test(data.tag)) return null;
   const ok = new RegExp(`^https://github\\.com/Flowstrap/Flowstrap-Mobile/releases/download/${data.tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/flowstrap-[\\w.+-]+\\.apk$`, 'i').test(data.url);
-  return ok ? `https://gh-proxy.org/${data.url}` : null;
+  return ok ? flowstrapCdnUrl(data.url) : null;
 };
 
 function fillBlock(block, data, kind) {
@@ -24,20 +25,20 @@ function fillBlock(block, data, kind) {
     ? `${(bytes / 1048576).toFixed(2)} MiB  ${new Date(published).toLocaleDateString(document.documentElement.lang, { dateStyle: 'long' })}`
     : messages[`${status}Body`] || '';
 
+  const cdnUrl = ready ? cdnUrlFor(data) : null;
   const assetSelector = kind === 'preview' ? '#mobile-preview-asset' : kind === 'daily' ? '#mobile-daily-asset' : '#mobile-asset';
   const asset = block.querySelector(assetSelector);
   if (asset) {
     asset.hidden = !ready;
-    if (ready) asset.href = data.url;
+    if (ready) asset.href = cdnUrl || data.url;
     else asset.removeAttribute('href');
   }
 
   const proxy = block.querySelector('.proxy-asset');
   const proxyNote = block.querySelector('.proxy-note');
   if (proxy && proxyNote) {
-    const mirrorUrl = ready ? mirrorUrlFor(data) : null;
-    proxy.hidden = proxyNote.hidden = !mirrorUrl;
-    if (mirrorUrl) proxy.href = mirrorUrl;
+    proxy.hidden = proxyNote.hidden = !cdnUrl;
+    if (cdnUrl) proxy.href = data.url;
     else proxy.removeAttribute('href');
   }
 

@@ -12,7 +12,6 @@ use std::{
 use tempfile::NamedTempFile;
 
 pub(super) const GH_PROXY: &str = "https://gh-proxy.org/";
-pub(super) const FLOWSTRAP_CDN: &str = "https://dl.flowstrap.app/api/proxy?url=";
 const PROBE_BYTES: u64 = 256 * 1024;
 const HEAD_START: Duration = Duration::from_secs(3);
 
@@ -52,13 +51,13 @@ fn routes(asset: &InstallerAsset, proxy_first: bool) -> Result<Vec<String>, Stri
     {
         return Err("安装包地址无效".into());
     }
-    let cdn = format!("{FLOWSTRAP_CDN}{}", asset.url);
+    let cdn = super::flowstrap_cdn_url(&asset.url);
     let gh_proxy = format!("{GH_PROXY}{}", asset.url);
     let direct = asset.url.clone();
     Ok(if proxy_first {
         vec![cdn, gh_proxy, direct]
     } else {
-        vec![direct, cdn, gh_proxy]
+        vec![cdn, direct, gh_proxy]
     })
 }
 

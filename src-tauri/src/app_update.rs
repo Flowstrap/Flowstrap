@@ -21,7 +21,40 @@ const RELEASES_API_URL: &str =
 const STABLE_API_URL: &str = "https://api.github.com/repos/Flowstrap/Flowstrap/releases/latest";
 const RELEASE_FEED: &str = "https://github.com/Flowstrap/Flowstrap/releases.atom";
 const ASSET_BASE: &str = "https://github.com/Flowstrap/Flowstrap/releases/download";
+const FLOWSTRAP_CDN_ENDPOINT: &str = "https://dl.flowstrap.app/api/proxy";
 const MAX_INSTALLER_BYTES: u64 = 512 * 1024 * 1024;
+
+pub(crate) fn flowstrap_cdn_url(target: &str) -> String {
+    let mut url =
+        reqwest::Url::parse(FLOWSTRAP_CDN_ENDPOINT).expect("valid Flowstrap CDN endpoint");
+    url.query_pairs_mut().append_pair("url", target);
+    url.into()
+}
+
+fn send_cdn_first(
+    client: &Client,
+    method: reqwest::Method,
+    url: &str,
+    accept: Option<&str>,
+    accept_not_found: bool,
+) -> Result<reqwest::blocking::Response, reqwest::Error> {
+    let send = |target: &str| {
+        let mut req = client.request(method.clone(), target);
+        if let Some(value) = accept {
+            req = req.header("Accept", value);
+        }
+        req.send()
+    };
+    let cdn = flowstrap_cdn_url(url);
+    if let Ok(response) = send(&cdn) {
+        if response.status().is_success()
+            || (accept_not_found && response.status() == reqwest::StatusCode::NOT_FOUND)
+        {
+            return Ok(response);
+        }
+    }
+    send(url)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -274,10 +307,14 @@ fn parse_digest(hash: &str) -> Result<[u8; 32], String> {
 }
 
 fn stable_release(client: &Client) -> Result<Vec<GithubRelease>, String> {
-    let response = client
-        .get(STABLE_API_URL)
-        .send()
-        .map_err(|e| e.without_url().to_string())?;
+    let response = send_cdn_first(
+        client,
+        reqwest::Method::GET,
+        STABLE_API_URL,
+        Some("application/vnd.github+json"),
+        true,
+    )
+    .map_err(|e| e.without_url().to_string())?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(vec![]);
     }
@@ -289,13 +326,16 @@ fn stable_release(client: &Client) -> Result<Vec<GithubRelease>, String> {
 }
 
 fn release_list(client: &Client) -> Result<Vec<GithubRelease>, String> {
-    client
-        .get(RELEASES_API_URL)
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .and_then(|r| r.error_for_status())
-        .and_then(|r| r.json())
-        .map_err(|e| format!("检查 GitHub 版本失败：{}", e.without_url()))
+    send_cdn_first(
+        client,
+        reqwest::Method::GET,
+        RELEASES_API_URL,
+        Some("application/vnd.github+json"),
+        false,
+    )
+    .and_then(|r| r.error_for_status())
+    .and_then(|r| r.json())
+    .map_err(|e| format!("检查 GitHub 版本失败：{}", e.without_url()))
 }
 
 fn feed_tags(feed: &str) -> Vec<GithubRelease> {
@@ -322,9 +362,7 @@ fn feed_tags(feed: &str) -> Vec<GithubRelease> {
 // URLs locally and still require GitHub's own size and checksum, not a mirror's.
 fn feed_fallback(client: &Client, current: &str) -> Result<Vec<GithubRelease>, String> {
     let mut text = String::new();
-    client
-        .get(RELEASE_FEED)
-        .send()
+    send_cdn_first(client, reqwest::Method::GET, RELEASE_FEED, None, false)
         .and_then(|r| r.error_for_status())
         .map_err(|e| e.without_url().to_string())?
         .take(2 * 1024 * 1024 + 1)
@@ -349,9 +387,7 @@ fn feed_fallback(client: &Client, current: &str) -> Result<Vec<GithubRelease>, S
     if is_newer(tag, current) {
         let name = installer_name(tag)?;
         let url = format!("{ASSET_BASE}/{tag}/{name}");
-        let response = client
-            .head(&url)
-            .send()
+        let response = send_cdn_first(client, reqwest::Method::HEAD, &url, None, true)
             .map_err(|e| e.without_url().to_string())?;
         if response.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(vec![release]);
@@ -402,9 +438,7 @@ pub(crate) fn check_channel(current_version: &str, channel: Channel) -> Result<U
     let installer = if let Some(r) = release.filter(|_| update_available) {
         pick_installer_asset(r, |url| {
             let mut text = String::new();
-            client
-                .get(url)
-                .send()
+            send_cdn_first(&client, reqwest::Method::GET, url, None, false)
                 .and_then(|r| r.error_for_status())
                 .map_err(|e| format!("下载校验清单失败：{}", e.without_url()))?
                 .take(65537)

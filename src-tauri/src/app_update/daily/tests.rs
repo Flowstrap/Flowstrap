@@ -128,13 +128,16 @@ fn redirects_only_reach_actions_storage() {
 #[test]
 fn routes_only_use_the_same_public_artifact_id() {
     let direct = format!("{NIGHTLY}17398385930.zip");
+    let cdn = flowstrap_cdn_url(&direct);
     let proxy = "https://gh-proxy.org/https://api.github.com/repos/Flowstrap/Flowstrap/actions/artifacts/17398385930/zip";
-    let pair = routes(&direct, false).unwrap();
-    assert_eq!(pair[0].1, direct);
-    assert_eq!(pair[1].1, proxy);
+    let global = routes(&direct, false).unwrap();
+    assert_eq!(global.len(), 3);
+    assert_eq!(global[0], ("Flowstrap CDN", cdn.clone()));
+    assert_eq!(global[1], ("nightly.link", direct.clone()));
+    assert_eq!(global[2], ("GH Proxy", proxy.to_owned()));
     assert_eq!(
         routes(&direct, true).unwrap(),
-        [pair[1].clone(), pair[0].clone()]
+        vec![global[0].clone(), global[2].clone(), global[1].clone()]
     );
     for url in [
         proxy.to_owned(),

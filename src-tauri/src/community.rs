@@ -461,6 +461,8 @@ fn is_flowstrap_proxy_target(url: &Url) -> bool {
                 || path.starts_with("/repos/Flowstrap/Flowstrap-Mobile/actions/")
                 || path.starts_with("/repos/klikos-modloader/marketplace/git/trees/")
                 || path.starts_with("/repos/klikos-modloader/marketplace/contents/")
+                || path.starts_with("/repositories/520583586/git/")
+                || path.starts_with("/repositories/1320240172/git/")
         }
         _ => false,
     }
@@ -1927,8 +1929,9 @@ mod tests {
             .into_iter()
             .map(|u| u.to_string())
             .collect();
-        assert_eq!(api_routes[0], format!("https://gh-proxy.org/{api}"));
-        assert_eq!(api_routes[1], format!("https://hk.gh-proxy.org/{api}"));
+        assert_eq!(api_routes[0], flowstrap_proxy_url(&api).unwrap().to_string());
+        assert_eq!(api_routes[1], format!("https://gh-proxy.org/{api}"));
+        assert_eq!(api_routes[2], format!("https://hk.gh-proxy.org/{api}"));
         assert_eq!(api_routes.last().unwrap(), api.as_str());
 
         let raw = checked_url(

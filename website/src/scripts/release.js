@@ -2,6 +2,7 @@ const $ = selector => document.querySelector(selector);
 const panel = $('#release-panel');
 const messages = panel && JSON.parse($('#messages').textContent);
 const version = $('.version');
+const flowstrapCdnUrl = target => `https://dl.flowstrap.app/api/proxy?url=${encodeURIComponent(target)}`;
 
 function fillBlock(block, data, preview = false) {
   const {status, tag, published, bytes, sha256} = data;
@@ -10,17 +11,17 @@ function fillBlock(block, data, preview = false) {
   block.querySelector('.release-description').textContent = ready ?
     `${(bytes / 1048576).toFixed(2)} MiB  ${new Date(published).toLocaleDateString(document.documentElement.lang, { dateStyle:'long' })}`
     : messages[status+'Body'] || '';
+  // Default to Flowstrap's own CDN when the official URL and GitHub SHA-256
+  // match, while keeping direct GitHub download as the fallback button.
+  const canCdn = ready && /^[a-f0-9]{64}$/i.test(sha256) && /^v?\d[\w.+-]{0,79}$/i.test(tag) &&
+    data.url === `https://github.com/Flowstrap/Flowstrap/releases/download/${tag}/Flowstrap_${tag.replace(/^v/i,'')}_x64-setup.exe`;
   const asset = block.querySelector(preview ? '#preview-asset' : '#asset');
   asset.hidden = !ready;
-  if (ready) asset.href = data.url;
+  if (ready) asset.href = canCdn ? flowstrapCdnUrl(data.url) : data.url;
   else asset.removeAttribute('href');
-  // No third-party preflight or URL supplied by the mirror. Only enable the
-  // optional link for an official release with an independent GitHub digest.
   const proxy = block.querySelector('.proxy-asset');
-  const canMirror = ready && /^[a-f0-9]{64}$/i.test(sha256) && /^v?\d[\w.+-]{0,79}$/i.test(tag) &&
-    data.url === `https://github.com/Flowstrap/Flowstrap/releases/download/${tag}/Flowstrap_${tag.replace(/^v/i,'')}_x64-setup.exe`;
-  proxy.hidden = block.querySelector('.proxy-note').hidden = !canMirror;
-  if (canMirror) proxy.href = `https://gh-proxy.org/${data.url}`;
+  proxy.hidden = block.querySelector('.proxy-note').hidden = !canCdn;
+  if (canCdn) proxy.href = data.url;
   else proxy.removeAttribute('href');
   const notes = block.querySelector('.release-notes');
   notes.hidden = !tag;

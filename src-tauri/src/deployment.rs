@@ -176,10 +176,11 @@ pub fn list_history(
         }
     }
     for url in [
-        "https://setup-rbxcdn.github.io/DeployHistory.txt",
-        "https://setup.rbxcdn.com/DeployHistory.txt",
+        crate::app_update::flowstrap_cdn_url("https://setup.rbxcdn.com/DeployHistory.txt"),
+        "https://setup-rbxcdn.github.io/DeployHistory.txt".to_string(),
+        "https://setup.rbxcdn.com/DeployHistory.txt".to_string(),
     ] {
-        match fetch_with(&default_http, url) {
+        match fetch_with(&default_http, &url) {
             Ok(items) => return Ok(items),
             Err(e) => last_err = e,
         }
@@ -235,30 +236,30 @@ async fn fetch_version_with_network(
             progress(app, 3, "正在通过转发层检查版本", &net.relay_process_name)?;
             let endpoint = ensure_relay_async(app, &net.relay_process_name).await?;
             let http = client_with_route(Some(&endpoint.proxy_url), false)?;
-            let version = fetch_version(app, &http, target, channel).await?;
+            let version = fetch_version(app, &http, target, channel, false).await?;
             Ok((version, http))
         }
         "direct" => {
             let http = client_with_route(None, true)?;
-            let version = fetch_version(app, &http, target, channel).await?;
+            let version = fetch_version(app, &http, target, channel, true).await?;
             Ok((version, http))
         }
         "system" => {
             let http = client_with_route(None, false)?;
-            let version = fetch_version(app, &http, target, channel).await?;
+            let version = fetch_version(app, &http, target, channel, true).await?;
             Ok((version, http))
         }
         _ => {
             if let Some(endpoint) = warm_launcher_relay(app, &net.relay_process_name) {
                 if let Ok(relay_http) = client_with_route(Some(&endpoint.proxy_url), false) {
-                    if let Ok(version) = fetch_version(app, &relay_http, target, channel).await {
+                    if let Ok(version) = fetch_version(app, &relay_http, target, channel, false).await {
                         return Ok((version, relay_http));
                     }
                     ensure_not_cancelled(app)?;
                 }
             }
             let direct_http = client_with_route(None, false)?;
-            match fetch_version(app, &direct_http, target, channel).await {
+            match fetch_version(app, &direct_http, target, channel, true).await {
                 Ok(version) => Ok((version, direct_http)),
                 Err(first_err) => {
                     ensure_not_cancelled(app)?;
@@ -271,7 +272,7 @@ async fn fetch_version_with_network(
                     match ensure_relay_async(app, &net.relay_process_name).await {
                         Ok(endpoint) => {
                             let relay_http = client_with_route(Some(&endpoint.proxy_url), false)?;
-                            match fetch_version(app, &relay_http, target, channel).await {
+                            match fetch_version(app, &relay_http, target, channel, false).await {
                                 Ok(version) => Ok((version, relay_http)),
                                 Err(relay_err) => {
                                     ensure_not_cancelled(app)?;
@@ -360,24 +361,60 @@ where F:Future<Output=Result<T,reqwest::Error>> {
     }
 }
 
-async fn fetch_version(app:&AppHandle,http:&reqwest::Client,target:Target,channel:&str)->Result<Version,String> {
-    let suffix = if channel == "LIVE" { String::new() } else { format!("/channel/{channel}") };
+async fn fetch_version(
+    app: &AppHandle,
+    http: &reqwest::Client,
+    target: Target,
+    channel: &str,
+    use_cdn: bool,
+) -> Result<Version, String> {
+    let suffix = if channel == "LIVE" {
+        String::new()
+    } else {
+        format!("/channel/{channel}")
+    };
+    let primary_direct = format!(
+        "https://clientsettingscdn.roblox.com/v2/client-version/{}{suffix}",
+        target.api()
+    );
+    let backup_direct = format!(
+        "https://clientsettings.roblox.com/v2/client-version/{}{suffix}",
+        target.api()
+    );
+    let mut urls = Vec::with_capacity(3);
+    if use_cdn {
+        urls.push(crate::app_update::flowstrap_cdn_url(&primary_direct));
+    }
+    urls.push(primary_direct);
+    urls.push(backup_direct);
     let mut error = String::new();
-    for host in ["clientsettingscdn.roblox.com", "clientsettings.roblox.com"] {
+    for url in urls {
         ensure_not_cancelled(app)?;
-        let url = format!("https://{host}/v2/client-version/{}{suffix}",target.api());
-        let response=match cancellable(app,http.get(url).timeout(Duration::from_secs(9)).send()).await {
-            Ok(r)=>r,
-            Err(e)=>{ensure_not_cancelled(app)?;error=e;continue;}
+        let response = match cancellable(app, http.get(url).timeout(Duration::from_secs(9)).send()).await {
+            Ok(r) => r,
+            Err(e) => {
+                ensure_not_cancelled(app)?;
+                error = e;
+                continue;
+            }
         };
-        let response=match response.error_for_status(){Ok(r)=>r,Err(e)=>{error=e.without_url().to_string();continue;}};
-        match cancellable(app,response.json::<Version>()).await {
+        let response = match response.error_for_status() {
+            Ok(r) => r,
+            Err(e) => {
+                error = e.without_url().to_string();
+                continue;
+            }
+        };
+        match cancellable(app, response.json::<Version>()).await {
             Ok(v) if v.valid() => return Ok(v),
             Ok(_) => error = "版本标识无效".into(),
-            Err(e) => {ensure_not_cancelled(app)?;error=e;}
+            Err(e) => {
+                ensure_not_cancelled(app)?;
+                error = e;
+            }
         }
     }
-    Err(format!("无法获取 {} 的 {channel} 版本：{error}",target.api()))
+    Err(format!("无法获取 {} 的 {channel} 版本：{error}", target.api()))
 }
 
 fn local(root: &Path, target: Target) -> Option<Version> {

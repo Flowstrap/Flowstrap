@@ -56,9 +56,7 @@ fn trusted_run(run: &Value) -> Option<Run> {
 
 fn get(client: &Client, url: &str) -> Result<String, String> {
     let mut body = String::new();
-    client
-        .get(url)
-        .send()
+    send_cdn_first(client, reqwest::Method::GET, url, None, false)
         .and_then(|r| r.error_for_status())
         .map_err(|e| format!("获取 GitHub 构建失败：{}", e.without_url()))?
         .take(4 * 1024 * 1024 + 1)
@@ -267,7 +265,7 @@ fn storage(url: &reqwest::Url) -> bool {
 
 type Route = (&'static str, String);
 
-fn routes(url: &str, proxy_first: bool) -> Result<[Route; 2], String> {
+fn routes(url: &str, proxy_first: bool) -> Result<Vec<Route>, String> {
     // Reconstruct the public archive endpoint from the numeric ID, never
     // forward a signed redirect, arbitrary API URL or credentials to a proxy.
     let id = url
@@ -276,12 +274,17 @@ fn routes(url: &str, proxy_first: bool) -> Result<[Route; 2], String> {
         .and_then(|s| s.parse::<u64>().ok())
         .filter(|&id| id > 0 && url == format!("{NIGHTLY}{id}.zip"))
         .ok_or(INVALID)?;
-    let proxy = format!("{GH_PROXY}https://api.github.com/repos/{REPO}/actions/artifacts/{id}/zip");
-    let mut routes = [("nightly.link", url.to_owned()), ("GH Proxy", proxy)];
-    if proxy_first {
-        routes.swap(0, 1);
-    }
-    Ok(routes)
+    let cdn = ("Flowstrap CDN", flowstrap_cdn_url(url));
+    let proxy = (
+        "GH Proxy",
+        format!("{GH_PROXY}https://api.github.com/repos/{REPO}/actions/artifacts/{id}/zip"),
+    );
+    let direct = ("nightly.link", url.to_owned());
+    Ok(if proxy_first {
+        vec![cdn, proxy, direct]
+    } else {
+        vec![cdn, direct, proxy]
+    })
 }
 
 pub(super) fn download(
@@ -425,10 +428,13 @@ async fn open_stream(
 
 async fn choose_route(
     client: &reqwest::Client,
-    urls: &[Route; 2],
+    urls: &[Route],
     asset: &InstallerAsset,
     grace: Duration,
 ) -> (usize, Result<DailyStream, Failure>) {
+    if urls.len() < 2 {
+        return (0, open_stream(client, &urls[0].1, asset, true).await);
+    }
     let first = open_stream(client, &urls[0].1, asset, true);
     tokio::pin!(first);
     if let Ok(result) = tokio::time::timeout(grace, &mut first).await {
@@ -540,7 +546,7 @@ async fn receive_stream(
 
 async fn fetch(
     client: &reqwest::Client,
-    urls: &[Route; 2],
+    urls: &[Route],
     asset: &InstallerAsset,
     dir: &Path,
     grace: Duration,
@@ -564,36 +570,39 @@ async fn fetch(
             _ = tokio::time::sleep(Duration::from_millis(150)) => progress(percent.get())?,
         }
     };
-    let first_error = match first_result {
+    let mut errors = Vec::new();
+    match first_result {
         Ok(file) => return Ok(file),
         Err(Failure::Disk(e)) => return Err(crate::io_error(e)),
-        Err(Failure::Source(e)) => format!("{}：{e}", urls[winner].0),
-    };
-
-    // Fallback to the other route. If the first route failed after starting,
-    // use compatibility single-stream mode on the backup.
-    let backup = 1 - winner;
-    percent.set(0);
-    progress(0)?;
-    let second_attempt = async {
-        let stream = open_stream(client, &urls[backup].1, asset, !started).await?;
-        receive_stream(client, stream, asset, dir, &percent).await
-    };
-    tokio::pin!(second_attempt);
-    let second_result = loop {
-        tokio::select! {
-            result = &mut second_attempt => break result,
-            _ = tokio::time::sleep(Duration::from_millis(150)) => progress(percent.get())?,
-        }
-    };
-    match second_result {
-        Ok(file) => Ok(file),
-        Err(Failure::Disk(e)) => Err(crate::io_error(e)),
-        Err(Failure::Source(e)) => Err(format!(
-            "Daily 下载失败（{first_error}；{}：{e}）",
-            urls[backup].0
-        )),
+        Err(Failure::Source(e)) => errors.push(format!("{}：{e}", urls[winner].0)),
     }
+
+    // Fallback to remaining routes in order. If the first route failed after
+    // starting, use compatibility single-stream mode on the backup.
+    for (idx, route) in urls.iter().enumerate() {
+        if idx == winner {
+            continue;
+        }
+        percent.set(0);
+        progress(0)?;
+        let fallback_attempt = async {
+            let stream = open_stream(client, &route.1, asset, !started).await?;
+            receive_stream(client, stream, asset, dir, &percent).await
+        };
+        tokio::pin!(fallback_attempt);
+        let fallback_result = loop {
+            tokio::select! {
+                result = &mut fallback_attempt => break result,
+                _ = tokio::time::sleep(Duration::from_millis(150)) => progress(percent.get())?,
+            }
+        };
+        match fallback_result {
+            Ok(file) => return Ok(file),
+            Err(Failure::Disk(e)) => return Err(crate::io_error(e)),
+            Err(Failure::Source(e)) => errors.push(format!("{}：{e}", route.0)),
+        }
+    }
+    Err(format!("Daily 下载失败（{}）", errors.join("；")))
 }
 
 fn verify_archive(mut file: File, asset: &InstallerAsset) -> Result<VerifiedArchive, Failure> {
