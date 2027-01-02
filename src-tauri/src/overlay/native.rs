@@ -30,6 +30,7 @@ pub(super) const CLOSE: u32 = UPDATE + 1;
 pub(super) const QUIT: u32 = UPDATE + 2;
 pub(super) const LAYOUT: u32 = UPDATE + 14;
 pub(super) const TICK: u32 = UPDATE + 15;
+pub(super) const HUD_TICK: u32 = UPDATE + 21;
 const FOREGROUND: u32 = UPDATE + 3;
 const GAME_WINDOW: u32 = UPDATE + 4;
 const MENU: i32 = 1;
@@ -561,6 +562,13 @@ pub(super) fn start(app: AppHandle) {
                     drawer.handle(&app, &msg);
                     continue;
                 }
+                HUD_TICK => {
+                    // VSync-paced HUD morph / lyric line-slide tick.
+                    if hud.vsync_matches(msg.wParam) {
+                        hud.update_anim(&app, target.filter(|_| !drawer.active()));
+                    }
+                    continue;
+                }
                 WM_TIMER if drawer.timer(msg.wParam) => {
                     // A short-lived animation clock is not a foreground poll.
                     drawer.handle(&app, &msg);
@@ -742,9 +750,10 @@ pub(super) fn start(app: AppHandle) {
                 keys.reply,
                 &msg,
             );
-            state.lyrics.set_active(
+            state.lyrics.set_state(
                 &app,
-                prefs.enabled && prefs.hud && prefs.hud_lyrics && target.is_some(),
+                prefs.enabled && prefs.hud && prefs.hud_lyrics,
+                target.is_some(),
             );
             hud.update(
                 &app,

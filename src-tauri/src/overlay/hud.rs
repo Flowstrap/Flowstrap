@@ -18,13 +18,18 @@ use super::{
 use chrono::Local;
 use std::{
     ptr::{null, null_mut},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::{Duration, Instant},
 };
-use surface::{Palette, Surface};
+use surface::{Palette, Renderer};
 use windows_sys::{
     core::w,
     Win32::{
         Foundation::*,
+        Graphics::Dwm::DwmFlush,
         System::LibraryLoader::GetModuleHandleW,
         UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
     },
@@ -383,6 +388,11 @@ pub(super) struct Hud {
     anim_tick: usize,
     lyric_wake: usize,
     lyric_wake_due: Option<Instant>,
+    vsync: Option<Arc<AtomicBool>>,
+    vsync_gen: usize,
+    vsync_pending: Arc<AtomicBool>,
+    capture_share: Option<bool>,
+    renderer: Option<Renderer>,
     last: Option<Pill>,
     frames: frames::Frames,
     motion: LyricMotion,
@@ -396,9 +406,54 @@ impl Hud {
     pub fn timer(&self, id: usize) -> bool {
         id != 0 && (id == self.tick || id == self.anim_tick || id == self.lyric_wake)
     }
+    pub fn vsync_matches(&self, gen: usize) -> bool {
+        self.vsync.is_some() && gen == self.vsync_gen
+    }
+    fn stop_vsync(&mut self) {
+        if let Some(active) = self.vsync.take() {
+            active.store(false, Ordering::Release);
+        }
+        self.vsync_pending.store(false, Ordering::Release);
+    }
+    fn start_vsync(&mut self, app: &AppHandle) -> bool {
+        if self.vsync.is_some() {
+            return true;
+        }
+        let thread = app.state::<Overlay>().thread.load(Ordering::Acquire);
+        if thread == 0 {
+            return false;
+        }
+        self.vsync_gen = self.vsync_gen.wrapping_add(1);
+        let gen = self.vsync_gen;
+        let active = Arc::new(AtomicBool::new(true));
+        let pending = Arc::clone(&self.vsync_pending);
+        pending.store(false, Ordering::Release);
+        self.vsync = Some(Arc::clone(&active));
+        std::thread::spawn(move || unsafe {
+            while active.load(Ordering::Acquire) {
+                let start = Instant::now();
+                let hr = DwmFlush();
+                if hr < 0 || start.elapsed() < Duration::from_millis(1) {
+                    std::thread::sleep(Duration::from_millis(4));
+                }
+                if !active.load(Ordering::Acquire) {
+                    break;
+                }
+                if pending.swap(true, Ordering::AcqRel) {
+                    continue;
+                }
+                if PostThreadMessageW(thread, native::HUD_TICK, gen, 0) == 0 {
+                    pending.store(false, Ordering::Release);
+                    break;
+                }
+            }
+        });
+        true
+    }
     fn dismiss(&mut self) {
         self.schedule(false);
-        self.schedule_anim(false);
+        self.schedule_anim_timer(false);
+        self.stop_vsync();
         self.clear_lyric_wake();
         self.motion.reset();
         self.hide();
@@ -414,7 +469,7 @@ impl Hud {
             }
         }
     }
-    fn schedule_anim(&mut self, active: bool) {
+    fn schedule_anim_timer(&mut self, active: bool) {
         unsafe {
             if active && self.anim_tick == 0 {
                 self.anim_tick = SetTimer(null_mut(), 0, ANIM_FRAME_MS, None);
@@ -422,6 +477,18 @@ impl Hud {
                 KillTimer(null_mut(), self.anim_tick);
                 self.anim_tick = 0;
             }
+        }
+    }
+    fn schedule_anim(&mut self, app: &AppHandle, active: bool) {
+        if active {
+            if self.start_vsync(app) {
+                self.schedule_anim_timer(false);
+            } else {
+                self.schedule_anim_timer(true);
+            }
+        } else {
+            self.stop_vsync();
+            self.schedule_anim_timer(false);
         }
     }
     fn clear_lyric_wake(&mut self) {
@@ -461,6 +528,10 @@ impl Hud {
     fn hide(&mut self) {
         unsafe {
             self.last = None;
+            self.capture_share = None;
+            if let Some(r) = self.renderer.as_mut() {
+                r.release_canvas();
+            }
             if !self.hwnd.is_null() {
                 DestroyWindow(std::mem::replace(&mut self.hwnd, null_mut()));
             }
@@ -496,16 +567,24 @@ impl Hud {
             if self.hwnd.is_null() {
                 return false;
             }
+            self.capture_share = None;
             true
         }
     }
     pub fn update(&mut self, app: &AppHandle, player: Option<Player>) {
-        self.paint(app, player);
+        self.paint(app, player, false);
         if self.last.is_none() {
             lock(&app.state::<Overlay>().capture.pill).take();
         }
     }
-    fn paint(&mut self, app: &AppHandle, player: Option<Player>) {
+    pub fn update_anim(&mut self, app: &AppHandle, player: Option<Player>) {
+        self.vsync_pending.store(false, Ordering::Release);
+        self.paint(app, player, true);
+        if self.last.is_none() {
+            lock(&app.state::<Overlay>().capture.pill).take();
+        }
+    }
+    fn paint(&mut self, app: &AppHandle, player: Option<Player>, fast_anim: bool) {
         let in_game = |p: &Player| {
             let fg = unsafe { GetForegroundWindow() };
             p.window() == fg || native::chat::is_reply(app, *p, fg)
@@ -519,7 +598,12 @@ impl Hud {
         let state = app.state::<Overlay>();
         let status = state.capture.status_for(Some(p));
         let settings = lock(&state.settings).clone();
-        if !settings.prefs.enabled || !p.valid() {
+        let still_valid = if fast_anim {
+            unsafe { IsWindow(p.window()) != 0 }
+        } else {
+            p.valid()
+        };
+        if !settings.prefs.enabled || !still_valid {
             return self.dismiss();
         }
         let colors = Palette::from_theme(&settings.theme);
@@ -578,7 +662,7 @@ impl Hud {
                     matches!(icon, Icon::Clock | Icon::Record | Icon::Saved | Icon::Play)
                 }),
         );
-        self.schedule_anim(motion.animating);
+        self.schedule_anim(app, motion.animating);
         if !motion.animating {
             self.schedule_lyric_wake(now, motion.next_wake);
         } else {
@@ -606,12 +690,13 @@ impl Hud {
         if self.hwnd.is_null() && !self.create() {
             return;
         }
-        if !native::public_capture(
-            self.hwnd,
-            settings.prefs.third_party_overlay && !status.monitor,
-        ) && self.last.is_none()
-        {
-            crate::toast(app, "无法设置状态胶囊的录制权限");
+        let want_share = settings.prefs.third_party_overlay && !status.monitor;
+        if self.capture_share != Some(want_share) {
+            if native::public_capture(self.hwnd, want_share) {
+                self.capture_share = Some(want_share);
+            } else if self.last.is_none() {
+                crate::toast(app, "无法设置状态胶囊的录制权限");
+            }
         }
         let showcase = settings.prefs.showcase && status.showcase;
         if self.last.as_ref() == Some(&pill) {
@@ -624,12 +709,35 @@ impl Hud {
                 return;
             }
         }
-        let Some(bitmap) = Surface::paint(&pill) else {
+        if self.renderer.is_none() {
+            self.renderer = Renderer::new();
+        }
+        let painted = self
+            .renderer
+            .as_mut()
+            .is_some_and(|renderer| renderer.paint(&pill));
+        let painted = if painted {
+            true
+        } else {
+            // Recreate D2D target once if display mode / device state reset.
+            self.renderer = Renderer::new();
+            self.renderer
+                .as_mut()
+                .is_some_and(|renderer| renderer.paint(&pill))
+        };
+        if !painted {
+            return self.dismiss();
+        }
+        let still_present_valid = if fast_anim {
+            unsafe { IsWindow(p.window()) != 0 }
+        } else {
+            p.valid()
+        };
+        let Some(renderer) = self.renderer.as_ref() else {
             return self.dismiss();
         };
-        // Shaping a cold font can take long enough for an Alt+Tab or a
-        // player switch. Check again immediately before putting pixels up.
-        if !in_game(&p) || !p.valid() || !bitmap.present(self.hwnd, &pill) {
+        // Check foreground again immediately before presenting pixels.
+        if !in_game(&p) || !still_present_valid || !renderer.present(self.hwnd, &pill) {
             return self.dismiss();
         }
         unsafe {
@@ -637,7 +745,7 @@ impl Hud {
                 ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             }
         }
-        *lock(&state.capture.pill) = showcase.then(|| bitmap.snapshot(p, self.hwnd));
+        *lock(&state.capture.pill) = showcase.then(|| renderer.snapshot(p, self.hwnd));
         self.last = Some(pill);
     }
 }

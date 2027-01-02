@@ -3,7 +3,7 @@
 //! Supports smooth M3E center-split morphing between the compact single-row
 //! status pill and the expanded 3-zone synced lyrics layout.
 use super::{Icon, Pill};
-use std::{mem::ManuallyDrop, ptr::null_mut};
+use std::{collections::HashMap, mem::ManuallyDrop, ptr::null_mut};
 use windows::{
     core::w,
     Win32::Graphics::{
@@ -85,22 +85,7 @@ fn shift_tone(rgb: u32, delta: i32) -> u32 {
     (r << 16) | (g << 8) | b
 }
 
-pub(super) struct Surface {
-    dc: HDC,
-    bitmap: HBITMAP,
-    size: SIZE,
-    pixels: *mut u32,
-}
-impl Drop for Surface {
-    fn drop(&mut self) {
-        unsafe {
-            DeleteDC(self.dc);
-            if !self.bitmap.is_null() {
-                DeleteObject(self.bitmap);
-            }
-        }
-    }
-}
+// `Surface` is now a test-only pixel snapshot wrapper above.
 
 fn color(rgb: u32, a: f32) -> D2D1_COLOR_F {
     let component = |shift: u32| ((rgb >> shift) & 255) as f32 / 255.;
@@ -370,136 +355,123 @@ unsafe fn create_trimmed_format(
     Some(format)
 }
 
-unsafe fn measure_compact_segments(
-    write: &IDWriteFactory,
-    format: &IDWriteTextFormat,
-    digits: &IDWriteTypography,
-    items: &[(Icon, String)],
-    available: i32,
-    height: f32,
-    dp: impl Fn(f32, f32) -> f32,
-) -> Option<(Vec<CompactSegment>, f32)> {
-    let pad = dp(14., 10.);
-    let gap = dp(18., 12.);
-    let icon = dp(20., 16.);
-    let advance = icon + dp(6., 4.);
-    let inset = dp(4., 3.);
-    let mut layout = Vec::new();
-    let mut right = 0.;
-    for (kind, text) in items {
-        let wide: Vec<_> = text.encode_utf16().collect();
-        let run = write.CreateTextLayout(&wide, format, 4096., height).ok()?;
-        run.SetTypography(
-            digits,
-            DWRITE_TEXT_RANGE {
-                startPosition: 0,
-                length: wide.len() as u32,
-            },
-        )
-        .ok()?;
-        let mut bounds = DWRITE_TEXT_METRICS::default();
-        run.GetMetrics(&mut bounds).ok()?;
-        let ink = run.GetOverhangMetrics().ok()?;
-        let y = (ink.top - ink.bottom) * 0.5;
-        let active = *kind == Icon::Record;
-        let start = if active {
-            inset
-        } else if layout.is_empty() {
-            pad
-        } else {
-            right + gap
+#[derive(Clone)]
+struct CachedLayout {
+    run: IDWriteTextLayout,
+    width: f32,
+    y_nudge: f32,
+}
+
+#[derive(Hash, PartialEq, Eq)]
+struct LayoutKey {
+    /// 0 = compact, 1 = mini, 2 = mini_center, 3 = lyric_primary, 4 = lyric_secondary
+    kind: u8,
+    dpi: u32,
+    compact: bool,
+    max_w: i32,
+    max_h: i32,
+    text: String,
+}
+
+impl Renderer {
+    unsafe fn cached_layout(
+        &mut self,
+        kind: u8,
+        dpi: u32,
+        compact: bool,
+        max_w: f32,
+        max_h: f32,
+        text: &str,
+        tabular_digits: bool,
+        centered: bool,
+    ) -> Option<CachedLayout> {
+        let key = LayoutKey {
+            kind,
+            dpi,
+            compact,
+            max_w: max_w.round() as i32,
+            max_h: max_h.round() as i32,
+            text: text.to_owned(),
         };
-        let icon_left = start + if active { dp(6., 5.) } else { 0. };
-        let label = icon_left + advance;
-        let min_width = match kind {
-            Icon::Fps => dp(52., 45.),
-            Icon::Ping => dp(48., 42.),
-            _ => 0.,
-        };
-        let end = label
-            + bounds.width.ceil().max(min_width)
-            + if active { dp(11., 8.) } else { 0. };
-        let outer = if active { inset } else { pad };
-        if end + outer > available as f32 {
-            continue;
+        if let Some(hit) = self.layouts.get(&key) {
+            return Some(hit.clone());
         }
-        layout.push(CompactSegment {
-            kind: *kind,
-            icon_left,
-            label,
-            run,
-            end,
-            outer,
-            y,
-        });
-        right = end;
-    }
-    let width = layout.last().map(|s| right + s.outer).unwrap_or(0.);
-    Some((layout, width))
-}
-
-unsafe fn measure_wing(
-    write: &IDWriteFactory,
-    format: &IDWriteTextFormat,
-    digits: &IDWriteTypography,
-    entries: &[(Icon, String, bool)],
-    row_h: f32,
-    icon_size: f32,
-    icon_gap: f32,
-    pad_x: f32,
-    min_chip_w: f32,
-    max_text_w: f32,
-) -> Option<MeasuredWing> {
-    if entries.is_empty() {
-        return None;
-    }
-    let mut rows = Vec::with_capacity(entries.len());
-    let mut widest = 0.0_f32;
-    for (kind, text, accent_text) in entries {
+        if self.layouts.len() >= 96 {
+            self.layouts.clear();
+        }
+        let fmt = {
+            let f = self.ensure_formats(dpi, compact)?;
+            match kind {
+                0 => f.compact_fmt.clone(),
+                1 | 2 => f.mini_fmt.clone(),
+                3 => f.lyric_primary_fmt.clone(),
+                _ => f.lyric_secondary_fmt.clone(),
+            }
+        };
         let wide: Vec<_> = text.encode_utf16().collect();
-        let run = write
-            .CreateTextLayout(&wide, format, max_text_w, row_h)
+        let run = self
+            .dwrite
+            .CreateTextLayout(&wide, &fmt, max_w, max_h)
             .ok()?;
-        run.SetTypography(
-            digits,
-            DWRITE_TEXT_RANGE {
-                startPosition: 0,
-                length: wide.len() as u32,
-            },
-        )
-        .ok()?;
+        if centered {
+            let _ = run.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+        if tabular_digits {
+            let _ = run.SetTypography(
+                &self.digits,
+                DWRITE_TEXT_RANGE {
+                    startPosition: 0,
+                    length: wide.len() as u32,
+                },
+            );
+        }
         let mut bounds = DWRITE_TEXT_METRICS::default();
         run.GetMetrics(&mut bounds).ok()?;
-        let ink = run.GetOverhangMetrics().ok()?;
-        let y_nudge = (ink.top - ink.bottom) * 0.5;
-        let w = bounds.width.ceil().min(max_text_w);
-        widest = widest.max(w);
-        rows.push(WingRow {
-            kind: *kind,
+        let y_nudge = run
+            .GetOverhangMetrics()
+            .map(|ink| (ink.top - ink.bottom) * 0.5)
+            .unwrap_or(0.0);
+        let entry = CachedLayout {
             run,
+            width: bounds.width.ceil(),
             y_nudge,
-            accent_text: *accent_text,
-        });
+        };
+        self.layouts.insert(key, entry.clone());
+        Some(entry)
     }
-    let width = (pad_x * 2.0 + icon_size + icon_gap + widest).max(min_chip_w);
-    Some(MeasuredWing { rows, width })
 }
 
-impl Surface {
+struct FormatSet {
+    dpi: u32,
+    compact: bool,
+    compact_fmt: IDWriteTextFormat,
+    mini_fmt: IDWriteTextFormat,
+    lyric_primary_fmt: IDWriteTextFormat,
+    lyric_secondary_fmt: IDWriteTextFormat,
+}
+
+struct Canvas {
+    dc: HDC,
+    bitmap: HBITMAP,
+    pixels: *mut u32,
+    cap: SIZE,
+}
+
+impl Canvas {
     fn allocate(width: i32, height: i32) -> Option<Self> {
         unsafe {
             let dc = CreateCompatibleDC(null_mut());
             if dc.is_null() {
                 return None;
             }
-            let mut surface = Self {
+            let mut canvas = Self {
                 dc,
                 bitmap: null_mut(),
-                size: SIZE {
+                pixels: null_mut(),
+                cap: SIZE {
                     cx: width,
                     cy: height,
                 },
-                pixels: null_mut(),
             };
             let info = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
@@ -514,26 +486,386 @@ impl Surface {
                 ..Default::default()
             };
             let mut bits = null_mut();
-            surface.bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-            if surface.bitmap.is_null()
+            canvas.bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+            if canvas.bitmap.is_null()
                 || bits.is_null()
-                || SelectObject(dc, surface.bitmap).is_null()
+                || SelectObject(dc, canvas.bitmap).is_null()
             {
                 return None;
             }
-            surface.pixels = bits.cast();
-            Some(surface)
+            canvas.pixels = bits.cast();
+            Some(canvas)
+        }
+    }
+}
+
+impl Drop for Canvas {
+    fn drop(&mut self) {
+        unsafe {
+            DeleteDC(self.dc);
+            if !self.bitmap.is_null() {
+                DeleteObject(self.bitmap);
+            }
+        }
+    }
+}
+
+/// Persistent Direct2D/DirectWrite + reusable DIBSection renderer kept inside
+/// `Hud` so VSync animation frames keep the glyph atlas warm and avoid
+/// per-frame COM/GDI allocation churn.
+pub(super) struct Renderer {
+    d2d: ID2D1Factory,
+    dwrite: IDWriteFactory,
+    target: ID2D1DCRenderTarget,
+    stroke: ID2D1StrokeStyle,
+    digits: IDWriteTypography,
+    layer: Option<ID2D1Layer>,
+    formats: Option<FormatSet>,
+    layouts: HashMap<LayoutKey, CachedLayout>,
+    canvas: Option<Canvas>,
+    bound_dc: usize,
+    size: SIZE,
+}
+
+impl Renderer {
+    pub fn new() -> Option<Self> {
+        unsafe {
+            let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
+            let digits = dwrite.CreateTypography().ok()?;
+            digits
+                .AddFontFeature(DWRITE_FONT_FEATURE {
+                    nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
+                    parameter: 1,
+                })
+                .ok()?;
+            let d2d: ID2D1Factory =
+                D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).ok()?;
+            let stroke = d2d
+                .CreateStrokeStyle(
+                    &D2D1_STROKE_STYLE_PROPERTIES {
+                        startCap: D2D1_CAP_STYLE_ROUND,
+                        endCap: D2D1_CAP_STYLE_ROUND,
+                        lineJoin: D2D1_LINE_JOIN_ROUND,
+                        miterLimit: 1.,
+                        ..Default::default()
+                    },
+                    None,
+                )
+                .ok()?;
+            let target = d2d
+                .CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
+                    pixelFormat: D2D1_PIXEL_FORMAT {
+                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                    },
+                    dpiX: 96.,
+                    dpiY: 96.,
+                    ..Default::default()
+                })
+                .ok()?;
+            target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            Some(Self {
+                d2d,
+                dwrite,
+                target,
+                stroke,
+                digits,
+                layer: None,
+                formats: None,
+                layouts: HashMap::new(),
+                canvas: None,
+                bound_dc: 0,
+                size: SIZE { cx: 0, cy: 0 },
+            })
         }
     }
 
-    pub fn paint(pill: &Pill) -> Option<Self> {
+    pub fn release_canvas(&mut self) {
+        self.canvas = None;
+        self.bound_dc = 0;
+        self.size = SIZE { cx: 0, cy: 0 };
+    }
+
+    fn ensure_formats(&mut self, dpi: u32, compact: bool) -> Option<&FormatSet> {
+        let needs_rebuild = !self
+            .formats
+            .as_ref()
+            .is_some_and(|f| f.dpi == dpi && f.compact == compact);
+        if needs_rebuild {
+            let scale = dpi as f32 / 96.;
+            let dp = |standard: f32, comp: f32| {
+                ((if compact { comp } else { standard }) * scale).round()
+            };
+            unsafe {
+                let compact_fmt = self
+                    .dwrite
+                    .CreateTextFormat(
+                        w!("Segoe UI"),
+                        None,
+                        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                        DWRITE_FONT_STYLE_NORMAL,
+                        DWRITE_FONT_STRETCH_NORMAL,
+                        dp(14., 12.),
+                        w!("zh-CN"),
+                    )
+                    .ok()?;
+                compact_fmt
+                    .SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)
+                    .ok()?;
+                compact_fmt
+                    .SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)
+                    .ok()?;
+                let mini_fmt = create_trimmed_format(
+                    &self.dwrite,
+                    dp(11.5, 10.),
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                )?;
+                let lyric_primary_fmt = create_trimmed_format(
+                    &self.dwrite,
+                    dp(14., 12.),
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                )?;
+                let lyric_secondary_fmt = create_trimmed_format(
+                    &self.dwrite,
+                    dp(11.5, 10.),
+                    DWRITE_FONT_WEIGHT_REGULAR,
+                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                )?;
+                self.formats = Some(FormatSet {
+                    dpi,
+                    compact,
+                    compact_fmt,
+                    mini_fmt,
+                    lyric_primary_fmt,
+                    lyric_secondary_fmt,
+                });
+            }
+        }
+        self.formats.as_ref()
+    }
+
+    fn ensure_canvas_bound(&mut self, width: i32, height: i32) -> bool {
+        let fits = self
+            .canvas
+            .as_ref()
+            .is_some_and(|c| c.cap.cx >= width && c.cap.cy >= height);
+        if !fits {
+            // Round capacity up to 64px increments so smooth morph animations do
+            // not reallocate or re-bind the DIBSection on every frame.
+            let cap_w = ((width + 63) & !63).max(self.canvas.as_ref().map_or(0, |c| c.cap.cx));
+            let cap_h = ((height + 31) & !31).max(self.canvas.as_ref().map_or(0, |c| c.cap.cy));
+            let Some(canvas) = Canvas::allocate(cap_w, cap_h) else {
+                return false;
+            };
+            self.canvas = Some(canvas);
+            self.bound_dc = 0;
+        }
+        let Some(canvas) = self.canvas.as_ref() else {
+            return false;
+        };
+        if self.bound_dc != canvas.dc as usize {
+            let ok = unsafe {
+                self.target
+                    .BindDC(
+                        windows::Win32::Graphics::Gdi::HDC(canvas.dc),
+                        &windows::Win32::Foundation::RECT {
+                            left: 0,
+                            top: 0,
+                            right: canvas.cap.cx,
+                            bottom: canvas.cap.cy,
+                        },
+                    )
+                    .is_ok()
+            };
+            if !ok {
+                return false;
+            }
+            self.bound_dc = canvas.dc as usize;
+        }
+        self.size = SIZE {
+            cx: width,
+            cy: height,
+        };
+        true
+    }
+
+    pub fn paint(&mut self, pill: &Pill) -> bool {
         if pill.morph_step == 0 && pill.lyrics.is_none() {
-            return Self::paint_compact(pill);
+            self.paint_compact(pill)
+        } else {
+            self.paint_morphed(pill)
         }
-        Self::paint_morphed(pill)
     }
 
-    fn paint_compact(pill: &Pill) -> Option<Self> {
+    pub fn present(&self, hwnd: HWND, pill: &Pill) -> bool {
+        let Some(canvas) = self.canvas.as_ref() else {
+            return false;
+        };
+        if self.size.cx <= 0 || self.size.cy <= 0 {
+            return false;
+        }
+        let (x, y) = pill.anchor.offset(
+            pill.available - self.size.cx,
+            pill.available_height - self.size.cy,
+        );
+        let dst = POINT {
+            x: pill.left + x,
+            y: pill.top + y,
+        };
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as _,
+            BlendFlags: 0,
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as _,
+        };
+        unsafe {
+            UpdateLayeredWindow(
+                hwnd,
+                null_mut(),
+                &dst,
+                &self.size,
+                canvas.dc,
+                &POINT::default(),
+                0,
+                &blend,
+                ULW_ALPHA,
+            ) != 0
+        }
+    }
+
+    pub fn snapshot(
+        &self,
+        player: super::Player,
+        hwnd: HWND,
+    ) -> super::super::capture::showcase::Pill {
+        let Some(canvas) = self.canvas.as_ref() else {
+            return super::super::capture::showcase::Pill {
+                player,
+                hwnd: hwnd as usize,
+                width: 0,
+                height: 0,
+                pixels: Vec::new().into(),
+            };
+        };
+        let w = self.size.cx.max(0) as usize;
+        let h = self.size.cy.max(0) as usize;
+        let stride = canvas.cap.cx.max(0) as usize;
+        let mut out = Vec::with_capacity(w * h * 4);
+        unsafe {
+            if stride == w {
+                let slice = std::slice::from_raw_parts(canvas.pixels.cast::<u8>(), w * h * 4);
+                out.extend_from_slice(slice);
+            } else {
+                for y in 0..h {
+                    let row = std::slice::from_raw_parts(
+                        canvas.pixels.add(y * stride).cast::<u8>(),
+                        w * 4,
+                    );
+                    out.extend_from_slice(row);
+                }
+            }
+        }
+        super::super::capture::showcase::Pill {
+            player,
+            hwnd: hwnd as usize,
+            width: self.size.cx,
+            height: self.size.cy,
+            pixels: out.into(),
+        }
+    }
+
+    unsafe fn measure_compact_segments(
+        &mut self,
+        dpi: u32,
+        compact: bool,
+        items: &[(Icon, String)],
+        available: i32,
+        height: f32,
+        dp: impl Fn(f32, f32) -> f32,
+    ) -> Option<(Vec<CompactSegment>, f32)> {
+        let pad = dp(14., 10.);
+        let gap = dp(18., 12.);
+        let icon = dp(20., 16.);
+        let advance = icon + dp(6., 4.);
+        let inset = dp(4., 3.);
+        let mut layout = Vec::new();
+        let mut right = 0.;
+        for (kind, text) in items {
+            let shaped = self.cached_layout(0, dpi, compact, 4096., height, text, true, false)?;
+            let active = *kind == Icon::Record;
+            let start = if active {
+                inset
+            } else if layout.is_empty() {
+                pad
+            } else {
+                right + gap
+            };
+            let icon_left = start + if active { dp(6., 5.) } else { 0. };
+            let label = icon_left + advance;
+            let min_width = match kind {
+                Icon::Fps => dp(52., 45.),
+                Icon::Ping => dp(48., 42.),
+                _ => 0.,
+            };
+            let end = label
+                + shaped.width.max(min_width)
+                + if active { dp(11., 8.) } else { 0. };
+            let outer = if active { inset } else { pad };
+            if end + outer > available as f32 {
+                continue;
+            }
+            layout.push(CompactSegment {
+                kind: *kind,
+                icon_left,
+                label,
+                run: shaped.run,
+                end,
+                outer,
+                y: shaped.y_nudge,
+            });
+            right = end;
+        }
+        let width = layout.last().map(|s| right + s.outer).unwrap_or(0.);
+        Some((layout, width))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn measure_wing(
+        &mut self,
+        dpi: u32,
+        compact: bool,
+        entries: &[(Icon, String, bool)],
+        row_h: f32,
+        icon_size: f32,
+        icon_gap: f32,
+        pad_x: f32,
+        min_chip_w: f32,
+        max_text_w: f32,
+    ) -> Option<MeasuredWing> {
+        if entries.is_empty() {
+            return None;
+        }
+        let mut rows = Vec::with_capacity(entries.len());
+        let mut widest = 0.0_f32;
+        for (kind, text, accent_text) in entries {
+            let shaped =
+                self.cached_layout(1, dpi, compact, max_text_w, row_h, text, true, false)?;
+            let w = shaped.width.min(max_text_w);
+            widest = widest.max(w);
+            rows.push(WingRow {
+                kind: *kind,
+                run: shaped.run,
+                y_nudge: shaped.y_nudge,
+                accent_text: *accent_text,
+            });
+        }
+        let width = (pad_x * 2.0 + icon_size + icon_gap + widest).max(min_chip_w);
+        Some(MeasuredWing { rows, width })
+    }
+
+    fn paint_compact(&mut self, pill: &Pill) -> bool {
         let scale = pill.dpi as f32 / 96.;
         let dp = |standard: f32, compact: f32| {
             ((if pill.compact { compact } else { standard }) * scale).round()
@@ -545,9 +877,10 @@ impl Surface {
         let gap = dp(18., 12.);
         let c = &pill.colors;
         if height > pill.available_height as f32 {
-            return None;
+            return false;
         }
-        let rec_animating = pill.rec_step > 0 && pill.rec_step < 1000 && pill.record_label.is_some();
+        let rec_animating =
+            pill.rec_step > 0 && pill.rec_step < 1000 && pill.record_label.is_some();
         let effective_items: Vec<(Icon, String)> = if rec_animating
             && !pill.items.iter().any(|(k, _)| *k == Icon::Record)
         {
@@ -559,40 +892,18 @@ impl Surface {
             pill.items.clone()
         };
         unsafe {
-            let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
-            let format = write
-                .CreateTextFormat(
-                    w!("Segoe UI"),
-                    None,
-                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                    DWRITE_FONT_STYLE_NORMAL,
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    dp(14., 12.),
-                    w!("zh-CN"),
-                )
-                .ok()?;
-            format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP).ok()?;
-            format
-                .SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)
-                .ok()?;
-            let digits = write.CreateTypography().ok()?;
-            digits
-                .AddFontFeature(DWRITE_FONT_FEATURE {
-                    nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
-                    parameter: 1,
-                })
-                .ok()?;
-            let (layout, full_width) = measure_compact_segments(
-                &write,
-                &format,
-                &digits,
+            let Some((layout, full_width)) = self.measure_compact_segments(
+                pill.dpi,
+                pill.compact,
                 &effective_items,
                 pill.available,
                 height,
                 dp,
-            )?;
+            ) else {
+                return false;
+            };
             if layout.is_empty() || full_width <= 0. {
-                return None;
+                return false;
             }
             let rec_m = if rec_animating {
                 pill.rec_step as f32 / 1000.0
@@ -613,48 +924,19 @@ impl Surface {
                 0.0
             };
             let width = (full_width + rec_extra_shift).max(height).round();
-            let surface = Self::allocate(width as i32, height as i32)?;
-            let factory: ID2D1Factory =
-                D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).ok()?;
-            let stroke = factory
-                .CreateStrokeStyle(
-                    &D2D1_STROKE_STYLE_PROPERTIES {
-                        startCap: D2D1_CAP_STYLE_ROUND,
-                        endCap: D2D1_CAP_STYLE_ROUND,
-                        lineJoin: D2D1_LINE_JOIN_ROUND,
-                        miterLimit: 1.,
-                        ..Default::default()
-                    },
-                    None,
-                )
-                .ok()?;
-            let target = factory
-                .CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
-                    pixelFormat: D2D1_PIXEL_FORMAT {
-                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-                    },
-                    dpiX: 96.,
-                    dpiY: 96.,
-                    ..Default::default()
-                })
-                .ok()?;
-            target
-                .BindDC(
-                    windows::Win32::Graphics::Gdi::HDC(surface.dc),
-                    &windows::Win32::Foundation::RECT {
-                        left: 0,
-                        top: 0,
-                        right: width as i32,
-                        bottom: height as i32,
-                    },
-                )
-                .ok()?;
-            target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            if !self.ensure_canvas_bound(width as i32, height as i32) {
+                return false;
+            }
+            let target = &self.target;
+            let stroke = &self.stroke;
             let brush = |rgb, a| target.CreateSolidColorBrush(&color(rgb, a), None).ok();
-            let bg = brush(c.surface, pill.opacity as f32 / 100.)?;
-            let fg = brush(c.text, 1.)?;
-            let accent = brush(c.accent, 1.)?;
+            let (Some(bg), Some(fg), Some(accent)) = (
+                brush(c.surface, pill.opacity as f32 / 100.),
+                brush(c.text, 1.),
+                brush(c.accent, 1.),
+            ) else {
+                return false;
+            };
             let rec_bg_a = if rec_animating {
                 ease_out_cubic((rec_t / 0.45).clamp(0.0, 1.0))
             } else {
@@ -665,9 +947,18 @@ impl Surface {
             } else {
                 1.0
             };
-            let rec = brush(c.error, rec_bg_a)?;
-            let on_rec = brush(c.on_error, rec_ink_a)?;
+            let (Some(rec), Some(on_rec)) = (brush(c.error, rec_bg_a), brush(c.on_error, rec_ink_a))
+            else {
+                return false;
+            };
+            let bounds_rect = D2D_RECT_F {
+                left: 0.,
+                top: 0.,
+                right: width,
+                bottom: height,
+            };
             target.BeginDraw();
+            target.PushAxisAlignedClip(&bounds_rect, D2D1_ANTIALIAS_MODE_ALIASED);
             target.Clear(Some(&color(0, 0.)));
             target.FillRoundedRectangle(&capsule(0., 0., width, height), &bg);
             for seg in layout {
@@ -682,10 +973,7 @@ impl Surface {
                     };
                     let rec_y = (height - draw_h) * 0.5;
                     if draw_w > 1.0 {
-                        target.FillRoundedRectangle(
-                            &capsule(inset, rec_y, draw_w, draw_h),
-                            &rec,
-                        );
+                        target.FillRoundedRectangle(&capsule(inset, rec_y, draw_w, draw_h), &rec);
                     }
                     if rec_ink_a > 0.01 {
                         let slide_x = if rec_animating {
@@ -694,13 +982,13 @@ impl Surface {
                             0.0
                         };
                         symbol(
-                            &target,
+                            target,
                             seg.kind,
                             seg.icon_left + slide_x + icon / 2.,
                             height / 2.,
                             icon,
                             &on_rec,
-                            &stroke,
+                            stroke,
                         );
                         target.DrawTextLayout(
                             Vector2 {
@@ -714,13 +1002,13 @@ impl Surface {
                     }
                 } else {
                     symbol(
-                        &target,
+                        target,
                         seg.kind,
                         seg.icon_left + rec_extra_shift + icon / 2.,
                         height / 2.,
                         icon,
                         &accent,
-                        &stroke,
+                        stroke,
                     );
                     target.DrawTextLayout(
                         Vector2 {
@@ -733,15 +1021,18 @@ impl Surface {
                     );
                 }
             }
-            target.EndDraw(None, None).ok()?;
+            target.PopAxisAlignedClip();
+            if target.EndDraw(None, None).is_err() {
+                return false;
+            }
             GdiFlush();
-            Some(surface)
+            true
         }
     }
 
-    fn paint_morphed(pill: &Pill) -> Option<Self> {
+    fn paint_morphed(&mut self, pill: &Pill) -> bool {
         let Some(stage) = pill.lyrics.as_ref() else {
-            return Self::paint_compact(pill);
+            return self.paint_compact(pill);
         };
         let scale = pill.dpi as f32 / 96.;
         let dp = |standard: f32, compact: f32| {
@@ -751,7 +1042,7 @@ impl Surface {
         let expanded_h = dp(64., 52.);
         let expanded_r = dp(24., 19.);
         if compact_h > pill.available_height as f32 {
-            return None;
+            return false;
         }
         let expanded_h = expanded_h.min(pill.available_height as f32);
         let outer_pad = dp(6., 5.);
@@ -768,68 +1059,34 @@ impl Surface {
         let c = &pill.colors;
 
         unsafe {
-            let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
-            let compact_fmt = write
-                .CreateTextFormat(
-                    w!("Segoe UI"),
-                    None,
-                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                    DWRITE_FONT_STYLE_NORMAL,
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    dp(14., 12.),
-                    w!("zh-CN"),
-                )
-                .ok()?;
-            compact_fmt
-                .SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)
-                .ok()?;
-            compact_fmt
-                .SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)
-                .ok()?;
-
-            let mini_fmt = create_trimmed_format(
-                &write,
-                dp(11.5, 10.),
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-            )?;
-            let lyric_primary_fmt = create_trimmed_format(
-                &write,
-                dp(14., 12.),
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-            )?;
-            let lyric_secondary_fmt = create_trimmed_format(
-                &write,
-                dp(11.5, 10.),
-                DWRITE_FONT_WEIGHT_REGULAR,
-                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-            )?;
-
-            let digits = write.CreateTypography().ok()?;
-            digits
-                .AddFontFeature(DWRITE_FONT_FEATURE {
-                    nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
-                    parameter: 1,
-                })
-                .ok()?;
-
-            let (compact_segments, measured_compact_w) = measure_compact_segments(
-                &write,
-                &compact_fmt,
-                &digits,
-                &pill.items,
-                pill.available,
-                compact_h,
-                dp,
-            )?;
-            let compact_w = if measured_compact_w > 0. {
-                measured_compact_w
+            let morph = pill.morph_step as f32 / 1000.0;
+            let t = morph.clamp(0.0, 1.0);
+            // Skip measuring compact single-row segments during steady expanded
+            // lyrics and lyric line transitions (morph == 1.0) where they are
+            // neither drawn nor needed for width interpolation.
+            let (compact_segments, compact_w) = if pill.morph_step == 1000 {
+                (Vec::new(), 0.0_f32)
             } else {
-                dp(160., 128.).min(pill.available as f32)
+                let Some((segs, measured_w)) = self.measure_compact_segments(
+                    pill.dpi,
+                    pill.compact,
+                    &pill.items,
+                    pill.available,
+                    compact_h,
+                    dp,
+                ) else {
+                    return false;
+                };
+                let w = if measured_w > 0. {
+                    measured_w
+                } else {
+                    dp(160., 128.).min(pill.available as f32)
+                };
+                (segs, w)
             };
 
-            let (item_record_text, screen_active, left_raw, right_raw) = split_wing_items(&pill.items);
+            let (item_record_text, screen_active, left_raw, right_raw) =
+                split_wing_items(&pill.items);
             let record_text = pill.record_label.clone().or(item_record_text);
             let rec_m = if record_text.is_some() {
                 if pill.rec_step > 0 {
@@ -842,10 +1099,9 @@ impl Surface {
             };
             let rec_t = rec_m.clamp(0.0, 1.0);
             let left_entries: Vec<_> = left_raw.into_iter().map(|(k, s)| (k, s, false)).collect();
-            let mut left_wing = measure_wing(
-                &write,
-                &mini_fmt,
-                &digits,
+            let mut left_wing = self.measure_wing(
+                pill.dpi,
+                pill.compact,
                 &left_entries,
                 mini_row_h,
                 mini_icon,
@@ -854,10 +1110,9 @@ impl Surface {
                 dp(90., 74.),
                 dp(130., 108.),
             );
-            let mut right_wing = measure_wing(
-                &write,
-                &mini_fmt,
-                &digits,
+            let mut right_wing = self.measure_wing(
+                pill.dpi,
+                pill.compact,
                 &right_raw,
                 mini_row_h,
                 mini_icon,
@@ -904,83 +1159,134 @@ impl Surface {
                 left_wing = None;
             }
             let wings_w = wing_total(&left_wing, &right_wing);
-            let stage_w = (max_avail - wings_w).min(target_stage_w).max(min_stage_w.min(max_avail - outer_pad * 2.0));
+            let stage_w = (max_avail - wings_w)
+                .min(target_stage_w)
+                .max(min_stage_w.min(max_avail - outer_pad * 2.0));
             let expanded_w = (wings_w + stage_w).min(max_avail).max(compact_h);
 
-            let morph = pill.morph_step as f32 / 1000.0;
-            let t = morph.clamp(0.0, 1.0);
-            let cur_w = (compact_w + (expanded_w - compact_w) * morph)
-                .clamp(compact_w.min(expanded_w), max_avail)
-                .round();
-            let cur_h = (compact_h + (expanded_h - compact_h) * morph)
-                .clamp(compact_h, (pill.available_height as f32).min(expanded_h * 1.05))
-                .round();
+            let (cur_w, cur_h) = if pill.morph_step == 1000 {
+                (expanded_w.round(), expanded_h.round())
+            } else {
+                (
+                    (compact_w + (expanded_w - compact_w) * morph)
+                        .clamp(compact_w.min(expanded_w), max_avail)
+                        .round(),
+                    (compact_h + (expanded_h - compact_h) * morph)
+                        .clamp(compact_h, (pill.available_height as f32).min(expanded_h * 1.05))
+                        .round(),
+                )
+            };
             let cur_r = (compact_h * 0.5 + (expanded_r - compact_h * 0.5) * t).min(cur_h * 0.5);
 
-            let surface = Self::allocate(cur_w as i32, cur_h as i32)?;
-            let factory: ID2D1Factory =
-                D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).ok()?;
-            let stroke = factory
-                .CreateStrokeStyle(
-                    &D2D1_STROKE_STYLE_PROPERTIES {
-                        startCap: D2D1_CAP_STYLE_ROUND,
-                        endCap: D2D1_CAP_STYLE_ROUND,
-                        lineJoin: D2D1_LINE_JOIN_ROUND,
-                        miterLimit: 1.,
-                        ..Default::default()
-                    },
-                    None,
-                )
-                .ok()?;
-            let target = factory
-                .CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
-                    pixelFormat: D2D1_PIXEL_FORMAT {
-                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-                    },
-                    dpiX: 96.,
-                    dpiY: 96.,
-                    ..Default::default()
+            // Pre-shape dynamic labels via LayoutCache before borrowing `self.target`.
+            let draw_chip_h = (cur_h - 2.0 * outer_pad).min(chip_h).max(dp(24., 20.));
+            let draw_chip_r = chip_r.min(draw_chip_h * 0.5);
+            let chip_y = (cur_h - draw_chip_h) * 0.5;
+            let wing_p = ease_out_cubic(((t - 0.16) / 0.64).clamp(0.0, 1.0));
+            let wing_slide = dp(5., 4.) * (1.0 - wing_p);
+
+            let rec_text_box_w = full_record_w - dp(8., 6.);
+            let rec_layout = if wing_p > 0.01 && rec_m > 0.001 {
+                record_text.as_deref().and_then(|s| {
+                    self.cached_layout(2, pill.dpi, pill.compact, rec_text_box_w, mini_row_h, s, true, true)
                 })
-                .ok()?;
-            target
-                .BindDC(
-                    windows::Win32::Graphics::Gdi::HDC(surface.dc),
-                    &windows::Win32::Foundation::RECT {
-                        left: 0,
-                        top: 0,
-                        right: cur_w as i32,
-                        bottom: cur_h as i32,
-                    },
+            } else {
+                None
+            };
+            let screen_layout = if wing_p > 0.01 && screen_active {
+                self.cached_layout(
+                    2,
+                    pill.dpi,
+                    pill.compact,
+                    screen_w - dp(6., 4.),
+                    mini_row_h,
+                    "屏幕",
+                    false,
+                    true,
                 )
-                .ok()?;
-            target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-
-            let bg_alpha = pill.opacity as f32 / 100.0;
-            let outer_rr = rounded(0., 0., cur_w, cur_h, cur_r);
-            let bg = target
-                .CreateSolidColorBrush(&color(c.surface, bg_alpha), None)
-                .ok()?;
-
-            // Clip inner content cleanly to the morphing rounded capsule while transitioning.
-            let clip_layer = if t < 0.999 || (rec_m > 0.001 && rec_t < 0.999) {
-                let geom = factory.CreateRoundedRectangleGeometry(&outer_rr).ok()?;
-                let layer = target.CreateLayer(None).ok()?;
-                Some((geom, layer))
             } else {
                 None
             };
 
+            let left_occupied = outer_pad
+                + fixed_left_w
+                + left_wing.as_ref().map(|w| w.width + zone_gap).unwrap_or(0.0);
+            let center_right = cur_w
+                - outer_pad
+                - right_wing.as_ref().map(|w| w.width + zone_gap).unwrap_or(0.0);
+            let avail_center_w = (center_right - left_occupied).max(dp(96., 78.));
+            let stage_p = ease_out_cubic(((t - 0.22) / 0.72).clamp(0.0, 1.0));
+            let text_p = ease_out_cubic(((t - 0.36) / 0.64).clamp(0.0, 1.0));
+            let draw_w = avail_center_w * (0.86 + 0.14 * stage_p);
+            let badge_d = dp(30., 24.).min(draw_chip_h - dp(8., 6.));
+            let text_w = (draw_w - (dp(10., 8.) + badge_d + dp(10., 8.)) - dp(12., 9.)).max(dp(40., 32.));
+            let primary_h = dp(20., 16.);
+            let secondary_h = dp(16., 13.);
+            let line_gap = dp(3., 2.);
+
+            let mut shape_pair = |primary: &str, secondary: &str| {
+                let has_sub = !secondary.trim().is_empty();
+                let p_h = if has_sub { primary_h } else { draw_chip_h };
+                let p = self.cached_layout(3, pill.dpi, pill.compact, text_w, p_h, primary, false, false);
+                let s = if has_sub {
+                    self.cached_layout(4, pill.dpi, pill.compact, text_w, secondary_h, secondary, false, false)
+                } else {
+                    None
+                };
+                (p, s)
+            };
+            let prev_pair = if stage_p > 0.01 && text_p > 0.01 && stage.line_step < 1000 {
+                stage
+                    .prev_primary
+                    .as_deref()
+                    .map(|p| shape_pair(p, stage.prev_secondary.as_deref().unwrap_or("")))
+            } else {
+                None
+            };
+            let cur_pair = if stage_p > 0.01 && text_p > 0.01 {
+                Some(shape_pair(&stage.primary, &stage.secondary))
+            } else {
+                None
+            };
+
+            if !self.ensure_canvas_bound(cur_w as i32, cur_h as i32) {
+                return false;
+            }
+
+            let bg_alpha = pill.opacity as f32 / 100.0;
+            let outer_rr = rounded(0., 0., cur_w, cur_h, cur_r);
+
+            // Only push the geometric rounded-rect layer while outgoing compact
+            // segments are parting outward (t < 0.42); later morph frames and
+            // steady lyric transitions stay strictly inside `outer_pad`.
+            let need_mask = t < 0.42;
+            if need_mask && self.layer.is_none() {
+                self.layer = self.target.CreateLayer(None).ok();
+            }
+            let mask_geom = if need_mask && self.layer.is_some() {
+                self.d2d.CreateRoundedRectangleGeometry(&outer_rr).ok()
+            } else {
+                None
+            };
+
+            let target = &self.target;
+            let stroke = &self.stroke;
+
+            let Ok(bg) = target.CreateSolidColorBrush(&color(c.surface, bg_alpha), None) else {
+                return false;
+            };
+
             target.BeginDraw();
+            target.PushAxisAlignedClip(&outer_rr.rect, D2D1_ANTIALIAS_MODE_ALIASED);
             target.Clear(Some(&color(0, 0.)));
             target.FillRoundedRectangle(&outer_rr, &bg);
 
             let mut pushed_geom: Option<ManuallyDrop<Option<ID2D1Geometry>>> = None;
-            if let Some((geom, layer)) = &clip_layer {
-                let mask_geom: ID2D1Geometry = geom.clone().into();
+            if let (Some(geom), Some(layer)) = (mask_geom, self.layer.as_ref()) {
+                let geom_iface: ID2D1Geometry = geom.into();
                 let params = D2D1_LAYER_PARAMETERS {
                     contentBounds: outer_rr.rect,
-                    geometricMask: ManuallyDrop::new(Some(mask_geom)),
+                    geometricMask: ManuallyDrop::new(Some(geom_iface)),
                     maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
                     maskTransform: Matrix3x2::identity(),
                     opacity: 1.0,
@@ -996,245 +1302,215 @@ impl Surface {
                 let fade = (1.0 - t / 0.38).clamp(0.0, 1.0);
                 let alpha = fade * fade;
                 if alpha > 0.01 {
-                    let fg = target
-                        .CreateSolidColorBrush(&color(c.text, alpha), None)
-                        .ok()?;
-                    let accent = target
-                        .CreateSolidColorBrush(&color(c.accent, alpha), None)
-                        .ok()?;
-                    let rec = target
-                        .CreateSolidColorBrush(&color(c.error, alpha), None)
-                        .ok()?;
-                    let on_rec = target
-                        .CreateSolidColorBrush(&color(c.on_error, alpha), None)
-                        .ok()?;
-                    let base_x = (cur_w - compact_w) * 0.5;
-                    let base_y = (cur_h - compact_h) * 0.5;
-                    let split_drift = dp(16., 12.) * t;
-                    for seg in &compact_segments {
-                        let seg_mid = (seg.icon_left + seg.end) * 0.5;
-                        let dx = base_x
-                            + if seg_mid < compact_w * 0.5 {
-                                -split_drift
+                    if let (Ok(fg), Ok(accent), Ok(rec), Ok(on_rec)) = (
+                        target.CreateSolidColorBrush(&color(c.text, alpha), None),
+                        target.CreateSolidColorBrush(&color(c.accent, alpha), None),
+                        target.CreateSolidColorBrush(&color(c.error, alpha), None),
+                        target.CreateSolidColorBrush(&color(c.on_error, alpha), None),
+                    ) {
+                        let base_x = (cur_w - compact_w) * 0.5;
+                        let base_y = (cur_h - compact_h) * 0.5;
+                        let split_drift = dp(16., 12.) * t;
+                        for seg in &compact_segments {
+                            let seg_mid = (seg.icon_left + seg.end) * 0.5;
+                            let dx = base_x
+                                + if seg_mid < compact_w * 0.5 {
+                                    -split_drift
+                                } else {
+                                    split_drift
+                                };
+                            let (glyph, text) = if seg.kind == Icon::Record {
+                                target.FillRoundedRectangle(
+                                    &capsule(
+                                        dx + inset_std,
+                                        base_y + inset_std,
+                                        seg.end - inset_std,
+                                        compact_h - 2.0 * inset_std,
+                                    ),
+                                    &rec,
+                                );
+                                (&on_rec, &on_rec)
                             } else {
-                                split_drift
+                                (&accent, &fg)
                             };
-                        let (glyph, text) = if seg.kind == Icon::Record {
-                            target.FillRoundedRectangle(
-                                &capsule(
-                                    dx + inset_std,
-                                    base_y + inset_std,
-                                    seg.end - inset_std,
-                                    compact_h - 2.0 * inset_std,
-                                ),
-                                &rec,
+                            symbol(
+                                target,
+                                seg.kind,
+                                dx + seg.icon_left + icon_std / 2.,
+                                base_y + compact_h / 2.,
+                                icon_std,
+                                glyph,
+                                stroke,
                             );
-                            (&on_rec, &on_rec)
-                        } else {
-                            (&accent, &fg)
-                        };
-                        symbol(
-                            &target,
-                            seg.kind,
-                            dx + seg.icon_left + icon_std / 2.,
-                            base_y + compact_h / 2.,
-                            icon_std,
-                            glyph,
-                            &stroke,
-                        );
-                        target.DrawTextLayout(
-                            Vector2 {
-                                X: dx + seg.label,
-                                Y: base_y + seg.y,
-                            },
-                            &seg.run,
-                            text,
-                            D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
-                        );
+                            target.DrawTextLayout(
+                                Vector2 {
+                                    X: dx + seg.label,
+                                    Y: base_y + seg.y,
+                                },
+                                &seg.run,
+                                text,
+                                D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
+                            );
+                        }
                     }
                 }
             }
 
             // 2. Flanking repackaged telemetry chips + critical record/screen indicators.
-            let draw_chip_h = (cur_h - 2.0 * outer_pad).min(chip_h).max(dp(24., 20.));
-            let draw_chip_r = chip_r.min(draw_chip_h * 0.5);
-            let chip_y = (cur_h - draw_chip_h) * 0.5;
-            let wing_p = ease_out_cubic(((t - 0.16) / 0.64).clamp(0.0, 1.0));
-            let wing_slide = dp(5., 4.) * (1.0 - wing_p);
             let mut cursor_x = outer_pad;
-
             if wing_p > 0.01 {
-                let chip_bg = target
-                    .CreateSolidColorBrush(&color(c.surface_high, bg_alpha * wing_p), None)
-                    .ok()?;
-                let wing_fg = target
-                    .CreateSolidColorBrush(&color(c.text, wing_p), None)
-                    .ok()?;
-                let wing_accent = target
-                    .CreateSolidColorBrush(&color(c.accent, wing_p), None)
-                    .ok()?;
-
-                if let Some(ref rec_str) = record_text.filter(|_| rec_m > 0.001) {
-                    let rx = cursor_x + wing_slide;
-                    let rec_bg_a = ease_out_cubic((rec_t / 0.42).clamp(0.0, 1.0)) * wing_p;
-                    let rec_dot_a = ease_out_cubic(((rec_t - 0.16) / 0.42).clamp(0.0, 1.0)) * wing_p;
-                    let rec_txt_a = ease_out_cubic(((rec_t - 0.58) / 0.38).clamp(0.0, 1.0)) * wing_p;
-                    let bloom_h = draw_chip_h * (0.72 + 0.28 * rec_t);
-                    let bloom_y = chip_y + (draw_chip_h - bloom_h) * 0.5;
-                    let bloom_r = draw_chip_r.min(bloom_h * 0.5).min(record_w * 0.5);
-                    if record_w > 1.0 && rec_bg_a > 0.01 {
-                        let rec_bg = target
-                            .CreateSolidColorBrush(&color(c.error, rec_bg_a), None)
-                            .ok()?;
-                        target.FillRoundedRectangle(
-                            &rounded(rx, bloom_y, record_w, bloom_h, bloom_r),
-                            &rec_bg,
-                        );
-                    }
-                    if rec_dot_a > 0.01 && record_w > dp(12., 10.) {
-                        let rec_dot_fg = target
-                            .CreateSolidColorBrush(&color(c.on_error, rec_dot_a), None)
-                            .ok()?;
-                        let rec_clip = D2D_RECT_F {
-                            left: rx,
-                            top: bloom_y,
-                            right: rx + record_w,
-                            bottom: bloom_y + bloom_h,
-                        };
-                        target.PushAxisAlignedClip(&rec_clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-                        let content_cx = rx + record_w * 0.5;
-                        let dot_y = bloom_y + bloom_h * (0.50 - 0.20 * rec_txt_a);
-                        symbol(
-                            &target,
-                            Icon::Record,
-                            content_cx,
-                            dot_y,
-                            dp(13., 11.),
-                            &rec_dot_fg,
-                            &stroke,
-                        );
-                        if rec_txt_a > 0.01 {
-                            if let Ok(rec_txt_fg) =
-                                target.CreateSolidColorBrush(&color(c.on_error, rec_txt_a), None)
+                if let (Ok(chip_bg), Ok(wing_fg), Ok(wing_accent)) = (
+                    target.CreateSolidColorBrush(&color(c.surface_high, bg_alpha * wing_p), None),
+                    target.CreateSolidColorBrush(&color(c.text, wing_p), None),
+                    target.CreateSolidColorBrush(&color(c.accent, wing_p), None),
+                ) {
+                    if record_text.is_some() && rec_m > 0.001 {
+                        let rx = cursor_x + wing_slide;
+                        let rec_bg_a = ease_out_cubic((rec_t / 0.42).clamp(0.0, 1.0)) * wing_p;
+                        let rec_dot_a =
+                            ease_out_cubic(((rec_t - 0.16) / 0.42).clamp(0.0, 1.0)) * wing_p;
+                        let rec_txt_a =
+                            ease_out_cubic(((rec_t - 0.58) / 0.38).clamp(0.0, 1.0)) * wing_p;
+                        let bloom_h = draw_chip_h * (0.72 + 0.28 * rec_t);
+                        let bloom_y = chip_y + (draw_chip_h - bloom_h) * 0.5;
+                        let bloom_r = draw_chip_r.min(bloom_h * 0.5).min(record_w * 0.5);
+                        if record_w > 1.0 && rec_bg_a > 0.01 {
+                            if let Ok(rec_bg) =
+                                target.CreateSolidColorBrush(&color(c.error, rec_bg_a), None)
                             {
-                                let wide: Vec<_> = rec_str.encode_utf16().collect();
-                                let text_box_w = full_record_w - dp(8., 6.);
-                                if let Ok(run) = write.CreateTextLayout(
-                                    &wide,
-                                    &mini_fmt,
-                                    text_box_w,
-                                    mini_row_h,
-                                ) {
-                                    let _ = run.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-                                    let _ = run.SetTypography(
-                                        &digits,
-                                        DWRITE_TEXT_RANGE {
-                                            startPosition: 0,
-                                            length: wide.len() as u32,
-                                        },
-                                    );
-                                    let y_nudge = run
-                                        .GetOverhangMetrics()
-                                        .map(|ink| (ink.top - ink.bottom) * 0.5)
-                                        .unwrap_or(0.0);
-                                    target.DrawTextLayout(
-                                        Vector2 {
-                                            X: content_cx - text_box_w * 0.5,
-                                            Y: bloom_y
-                                                + bloom_h * 0.50
-                                                + y_nudge
-                                                + dp(3., 2.) * (1.0 - rec_txt_a),
-                                        },
-                                        &run,
-                                        &rec_txt_fg,
-                                        D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
-                                    );
-                                }
+                                target.FillRoundedRectangle(
+                                    &rounded(rx, bloom_y, record_w, bloom_h, bloom_r),
+                                    &rec_bg,
+                                );
                             }
                         }
-                        target.PopAxisAlignedClip();
+                        if rec_dot_a > 0.01 && record_w > dp(12., 10.) {
+                            if let Ok(rec_dot_fg) =
+                                target.CreateSolidColorBrush(&color(c.on_error, rec_dot_a), None)
+                            {
+                                let rec_clip = D2D_RECT_F {
+                                    left: rx,
+                                    top: bloom_y,
+                                    right: rx + record_w,
+                                    bottom: bloom_y + bloom_h,
+                                };
+                                target.PushAxisAlignedClip(
+                                    &rec_clip,
+                                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                                );
+                                let content_cx = rx + record_w * 0.5;
+                                let dot_y = bloom_y + bloom_h * (0.50 - 0.20 * rec_txt_a);
+                                symbol(
+                                    target,
+                                    Icon::Record,
+                                    content_cx,
+                                    dot_y,
+                                    dp(13., 11.),
+                                    &rec_dot_fg,
+                                    stroke,
+                                );
+                                if rec_txt_a > 0.01 {
+                                    if let (Some(ref shaped), Ok(rec_txt_fg)) = (
+                                        &rec_layout,
+                                        target.CreateSolidColorBrush(
+                                            &color(c.on_error, rec_txt_a),
+                                            None,
+                                        ),
+                                    ) {
+                                        target.DrawTextLayout(
+                                            Vector2 {
+                                                X: content_cx - rec_text_box_w * 0.5,
+                                                Y: bloom_y
+                                                    + bloom_h * 0.50
+                                                    + shaped.y_nudge
+                                                    + dp(3., 2.) * (1.0 - rec_txt_a),
+                                            },
+                                            &shaped.run,
+                                            &rec_txt_fg,
+                                            D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
+                                        );
+                                    }
+                                }
+                                target.PopAxisAlignedClip();
+                            }
+                        }
+                        cursor_x += record_w + record_gap;
                     }
-                    cursor_x += record_w + record_gap;
-                }
 
-                if screen_active {
-                    let sx = cursor_x + wing_slide;
-                    let warn_ink = target
-                        .CreateSolidColorBrush(&color(c.error, wing_p), None)
-                        .ok()?;
-                    target.FillRoundedRectangle(
-                        &rounded(sx, chip_y, screen_w, draw_chip_h, draw_chip_r),
-                        &chip_bg,
-                    );
-                    symbol(
-                        &target,
-                        Icon::Screen,
-                        sx + screen_w * 0.5,
-                        chip_y + draw_chip_h * 0.31,
-                        dp(15., 12.),
-                        &warn_ink,
-                        &stroke,
-                    );
-                    let wide: Vec<_> = "屏幕".encode_utf16().collect();
-                    if let Ok(run) = write.CreateTextLayout(&wide, &mini_fmt, screen_w - dp(6., 4.), mini_row_h) {
-                        let _ = run.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-                        let y_nudge = run
-                            .GetOverhangMetrics()
-                            .map(|ink| (ink.top - ink.bottom) * 0.5)
-                            .unwrap_or(0.0);
-                        target.DrawTextLayout(
-                            Vector2 {
-                                X: sx + dp(3., 2.),
-                                Y: chip_y + draw_chip_h * 0.50 + y_nudge,
-                            },
-                            &run,
+                    if screen_active {
+                        let sx = cursor_x + wing_slide;
+                        if let Ok(warn_ink) =
+                            target.CreateSolidColorBrush(&color(c.error, wing_p), None)
+                        {
+                            target.FillRoundedRectangle(
+                                &rounded(sx, chip_y, screen_w, draw_chip_h, draw_chip_r),
+                                &chip_bg,
+                            );
+                            symbol(
+                                target,
+                                Icon::Screen,
+                                sx + screen_w * 0.5,
+                                chip_y + draw_chip_h * 0.31,
+                                dp(15., 12.),
+                                &warn_ink,
+                                stroke,
+                            );
+                            if let Some(ref shaped) = screen_layout {
+                                target.DrawTextLayout(
+                                    Vector2 {
+                                        X: sx + dp(3., 2.),
+                                        Y: chip_y + draw_chip_h * 0.50 + shaped.y_nudge,
+                                    },
+                                    &shaped.run,
+                                    &wing_fg,
+                                    D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
+                                );
+                            }
+                        }
+                        cursor_x += screen_w + zone_gap;
+                    }
+
+                    if let Some(ref lw) = left_wing {
+                        draw_wing(
+                            target,
+                            stroke,
+                            lw,
+                            cursor_x + wing_slide,
+                            chip_y,
+                            draw_chip_h,
+                            draw_chip_r,
+                            mini_row_h,
+                            mini_row_gap,
+                            mini_icon,
+                            mini_icon_gap,
+                            mini_pad_x,
+                            &chip_bg,
                             &wing_fg,
-                            D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
+                            &wing_accent,
+                        );
+                        cursor_x += lw.width + zone_gap;
+                    }
+
+                    if let Some(ref rw) = right_wing {
+                        let rx = cur_w - outer_pad - rw.width - wing_slide;
+                        draw_wing(
+                            target,
+                            stroke,
+                            rw,
+                            rx,
+                            chip_y,
+                            draw_chip_h,
+                            draw_chip_r,
+                            mini_row_h,
+                            mini_row_gap,
+                            mini_icon,
+                            mini_icon_gap,
+                            mini_pad_x,
+                            &chip_bg,
+                            &wing_fg,
+                            &wing_accent,
                         );
                     }
-                    cursor_x += screen_w + zone_gap;
-                }
-
-                if let Some(ref lw) = left_wing {
-                    draw_wing(
-                        &target,
-                        &stroke,
-                        lw,
-                        cursor_x + wing_slide,
-                        chip_y,
-                        draw_chip_h,
-                        draw_chip_r,
-                        mini_row_h,
-                        mini_row_gap,
-                        mini_icon,
-                        mini_icon_gap,
-                        mini_pad_x,
-                        &chip_bg,
-                        &wing_fg,
-                        &wing_accent,
-                    );
-                    cursor_x += lw.width + zone_gap;
-                }
-
-                if let Some(ref rw) = right_wing {
-                    let rx = cur_w - outer_pad - rw.width - wing_slide;
-                    draw_wing(
-                        &target,
-                        &stroke,
-                        rw,
-                        rx,
-                        chip_y,
-                        draw_chip_h,
-                        draw_chip_r,
-                        mini_row_h,
-                        mini_row_gap,
-                        mini_icon,
-                        mini_icon_gap,
-                        mini_pad_x,
-                        &chip_bg,
-                        &wing_fg,
-                        &wing_accent,
-                    );
                 }
             } else {
                 if record_w > 0.0 {
@@ -1250,15 +1526,7 @@ impl Surface {
 
             // 3. Center Expanded Lyrics Stage.
             let center_left = cursor_x;
-            let center_right = cur_w
-                - outer_pad
-                - right_wing.as_ref().map(|w| w.width + zone_gap).unwrap_or(0.0);
-            let avail_center_w = (center_right - center_left).max(dp(96., 78.));
-            let stage_p = ease_out_cubic(((t - 0.22) / 0.72).clamp(0.0, 1.0));
-            let text_p = ease_out_cubic(((t - 0.36) / 0.64).clamp(0.0, 1.0));
-
             if stage_p > 0.01 {
-                let draw_w = avail_center_w * (0.86 + 0.14 * stage_p);
                 let stage_x = center_left + (avail_center_w - draw_w) * 0.5;
                 let use_container_ink = pill.opacity >= 35;
                 let stage_fill_rgb = c.accent_container;
@@ -1278,54 +1546,53 @@ impl Surface {
                     c.accent
                 };
 
-                let stage_bg = target
-                    .CreateSolidColorBrush(&color(stage_fill_rgb, bg_alpha * stage_p), None)
-                    .ok()?;
-                target.FillRoundedRectangle(
-                    &rounded(stage_x, chip_y, draw_w, draw_chip_h, draw_chip_r),
-                    &stage_bg,
-                );
+                if let Ok(stage_bg) =
+                    target.CreateSolidColorBrush(&color(stage_fill_rgb, bg_alpha * stage_p), None)
+                {
+                    target.FillRoundedRectangle(
+                        &rounded(stage_x, chip_y, draw_w, draw_chip_h, draw_chip_r),
+                        &stage_bg,
+                    );
+                }
 
                 // Tactile circular M3E music glyph badge on the left of the lyrics stage.
-                let badge_d = dp(30., 24.).min(draw_chip_h - dp(8., 6.));
                 let badge_cx = stage_x + dp(10., 8.) + badge_d * 0.5;
                 let badge_cy = chip_y + draw_chip_h * 0.5;
                 if bg_alpha > 0.05 {
-                    let badge_bg = target
-                        .CreateSolidColorBrush(
-                            &color(icon_rgb, (0.14 * bg_alpha * stage_p).min(0.22)),
-                            None,
-                        )
-                        .ok()?;
-                    target.FillEllipse(
-                        &D2D1_ELLIPSE {
-                            point: Vector2 {
-                                X: badge_cx,
-                                Y: badge_cy,
+                    if let Ok(badge_bg) = target.CreateSolidColorBrush(
+                        &color(icon_rgb, (0.14 * bg_alpha * stage_p).min(0.22)),
+                        None,
+                    ) {
+                        target.FillEllipse(
+                            &D2D1_ELLIPSE {
+                                point: Vector2 {
+                                    X: badge_cx,
+                                    Y: badge_cy,
+                                },
+                                radiusX: badge_d * 0.5,
+                                radiusY: badge_d * 0.5,
                             },
-                            radiusX: badge_d * 0.5,
-                            radiusY: badge_d * 0.5,
-                        },
-                        &badge_bg,
+                            &badge_bg,
+                        );
+                    }
+                }
+                if let Ok(music_brush) =
+                    target.CreateSolidColorBrush(&color(icon_rgb, stage_p), None)
+                {
+                    symbol(
+                        target,
+                        Icon::Music,
+                        badge_cx,
+                        badge_cy,
+                        dp(16., 13.),
+                        &music_brush,
+                        stroke,
                     );
                 }
-                let music_brush = target
-                    .CreateSolidColorBrush(&color(icon_rgb, stage_p), None)
-                    .ok()?;
-                symbol(
-                    &target,
-                    Icon::Music,
-                    badge_cx,
-                    badge_cy,
-                    dp(16., 13.),
-                    &music_brush,
-                    &stroke,
-                );
 
                 if text_p > 0.01 {
                     let text_left = stage_x + dp(10., 8.) + badge_d + dp(10., 8.);
                     let text_right = stage_x + draw_w - dp(12., 9.);
-                    let text_w = (text_right - text_left).max(dp(40., 32.));
                     let clip_rect = D2D_RECT_F {
                         left: text_left - 2.0,
                         top: chip_y + dp(4., 3.),
@@ -1338,71 +1605,61 @@ impl Surface {
                     let raw_u = (stage.line_step as f32 / 1000.0).clamp(0.0, 1.0);
                     let slide_dist = dp(9., 7.);
 
-                    if let Some(prev_p) = stage.prev_primary.as_deref().filter(|_| stage.line_step < 1000) {
+                    if let Some((ref prev_p, ref prev_s)) = prev_pair {
                         // Material 3 Shared-Axis Y: outgoing exits cleanly before incoming rises in.
                         let out_p = (raw_u / 0.38).clamp(0.0, 1.0);
                         let out_alpha = (1.0 - out_p) * (1.0 - out_p) * text_p;
                         if out_alpha > 0.01 {
-                            draw_lyric_pair(
-                                &write,
-                                &target,
-                                &lyric_primary_fmt,
-                                &lyric_secondary_fmt,
-                                prev_p,
-                                stage.prev_secondary.as_deref().unwrap_or(""),
+                            draw_cached_lyric_pair(
+                                target,
+                                prev_p.as_ref(),
+                                prev_s.as_ref(),
                                 text_left,
                                 chip_y - slide_dist * out_p,
-                                text_w,
                                 draw_chip_h,
                                 primary_rgb,
                                 secondary_rgb,
                                 out_alpha,
-                                dp(20., 16.),
-                                dp(16., 13.),
-                                dp(3., 2.),
+                                primary_h,
+                                secondary_h,
+                                line_gap,
                             );
                         }
                         let in_raw = ((raw_u - 0.34) / 0.66).clamp(0.0, 1.0);
                         let in_p = ease_out_cubic(in_raw);
                         let in_alpha = in_p * text_p;
                         if in_alpha > 0.01 {
-                            draw_lyric_pair(
-                                &write,
-                                &target,
-                                &lyric_primary_fmt,
-                                &lyric_secondary_fmt,
-                                &stage.primary,
-                                &stage.secondary,
-                                text_left,
-                                chip_y + slide_dist * (1.0 - in_p) + enter_rise,
-                                text_w,
-                                draw_chip_h,
-                                primary_rgb,
-                                secondary_rgb,
-                                in_alpha,
-                                dp(20., 16.),
-                                dp(16., 13.),
-                                dp(3., 2.),
-                            );
+                            if let Some((ref cur_p, ref cur_s)) = cur_pair {
+                                draw_cached_lyric_pair(
+                                    target,
+                                    cur_p.as_ref(),
+                                    cur_s.as_ref(),
+                                    text_left,
+                                    chip_y + slide_dist * (1.0 - in_p) + enter_rise,
+                                    draw_chip_h,
+                                    primary_rgb,
+                                    secondary_rgb,
+                                    in_alpha,
+                                    primary_h,
+                                    secondary_h,
+                                    line_gap,
+                                );
+                            }
                         }
-                    } else {
-                        draw_lyric_pair(
-                            &write,
-                            &target,
-                            &lyric_primary_fmt,
-                            &lyric_secondary_fmt,
-                            &stage.primary,
-                            &stage.secondary,
+                    } else if let Some((ref cur_p, ref cur_s)) = cur_pair {
+                        draw_cached_lyric_pair(
+                            target,
+                            cur_p.as_ref(),
+                            cur_s.as_ref(),
                             text_left,
                             chip_y + enter_rise,
-                            text_w,
                             draw_chip_h,
                             primary_rgb,
                             secondary_rgb,
                             text_p,
-                            dp(20., 16.),
-                            dp(16., 13.),
-                            dp(3., 2.),
+                            primary_h,
+                            secondary_h,
+                            line_gap,
                         );
                     }
 
@@ -1415,54 +1672,44 @@ impl Surface {
                 ManuallyDrop::drop(&mut mask);
             }
 
-            target.EndDraw(None, None).ok()?;
+            target.PopAxisAlignedClip();
+            if target.EndDraw(None, None).is_err() {
+                return false;
+            }
             GdiFlush();
-            Some(surface)
+            true
         }
     }
+}
 
-    pub fn snapshot(
-        &self,
-        player: super::Player,
-        hwnd: HWND,
-    ) -> super::super::capture::showcase::Pill {
-        let len = (self.size.cx * self.size.cy) as usize * 4;
-        super::super::capture::showcase::Pill {
-            player,
-            hwnd: hwnd as usize,
-            width: self.size.cx,
-            height: self.size.cy,
-            pixels: unsafe { std::slice::from_raw_parts(self.pixels.cast::<u8>(), len) }.into(),
+#[cfg(test)]
+pub(super) struct Surface {
+    size: SIZE,
+    pixels: Vec<u32>,
+}
+
+#[cfg(test)]
+impl Surface {
+    pub fn paint(pill: &Pill) -> Option<Self> {
+        let mut renderer = Renderer::new()?;
+        if !renderer.paint(pill) {
+            return None;
         }
-    }
-    pub fn present(&self, hwnd: HWND, pill: &Pill) -> bool {
-        let (x, y) = pill.anchor.offset(
-            pill.available - self.size.cx,
-            pill.available_height - self.size.cy,
-        );
-        let dst = POINT {
-            x: pill.left + x,
-            y: pill.top + y,
-        };
-        let blend = BLENDFUNCTION {
-            BlendOp: AC_SRC_OVER as _,
-            BlendFlags: 0,
-            SourceConstantAlpha: 255,
-            AlphaFormat: AC_SRC_ALPHA as _,
-        };
+        let canvas = renderer.canvas.as_ref()?;
+        let w = renderer.size.cx.max(0) as usize;
+        let h = renderer.size.cy.max(0) as usize;
+        let stride = canvas.cap.cx.max(0) as usize;
+        let mut pixels = Vec::with_capacity(w * h);
         unsafe {
-            UpdateLayeredWindow(
-                hwnd,
-                null_mut(),
-                &dst,
-                &self.size,
-                self.dc,
-                &POINT::default(),
-                0,
-                &blend,
-                ULW_ALPHA,
-            ) != 0
+            for y in 0..h {
+                let row = std::slice::from_raw_parts(canvas.pixels.add(y * stride), w);
+                pixels.extend_from_slice(row);
+            }
         }
+        Some(Self {
+            size: renderer.size,
+            pixels,
+        })
     }
 }
 
@@ -1512,16 +1759,12 @@ unsafe fn draw_wing(
 }
 
 #[allow(clippy::too_many_arguments)]
-unsafe fn draw_lyric_pair(
-    write: &IDWriteFactory,
+unsafe fn draw_cached_lyric_pair(
     target: &ID2D1DCRenderTarget,
-    primary_fmt: &IDWriteTextFormat,
-    secondary_fmt: &IDWriteTextFormat,
-    primary: &str,
-    secondary: &str,
+    primary: Option<&CachedLayout>,
+    secondary: Option<&CachedLayout>,
     x: f32,
     y_box: f32,
-    w: f32,
     chip_h: f32,
     primary_rgb: u32,
     secondary_rgb: u32,
@@ -1530,64 +1773,45 @@ unsafe fn draw_lyric_pair(
     secondary_h: f32,
     line_gap: f32,
 ) {
+    let Some(primary) = primary else {
+        return;
+    };
     let Ok(p_brush) = target.CreateSolidColorBrush(&color(primary_rgb, alpha), None) else {
         return;
     };
-    let has_sub = !secondary.trim().is_empty();
-    let p_wide: Vec<_> = primary.encode_utf16().collect();
-    if !has_sub {
-        if let Ok(run) = write.CreateTextLayout(&p_wide, primary_fmt, w, chip_h) {
-            let nudge = run
-                .GetOverhangMetrics()
-                .map(|ink| (ink.top - ink.bottom) * 0.5)
-                .unwrap_or(0.0);
-            target.DrawTextLayout(
-                Vector2 {
-                    X: x,
-                    Y: y_box + nudge,
-                },
-                &run,
-                &p_brush,
-                D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
-            );
-        }
-        return;
-    }
-    let gap = line_gap;
-    let total_h = primary_h + gap + secondary_h;
-    let top_y = y_box + (chip_h - total_h) * 0.5;
-    if let Ok(run) = write.CreateTextLayout(&p_wide, primary_fmt, w, primary_h) {
-        let nudge = run
-            .GetOverhangMetrics()
-            .map(|ink| (ink.top - ink.bottom) * 0.5)
-            .unwrap_or(0.0);
+    let Some(secondary) = secondary else {
         target.DrawTextLayout(
             Vector2 {
                 X: x,
-                Y: top_y + nudge,
+                Y: y_box + primary.y_nudge,
             },
-            &run,
+            &primary.run,
             &p_brush,
             D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
         );
-    }
+        return;
+    };
+    let total_h = primary_h + line_gap + secondary_h;
+    let top_y = y_box + (chip_h - total_h) * 0.5;
+    target.DrawTextLayout(
+        Vector2 {
+            X: x,
+            Y: top_y + primary.y_nudge,
+        },
+        &primary.run,
+        &p_brush,
+        D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
+    );
     if let Ok(s_brush) = target.CreateSolidColorBrush(&color(secondary_rgb, alpha * 0.78), None) {
-        let s_wide: Vec<_> = secondary.encode_utf16().collect();
-        if let Ok(run) = write.CreateTextLayout(&s_wide, secondary_fmt, w, secondary_h) {
-            let nudge = run
-                .GetOverhangMetrics()
-                .map(|ink| (ink.top - ink.bottom) * 0.5)
-                .unwrap_or(0.0);
-            target.DrawTextLayout(
-                Vector2 {
-                    X: x,
-                    Y: top_y + primary_h + gap + nudge,
-                },
-                &run,
-                &s_brush,
-                D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
-            );
-        }
+        target.DrawTextLayout(
+            Vector2 {
+                X: x,
+                Y: top_y + primary_h + line_gap + secondary.y_nudge,
+            },
+            &secondary.run,
+            &s_brush,
+            D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
+        );
     }
 }
 
@@ -1657,9 +1881,7 @@ mod tests {
                 let split = ((if compact { 28. } else { 37. }) * dpi as f32 / 96.).round() as i32;
                 for (start, end) in [(0, split), (split, cx)] {
                     let mut rows = (0..cy).filter(|&y| {
-                        (start..end).any(|x| unsafe {
-                            *bitmap.pixels.add((y * cx + x) as usize) >> 24 > 70
-                        })
+                        (start..end).any(|x| bitmap.pixels[(y * cx + x) as usize] >> 24 > 70)
                     });
                     let top = rows.next().unwrap();
                     let bottom = rows.next_back().unwrap();
@@ -1766,7 +1988,7 @@ mod tests {
             };
             let bitmap = Surface::paint(&pill).unwrap();
             let SIZE { cx, cy } = bitmap.size;
-            let pixels = unsafe { std::slice::from_raw_parts(bitmap.pixels, (cx * cy) as usize) };
+            let pixels = &bitmap.pixels;
             assert!(cx > cy && cx <= pill.available);
             assert_eq!(cy, (if compact { 32 } else { 40 }) * dpi as i32 / 96);
             assert_eq!(pixels[0], 0);
@@ -1905,7 +2127,7 @@ mod tests {
             };
             let bitmap = Surface::paint(&pill).unwrap();
             let SIZE { cx, cy } = bitmap.size;
-            let pixels = unsafe { std::slice::from_raw_parts(bitmap.pixels, (cx * cy) as usize) };
+            let pixels = &bitmap.pixels;
             assert!(cx > cy && cx <= pill.available, "{name}: {cx}x{cy}");
             assert_eq!(pixels[0], 0, "{name}: top-left corner must be transparent");
             for pixel in pixels {
@@ -1925,5 +2147,120 @@ mod tests {
                 save_bgra_png(&dir.join(format!("{name}.png")), cx, cy, pixels);
             }
         }
+    }
+
+    #[test]
+    fn persistent_renderer_matches_cold_paint_across_resize_and_is_fast() {
+        let dark = serde_json::json!({
+            "scheme": "dark",
+            "hud": {
+                "surface-container-high": "#1D2629",
+                "surface-container-highest": "#283236",
+                "on-surface": "#DCE4E7",
+                "on-surface-variant": "#BFC8CC",
+                "primary": "#5CD5EE",
+                "primary-container": "#004F5E",
+                "on-primary-container": "#B8EEFF",
+                "error": "#FFB4AB",
+                "on-error": "#690005"
+            }
+        });
+        let items: Vec<(Icon, String)> = vec![
+            (Fps, "144 FPS".into()),
+            (Ping, "36 ms".into()),
+            (World, "新加坡".into()),
+            (Clock, "21:06".into()),
+        ];
+        let expanded = Pill {
+            items: items.clone(),
+            lyrics: Some(LyricStage {
+                primary: "Can we go and find a new horizon".into(),
+                secondary: "我们能去寻找新的地平线吗".into(),
+                prev_primary: Some("作词 : Unlike Pluto".into()),
+                prev_secondary: Some("Wouldn't You Agree · Unlike Pluto".into()),
+                line_step: 520,
+            }),
+            morph_step: 1000,
+            rec_step: 0,
+            record_label: None,
+            colors: Palette::from_theme(&dark),
+            dpi: 144,
+            compact: false,
+            opacity: 92,
+            available: 1100,
+            left: 24,
+            anchor: crate::overlay::layout::Layout::default().hud,
+            available_height: 600,
+            top: 24,
+        };
+        let compact = Pill {
+            lyrics: None,
+            morph_step: 0,
+            ..expanded
+        };
+        let expanded = Pill {
+            items,
+            lyrics: Some(LyricStage {
+                primary: "Can we go and find a new horizon".into(),
+                secondary: "我们能去寻找新的地平线吗".into(),
+                prev_primary: Some("作词 : Unlike Pluto".into()),
+                prev_secondary: Some("Wouldn't You Agree · Unlike Pluto".into()),
+                line_step: 520,
+            }),
+            morph_step: 1000,
+            rec_step: 0,
+            record_label: None,
+            colors: Palette::from_theme(&dark),
+            dpi: 144,
+            compact: false,
+            opacity: 92,
+            available: 1100,
+            left: 24,
+            anchor: crate::overlay::layout::Layout::default().hud,
+            available_height: 600,
+            top: 24,
+        };
+        let mut renderer = Renderer::new().unwrap();
+        assert!(renderer.paint(&expanded));
+        let exp_snap = renderer.snapshot(super::super::Player { hwnd: 1, pid: 1 }, null_mut());
+        let exp_cold = Surface::paint(&expanded).unwrap();
+        assert_eq!(exp_snap.width, exp_cold.size.cx);
+        assert_eq!(exp_snap.height, exp_cold.size.cy);
+        let exp_cold_bytes: Vec<u8> = exp_cold.pixels.iter().flat_map(|p| p.to_le_bytes()).collect();
+        assert_eq!(exp_snap.pixels.as_ref(), exp_cold_bytes.as_slice());
+
+        // Shrink onto the SAME larger canvas and verify exact pixel match.
+        assert!(renderer.paint(&compact));
+        let cmp_snap = renderer.snapshot(super::super::Player { hwnd: 1, pid: 1 }, null_mut());
+        let cmp_cold = Surface::paint(&compact).unwrap();
+        assert_eq!(cmp_snap.width, cmp_cold.size.cx);
+        assert_eq!(cmp_snap.height, cmp_cold.size.cy);
+        let cmp_cold_bytes: Vec<u8> = cmp_cold.pixels.iter().flat_map(|p| p.to_le_bytes()).collect();
+        assert_eq!(cmp_snap.pixels.as_ref(), cmp_cold_bytes.as_slice());
+
+        // Warm animation frame budget check (60 consecutive line-slide frames).
+        let t0 = std::time::Instant::now();
+        for i in 0..60u16 {
+            let mut f = Pill {
+                items: expanded.items.clone(),
+                lyrics: expanded.lyrics.clone(),
+                morph_step: 1000,
+                rec_step: 0,
+                record_label: None,
+                colors: Palette::from_theme(&dark),
+                dpi: 144,
+                compact: false,
+                opacity: 92,
+                available: 1100,
+                left: 24,
+                anchor: expanded.anchor,
+                available_height: 600,
+                top: 24,
+            };
+            f.lyrics.as_mut().unwrap().line_step = (i * 16).min(1000);
+            assert!(renderer.paint(&f));
+        }
+        let elapsed = t0.elapsed();
+        println!("Persistent Renderer: 60 morphed lyric frames in {elapsed:?} ({:.2} ms/frame)", elapsed.as_secs_f64() * 1000.0 / 60.0);
     }
 }

@@ -27,12 +27,14 @@ use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITH
 
 const FILETIME_UNIX_EPOCH_TICKS: i64 = 116_444_736_000_000_000;
 const PAUSE_GRACE_MS: u64 = 1_500;
-const POLL_INTERVAL_MS: u64 = 400;
+const POLL_ACTIVE_MS: u64 = 200;
+const POLL_BACKGROUND_MS: u64 = 500;
+const CACHE_VERSION: u8 = 2;
 const MAX_HTTP_BYTES: u64 = 256 * 1024;
 const MAX_CACHE_FILE_BYTES: u64 = 256 * 1024;
 const MAX_CACHE_ENTRIES: usize = 400;
 const HIT_TTL_SECS: i64 = 90 * 24 * 3600;
-const MISS_TTL_SECS: i64 = 7 * 24 * 3600;
+const MISS_TTL_SECS: i64 = 15 * 60;
 const MAX_OFFSET_MS: i32 = 5_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,6 +107,9 @@ struct PlaybackSnapshot {
     track_hash: u64,
     playing: bool,
     paused_since: Option<Instant>,
+    /// True when SMTC supplies real timeline coordinates; false for window-title
+    /// fallback or players whose SMTC omits Position/LastUpdatedTime.
+    has_timeline: bool,
     // Monotonic timeline anchor so steady playback never jitters on wall-clock drift.
     anchor_pos_ms: u64,
     anchor_at: Instant,
@@ -119,7 +124,16 @@ impl PlaybackSnapshot {
             let elapsed = now.saturating_duration_since(self.anchor_at).as_millis() as u64;
             let advanced = self.anchor_pos_ms.saturating_add(elapsed);
             if self.track.duration_ms > 0 {
-                advanced.min(self.track.duration_ms.saturating_add(2_000))
+                if !self.has_timeline
+                    && self.track.duration_ms > 15_000
+                    && advanced >= self.track.duration_ms.saturating_add(1_200)
+                {
+                    // Single-track repeat on a timeline-less player keeps the
+                    // same window title past track duration; wrap cleanly.
+                    advanced % self.track.duration_ms
+                } else {
+                    advanced.min(self.track.duration_ms.saturating_add(2_000))
+                }
             } else {
                 advanced
             }
@@ -162,6 +176,7 @@ fn update_playback_state(
     current: &mut Option<PlaybackSnapshot>,
     sample: Option<RawSmtcSample>,
     now: Instant,
+    poll_compensation_ms: u64,
 ) -> (bool, Option<MediaTrack>) {
     let Some(sample) = sample else {
         let changed = current.take().is_some();
@@ -183,6 +198,7 @@ fn update_playback_state(
         sample.now_filetime_ticks,
         sample.playing,
     );
+    let has_timeline = smtc_pos.is_some();
     let same_track = current.as_ref().is_some_and(|c| c.track_key == key);
     if !same_track {
         if !sample.playing {
@@ -190,13 +206,24 @@ fn update_playback_state(
             let changed = current.take().is_some();
             return (changed, None);
         }
-        let anchor_pos_ms = smtc_pos.unwrap_or(0);
+        // Some SMTC players update MediaProperties slightly before resetting
+        // TimelineProperties for the new track. Ignore an unchanged timestamp
+        // carried over from the previous song so we don't jump to its end.
+        let prev_ticks = current.as_ref().map(|c| c.last_updated_ticks).unwrap_or(0);
+        let stale_prev_timeline =
+            sample.last_updated_ticks > 0 && sample.last_updated_ticks == prev_ticks;
+        let anchor_pos_ms = if stale_prev_timeline {
+            0
+        } else {
+            smtc_pos.unwrap_or(poll_compensation_ms)
+        };
         *current = Some(PlaybackSnapshot {
             track: sample.track.clone(),
             track_key: key,
             track_hash: hash,
             playing: true,
             paused_since: None,
+            has_timeline: has_timeline && !stale_prev_timeline,
             anchor_pos_ms,
             anchor_at: now,
             last_raw_pos_ms: sample.raw_pos_ms,
@@ -208,6 +235,9 @@ fn update_playback_state(
     let mut changed = false;
     if snap.track.duration_ms == 0 && sample.track.duration_ms > 0 {
         snap.track.duration_ms = sample.track.duration_ms;
+    }
+    if has_timeline {
+        snap.has_timeline = true;
     }
     if snap.playing != sample.playing {
         let current_pos = snap.position_ms(now, 0);
@@ -266,7 +296,8 @@ struct SharedState {
 
 #[derive(Default)]
 struct WorkerCtrl {
-    active: bool,
+    enabled: bool,
+    hud_visible: bool,
     quit: bool,
     started: bool,
     cache_dir: Option<PathBuf>,
@@ -280,7 +311,12 @@ pub(crate) struct LyricsTracker {
 }
 
 impl LyricsTracker {
-    pub(crate) fn set_active(&self, app: &AppHandle, active: bool) {
+    /// `enabled`: HUD lyrics preference is turned on (tracks song start times
+    /// lightly in the background even before Roblox launches so timeline-less
+    /// players like NetEase Cloud Music stay aligned when entering the game).
+    /// `hud_visible`: a Roblox Player window is active (enables fast 200ms
+    /// polling, lyrics fetching, and HUD redraw notifications).
+    pub(crate) fn set_state(&self, app: &AppHandle, enabled: bool, hud_visible: bool) {
         let mut ctrl = lock(&self.ctrl.0);
         if ctrl.quit {
             return;
@@ -292,9 +328,10 @@ impl LyricsTracker {
                 .ok()
                 .map(|dir| dir.join("lyrics-cache"));
         }
-        let changed = ctrl.active != active;
-        ctrl.active = active;
-        if active && !ctrl.started {
+        let changed = ctrl.enabled != enabled || ctrl.hud_visible != hud_visible;
+        ctrl.enabled = enabled;
+        ctrl.hud_visible = enabled && hud_visible;
+        if enabled && !ctrl.started {
             ctrl.started = true;
             let ctrl_arc = Arc::clone(&self.ctrl);
             let shared_arc = Arc::clone(&self.shared);
@@ -304,7 +341,7 @@ impl LyricsTracker {
                 worker_loop(app_handle, ctrl_arc, shared_arc, gen_arc);
             });
         }
-        if !active && changed {
+        if !enabled && changed {
             lock(&self.shared).playback = None;
         }
         if changed {
@@ -314,7 +351,8 @@ impl LyricsTracker {
 
     pub(crate) fn shutdown(&self) {
         let mut ctrl = lock(&self.ctrl.0);
-        ctrl.active = false;
+        ctrl.enabled = false;
+        ctrl.hud_visible = false;
         ctrl.quit = true;
         self.ctrl.1.notify_all();
     }
@@ -447,11 +485,13 @@ fn worker_loop(
     let mut manager: Option<GlobalSystemMediaTransportControlsSessionManager> = None;
     let mut was_live = false;
     let mut warned_fallback = false;
+    let mut polled_before = false;
     loop {
-        let cache_dir = {
+        let (hud_visible, cache_dir) = {
             let mut guard = lock(&ctrl.0);
-            while !guard.quit && !guard.active {
+            while !guard.quit && !guard.enabled {
                 was_live = false;
+                polled_before = false;
                 guard = ctrl
                     .1
                     .wait(guard)
@@ -460,15 +500,24 @@ fn worker_loop(
             if guard.quit {
                 break;
             }
-            guard.cache_dir.clone()
+            (guard.hud_visible, guard.cache_dir.clone())
         };
         if manager.is_none() {
             manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
                 .ok()
                 .and_then(|op| op.join().ok());
         }
+        let poll_ms = if hud_visible {
+            POLL_ACTIVE_MS
+        } else {
+            POLL_BACKGROUND_MS
+        };
         let (sample, used_fallback) = poll_media_source(manager.as_ref());
-        if used_fallback && sample.is_some() && !warned_fallback {
+        if hud_visible
+            && used_fallback
+            && sample.as_ref().is_some_and(|s| s.playing)
+            && !warned_fallback
+        {
             warned_fallback = true;
             crate::toast(
                 &app,
@@ -476,27 +525,36 @@ fn worker_loop(
             );
         }
         let now = Instant::now();
+        // Compensate half a poll interval when a song switches while we are
+        // actively tracking a timeline-less player (not on the very first poll).
+        let compensation = if polled_before { poll_ms / 2 } else { 0 };
+        polled_before = true;
         let (mut notify, fetch_track) = {
             let mut st = lock(&shared);
-            let (changed, new_track) = update_playback_state(&mut st.playback, sample, now);
+            let (changed, _) = update_playback_state(&mut st.playback, sample, now, compensation);
             let is_live = st.playback.as_ref().is_some_and(|p| p.is_live(now));
             let grace_expired = was_live && !is_live;
             was_live = is_live;
-            let need_fetch = new_track.and_then(|track| {
-                let key = track.key();
+            let pb_candidate = if hud_visible {
+                st.playback
+                    .as_ref()
+                    .filter(|pb| pb.is_live(now))
+                    .map(|pb| (pb.track_key.clone(), pb.track.clone()))
+            } else {
+                None
+            };
+            let need_fetch = pb_candidate.and_then(|(key, track)| {
                 if st.lyrics.contains_key(&key) {
                     None
                 } else {
                     if st.lyrics.len() >= 64 {
-                        let current_key = st.playback.as_ref().map(|p| p.track_key.clone());
-                        st.lyrics
-                            .retain(|k, _| current_key.as_deref() == Some(k.as_str()));
+                        st.lyrics.retain(|k, _| k == &key);
                     }
                     st.lyrics.insert(key.clone(), LyricsLoad::Loading);
                     Some((key, track))
                 }
             });
-            (changed || grace_expired, need_fetch)
+            (hud_visible && (changed || grace_expired), need_fetch)
         };
         if let Some((key, track)) = fetch_track {
             notify = true;
@@ -510,7 +568,11 @@ fn worker_loop(
                 {
                     let mut st = lock(&shared_c);
                     if dur_ms > 0 {
-                        if let Some(pb) = st.playback.as_mut().filter(|p| p.track_key == key && p.track.duration_ms == 0) {
+                        if let Some(pb) = st
+                            .playback
+                            .as_mut()
+                            .filter(|p| p.track_key == key && p.track.duration_ms == 0)
+                        {
                             pb.track.duration_ms = dur_ms;
                         }
                     }
@@ -528,10 +590,13 @@ fn worker_loop(
         if guard.quit {
             break;
         }
-        if guard.active {
-            let _ = ctrl
-                .1
-                .wait_timeout(guard, Duration::from_millis(POLL_INTERVAL_MS));
+        if guard.enabled {
+            let sleep_ms = if guard.hud_visible {
+                POLL_ACTIVE_MS
+            } else {
+                POLL_BACKGROUND_MS
+            };
+            let _ = ctrl.1.wait_timeout(guard, Duration::from_millis(sleep_ms));
         }
     }
     if com_ok {
@@ -691,10 +756,29 @@ fn parse_window_title_track(exe: &str, raw_title: &str) -> Option<(String, Strin
         "cloudmusic.exe" => matches!(trimmed.as_str(), "网易云音乐" | "NetEase Cloud Music"),
         "qqmusic.exe" => matches!(trimmed.as_str(), "QQ音乐" | "QQMusic"),
         "kugou.exe" => matches!(trimmed.as_str(), "酷狗音乐" | "KuGou"),
+        "spotify.exe" => matches!(
+            trimmed.as_str(),
+            "Spotify" | "Spotify Free" | "Spotify Premium"
+        ),
         _ => return None,
     };
     if idle {
         return None;
+    }
+    // Spotify Desktop formats its window title as "Artist - Track", whereas
+    // NetEase / QQ / KuGou use "Track - Artist".
+    if low_exe == "spotify.exe" {
+        let (raw_artist, title) = if let Some((a, t)) = trimmed.split_once(" - ") {
+            (a.trim(), t.trim())
+        } else if let Some((a, t)) = trimmed.split_once(" – ") {
+            (a.trim(), t.trim())
+        } else {
+            return None;
+        };
+        if title.is_empty() {
+            return None;
+        }
+        return Some((title.to_owned(), raw_artist.to_owned()));
     }
     let (title, raw_artist) = if let Some((t, a)) = trimmed.rsplit_once(" - ") {
         (t.trim(), a.trim())
@@ -759,7 +843,7 @@ fn poll_window_title_fallback() -> Option<RawSmtcSample> {
         let exe = full.rsplit('\\').next().unwrap_or("");
         if !matches!(
             exe.to_ascii_lowercase().as_str(),
-            "cloudmusic.exe" | "qqmusic.exe" | "kugou.exe"
+            "cloudmusic.exe" | "qqmusic.exe" | "kugou.exe" | "spotify.exe"
         ) {
             return 1;
         }
@@ -1140,34 +1224,127 @@ pub(crate) fn merge_translation_lrc(lines: &mut [LyricLine], tlyric_raw: &str) {
     }
 }
 
-fn contains_cjk(lines: &[LyricLine]) -> bool {
-    lines.iter().any(|l| {
-        l.text
-            .chars()
-            .any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c))
-    })
+fn split_artist_tokens(raw: &str) -> Vec<String> {
+    let mut normalized = raw.to_lowercase();
+    for sep in [" feat. ", " ft. ", " feat ", " ft "] {
+        normalized = normalized.replace(sep, ",");
+    }
+    normalized
+        .split([',', '/', '&', '、', ';', '，'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
-fn has_any_translation(lines: &[LyricLine]) -> bool {
-    lines.iter().any(|l| l.translation.is_some())
+fn version_qualifier_penalty(query_low: &str, cand_low: &str) -> u64 {
+    const QUALIFIERS: &[&str] = &[
+        "remix",
+        "live",
+        "cover",
+        "dj",
+        "sped up",
+        "speed up",
+        "slowed",
+        "nightcore",
+        "acoustic",
+        "instrumental",
+        "karaoke",
+        "off vocal",
+        "伴奏",
+        "纯音乐",
+        "翻唱",
+        "现场",
+        "降调",
+        "升调",
+    ];
+    let mut penalty = 0u64;
+    for q in QUALIFIERS {
+        if cand_low.contains(q) && !query_low.contains(q) {
+            penalty += 45;
+        }
+    }
+    penalty
 }
 
-fn has_east_asian_script(s: &str) -> bool {
-    s.chars().any(|c| {
-        ('\u{4E00}'..='\u{9FFF}').contains(&c)
-            || ('\u{3040}'..='\u{30FF}').contains(&c)
-            || ('\u{AC00}'..='\u{D7AF}').contains(&c)
-    })
-}
+/// Scores a lyrics search candidate across NetEase / KuGou.
+/// Prefers exact title + artist + duration matches, penalizes unintended
+/// remix/cover/live variants, and rescues cross-script exact-duration matches
+/// (e.g. Spotify `"burnout"` by `"カササギ"` matching NetEase #0 `"バーンアウト"`
+/// by `"柿崎ユウタ"` at the exact same duration `132s`).
+fn score_song_candidate(
+    rank: usize,
+    query_title: &str,
+    query_artist: &str,
+    duration_sec: u64,
+    cand_names: &[String],
+    cand_artists: &[String],
+    cand_dur_sec: u64,
+) -> Option<u64> {
+    let dur_diff = if duration_sec > 0 && cand_dur_sec > 0 {
+        cand_dur_sec.abs_diff(duration_sec)
+    } else {
+        0
+    };
+    if duration_sec > 0 && cand_dur_sec > 0 && dur_diff > 12 {
+        return None;
+    }
 
-fn prefer_domestic_lyrics(track: &MediaTrack, title: &str, artist: &str) -> bool {
-    let app = track.app_id.to_ascii_lowercase();
-    app.contains("cloudmusic")
-        || app.contains("qqmusic")
-        || app.contains("kugou")
-        || app.contains("kuwo")
-        || has_east_asian_script(title)
-        || has_east_asian_script(artist)
+    let q_title = clean_display_text(query_title).to_lowercase();
+    let q_artists = split_artist_tokens(query_artist);
+
+    let mut best_title_pen: Option<u64> = None;
+    for raw_name in cand_names {
+        let name = clean_display_text(raw_name).to_lowercase();
+        if name.is_empty() {
+            continue;
+        }
+        if name == q_title {
+            best_title_pen = Some(0);
+            break;
+        }
+        if name.contains(&q_title) || q_title.contains(&name) {
+            let pen = 10 + version_qualifier_penalty(&q_title, &name);
+            best_title_pen = Some(best_title_pen.map_or(pen, |old| old.min(pen)));
+        }
+    }
+
+    let artist_pen = if q_artists.is_empty() {
+        0
+    } else {
+        let matched = q_artists
+            .iter()
+            .filter(|qa| {
+                cand_artists
+                    .iter()
+                    .any(|ca| !ca.is_empty() && (ca.contains(qa.as_str()) || qa.contains(ca.as_str())))
+            })
+            .count();
+        if matched == q_artists.len() {
+            0
+        } else if matched > 0 {
+            6
+        } else {
+            32
+        }
+    };
+
+    if let Some(title_pen) = best_title_pen {
+        return Some(title_pen + artist_pen + dur_diff * 2 + (rank as u64).min(8));
+    }
+
+    // Cross-script exact-duration rescue: when Spotify reports romanized or
+    // English metadata while NetEase indexes Japanese/Chinese script, a top
+    // search hit matching the exact track duration (<= 2s) is the same track.
+    if duration_sec > 0 && cand_dur_sec > 0 {
+        if dur_diff <= 2 && rank < 3 {
+            return Some(24 + (rank as u64) * 5 + dur_diff * 3 + artist_pen.min(12));
+        }
+        if dur_diff <= 3 && artist_pen <= 6 && rank < 5 {
+            return Some(28 + (rank as u64) * 4 + dur_diff * 3 + artist_pen);
+        }
+    }
+    None
 }
 
 fn resolve_lyrics(track: &MediaTrack, cache_key: &str, cache_dir: Option<&Path>) -> CachedLyrics {
@@ -1187,7 +1364,7 @@ fn resolve_lyrics(track: &MediaTrack, cache_key: &str, cache_dir: Option<&Path>)
         ))
         .build();
     let mut doc = CachedLyrics {
-        version: 1,
+        version: CACHE_VERSION,
         fetched_at: Utc::now().timestamp(),
         source: "none".into(),
         instrumental: false,
@@ -1195,44 +1372,22 @@ fn resolve_lyrics(track: &MediaTrack, cache_key: &str, cache_dir: Option<&Path>)
         lines: Vec::new(),
     };
     if let Ok(client) = client {
-        // Multi-source lookup inspired by LDDC: NetEase + KuGou + LRCLIB,
-        // ordered by player/language so CJK/ACG tracks hit bilingual lyrics first.
-        if prefer_domestic_lyrics(track, &title, &artist) {
-            if let Some(ne_doc) = fetch_netease(&client, &title, &artist, duration_sec) {
-                doc = ne_doc;
-            }
-            if doc.lines.is_empty() && !doc.instrumental {
-                if let Some(kg_doc) = fetch_kugou(&client, &title, &artist, track.duration_ms) {
-                    doc = kg_doc;
-                }
-            }
-            if doc.lines.is_empty() && !doc.instrumental {
-                if let Some(lrc_doc) =
-                    fetch_lrclib(&client, &title, &artist, &track.album, duration_sec)
-                {
-                    doc = lrc_doc;
-                }
-            }
-        } else {
-            if let Some(lrc_doc) = fetch_lrclib(&client, &title, &artist, &track.album, duration_sec)
+        // Query NetEase first (~250ms, bilingual synced lyrics for EN/JP/KR/ZH),
+        // then fall back to LRCLIB and KuGou so Spotify / NetEase / Apple Music
+        // tracks resolve quickly without stalling 4-8s on slow upstream calls.
+        if let Some(ne_doc) = fetch_netease(&client, &title, &artist, duration_sec) {
+            doc = ne_doc;
+        }
+        if doc.lines.is_empty() && !doc.instrumental {
+            if let Some(lrc_doc) =
+                fetch_lrclib(&client, &title, &artist, &track.album, duration_sec)
             {
                 doc = lrc_doc;
             }
-            let need_netease = doc.lines.is_empty()
-                || (!has_any_translation(&doc.lines) && !contains_cjk(&doc.lines));
-            if need_netease && !doc.instrumental {
-                if let Some(ne_doc) = fetch_netease(&client, &title, &artist, duration_sec) {
-                    if doc.lines.is_empty()
-                        || (has_any_translation(&ne_doc.lines) && !ne_doc.lines.is_empty())
-                    {
-                        doc = ne_doc;
-                    }
-                }
-            }
-            if doc.lines.is_empty() && !doc.instrumental {
-                if let Some(kg_doc) = fetch_kugou(&client, &title, &artist, track.duration_ms) {
-                    doc = kg_doc;
-                }
+        }
+        if doc.lines.is_empty() && !doc.instrumental {
+            if let Some(kg_doc) = fetch_kugou(&client, &title, &artist, track.duration_ms) {
+                doc = kg_doc;
             }
         }
     }
@@ -1326,13 +1481,77 @@ fn lrclib_item_to_doc(val: &serde_json::Value) -> Option<CachedLyrics> {
         return None;
     }
     Some(CachedLyrics {
-        version: 1,
+        version: CACHE_VERSION,
         fetched_at: Utc::now().timestamp(),
         source: "lrclib".into(),
         instrumental,
         duration_ms,
         lines,
     })
+}
+
+fn rank_netease_candidates(
+    songs: &[serde_json::Value],
+    title: &str,
+    artist: &str,
+    duration_sec: u64,
+) -> Vec<(u64, u64)> {
+    let mut scored: Vec<(u64, u64, u64)> = songs
+        .iter()
+        .enumerate()
+        .filter_map(|(rank, song)| {
+            let id = song["id"].as_u64()?;
+            let raw_dur_ms = song["duration"].as_u64().unwrap_or(0);
+            let dur_sec = (raw_dur_ms + 500) / 1_000;
+            let mut names = Vec::new();
+            if let Some(n) = song["name"].as_str() {
+                names.push(n.to_owned());
+            }
+            for field in ["alias", "transNames"] {
+                if let Some(arr) = song[field].as_array() {
+                    for item in arr {
+                        if let Some(s) = item.as_str() {
+                            names.push(s.to_owned());
+                        }
+                    }
+                }
+            }
+            let mut artists = Vec::new();
+            if let Some(arr) = song["artists"].as_array() {
+                for a in arr {
+                    if let Some(s) = a["name"].as_str() {
+                        artists.push(s.to_lowercase());
+                    }
+                    if let Some(s) = a["trans"].as_str() {
+                        artists.push(s.to_lowercase());
+                    }
+                    if let Some(al) = a["alias"].as_array() {
+                        for item in al {
+                            if let Some(s) = item.as_str() {
+                                artists.push(s.to_lowercase());
+                            }
+                        }
+                    }
+                }
+            }
+            let score = score_song_candidate(
+                rank,
+                title,
+                artist,
+                duration_sec,
+                &names,
+                &artists,
+                dur_sec,
+            )?;
+            Some((score, id, raw_dur_ms))
+        })
+        .collect();
+    scored.sort_by_key(|(score, _, _)| *score);
+    scored
+        .into_iter()
+        .take(3)
+        .map(|(_, id, dur)| (id, dur))
+        .collect()
 }
 
 fn fetch_netease(
@@ -1352,85 +1571,62 @@ fn fetch_netease(
     let resp = client
         .get("https://music.163.com/api/search/get/web")
         .header("Referer", "https://music.163.com/")
-        .query(&[("s", query.as_str()), ("type", "1"), ("limit", "5")])
+        .query(&[("s", query.as_str()), ("type", "1"), ("limit", "10")])
         .send()
         .ok()?;
     let val = read_json_limited(resp)?;
     let songs = val["result"]["songs"].as_array()?;
-    let title_low = title.to_ascii_lowercase();
-    let artist_low = artist.to_ascii_lowercase();
-    let (song_id, duration_ms) = songs
-        .iter()
-        .filter_map(|song| {
-            let id = song["id"].as_u64()?;
-            let name = song["name"].as_str().unwrap_or_default().to_ascii_lowercase();
-            let raw_dur_ms = song["duration"].as_u64().unwrap_or(0);
-            let dur_sec = raw_dur_ms / 1_000;
-            let dur_diff = if duration_sec > 0 && dur_sec > 0 {
-                dur_sec.abs_diff(duration_sec)
-            } else {
-                0
-            };
-            if duration_sec > 0 && dur_sec > 0 && dur_diff > 12 {
-                return None;
-            }
-            let artists: Vec<String> = song["artists"]
-                .as_array()
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|x| x["name"].as_str().map(|s| s.to_ascii_lowercase()))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let title_match = name == title_low || name.contains(&title_low) || title_low.contains(&name);
-            let artist_match = artist_low.is_empty()
-                || artists
-                    .iter()
-                    .any(|a| a.contains(&artist_low) || artist_low.contains(a));
-            if !title_match {
-                return None;
-            }
-            let score = (if artist_match { 0 } else { 20 }) + dur_diff;
-            Some((score, (id, raw_dur_ms)))
-        })
-        .min_by_key(|(score, _)| *score)?
-        .1;
+    let candidates = rank_netease_candidates(songs, title, artist, duration_sec);
+    let mut instrumental_fallback: Option<CachedLyrics> = None;
 
-    let lyric_resp = client
-        .get("https://music.163.com/api/song/lyric")
-        .header("Referer", "https://music.163.com/")
-        .query(&[("id", song_id.to_string()), ("lv", "1".into()), ("tv", "1".into())])
-        .send()
-        .ok()?;
-    let lyric_val = read_json_limited(lyric_resp)?;
-    let lrc_raw = lyric_val["lrc"]["lyric"].as_str().unwrap_or_default();
-    let tlyric_raw = lyric_val["tlyric"]["lyric"].as_str().unwrap_or_default();
-    let mut lines = parse_lrc(lrc_raw);
-    if lines.is_empty() {
-        let instrumental = lrc_raw.contains("纯音乐") || lyric_val["nolyric"].as_bool().unwrap_or(false);
-        if !instrumental {
-            return None;
+    for (song_id, duration_ms) in candidates {
+        let Ok(lyric_resp) = client
+            .get("https://music.163.com/api/song/lyric")
+            .header("Referer", "https://music.163.com/")
+            .query(&[
+                ("id", song_id.to_string()),
+                ("lv", "1".into()),
+                ("tv", "1".into()),
+            ])
+            .send()
+        else {
+            continue;
+        };
+        let Some(lyric_val) = read_json_limited(lyric_resp) else {
+            continue;
+        };
+        let lrc_raw = lyric_val["lrc"]["lyric"].as_str().unwrap_or_default();
+        let tlyric_raw = lyric_val["tlyric"]["lyric"].as_str().unwrap_or_default();
+        let mut lines = parse_lrc(lrc_raw);
+        if lines.is_empty() {
+            let instrumental = lrc_raw.contains("纯音乐")
+                || lyric_val["nolyric"].as_bool().unwrap_or(false)
+                || lyric_val["pureMusic"].as_bool().unwrap_or(false);
+            if instrumental && instrumental_fallback.is_none() {
+                instrumental_fallback = Some(CachedLyrics {
+                    version: CACHE_VERSION,
+                    fetched_at: Utc::now().timestamp(),
+                    source: "netease".into(),
+                    instrumental: true,
+                    duration_ms,
+                    lines: Vec::new(),
+                });
+            }
+            continue;
+        }
+        if !tlyric_raw.is_empty() {
+            merge_translation_lrc(&mut lines, tlyric_raw);
         }
         return Some(CachedLyrics {
-            version: 1,
+            version: CACHE_VERSION,
             fetched_at: Utc::now().timestamp(),
             source: "netease".into(),
-            instrumental: true,
+            instrumental: false,
             duration_ms,
-            lines: Vec::new(),
+            lines,
         });
     }
-    if !tlyric_raw.is_empty() {
-        merge_translation_lrc(&mut lines, tlyric_raw);
-    }
-    Some(CachedLyrics {
-        version: 1,
-        fetched_at: Utc::now().timestamp(),
-        source: "netease".into(),
-        instrumental: false,
-        duration_ms,
-        lines,
-    })
+    instrumental_fallback
 }
 
 fn fetch_kugou(
@@ -1464,35 +1660,27 @@ fn fetch_kugou(
         .ok()?;
     let val = read_json_limited(resp)?;
     let candidates = val["candidates"].as_array()?;
-    let title_low = title.to_ascii_lowercase();
-    let artist_low = artist.to_ascii_lowercase();
-    let expected_sec = expected_duration_ms / 1_000;
+    let expected_sec = (expected_duration_ms + 500) / 1_000;
     let (id, accesskey, cand_dur_ms) = candidates
         .iter()
-        .filter_map(|c| {
+        .enumerate()
+        .filter_map(|(rank, c)| {
             let id = c["id"].as_str()?;
             let key = c["accesskey"].as_str()?;
-            let song = c["song"].as_str().unwrap_or_default().to_ascii_lowercase();
-            let singer = c["singer"].as_str().unwrap_or_default().to_ascii_lowercase();
+            let song = c["song"].as_str().unwrap_or_default().to_owned();
+            let singer = c["singer"].as_str().unwrap_or_default();
             let dur_ms = c["duration"].as_u64().unwrap_or(0);
-            let dur_sec = dur_ms / 1_000;
-            let dur_diff = if expected_sec > 0 && dur_sec > 0 {
-                dur_sec.abs_diff(expected_sec)
-            } else {
-                0
-            };
-            if expected_sec > 0 && dur_sec > 0 && dur_diff > 12 {
-                return None;
-            }
-            let title_ok =
-                song == title_low || song.contains(&title_low) || title_low.contains(&song);
-            if !title_ok {
-                return None;
-            }
-            let artist_ok = artist_low.is_empty()
-                || singer.contains(&artist_low)
-                || artist_low.contains(&singer);
-            let score = (if artist_ok { 0 } else { 20 }) + dur_diff;
+            let dur_sec = (dur_ms + 500) / 1_000;
+            let cand_artists = split_artist_tokens(singer);
+            let score = score_song_candidate(
+                rank,
+                title,
+                artist,
+                expected_sec,
+                &[song],
+                &cand_artists,
+                dur_sec,
+            )?;
             Some((score, (id.to_owned(), key.to_owned(), dur_ms)))
         })
         .min_by_key(|(score, _)| *score)?
@@ -1521,7 +1709,7 @@ fn fetch_kugou(
         return None;
     }
     Some(CachedLyrics {
-        version: 1,
+        version: CACHE_VERSION,
         fetched_at: Utc::now().timestamp(),
         source: "kugou".into(),
         instrumental: false,
@@ -1547,7 +1735,7 @@ fn read_cache(dir: &Path, key: &str) -> Option<CachedLyrics> {
     }
     let bytes = fs::read(&path).ok()?;
     let doc: CachedLyrics = serde_json::from_slice(&bytes).ok()?;
-    if doc.version != 1 {
+    if doc.version != CACHE_VERSION {
         return None;
     }
     let age = Utc::now().timestamp().saturating_sub(doc.fetched_at);
@@ -1666,6 +1854,7 @@ mod tests {
             track_hash: 42,
             playing: true,
             paused_since: None,
+            has_timeline: true,
             anchor_pos_ms: 12_500,
             anchor_at: now,
             last_raw_pos_ms: 12_500,
@@ -1678,7 +1867,7 @@ mod tests {
         assert_eq!(music_loading.secondary, "Artist");
 
         let ready = LyricsLoad::Ready(CachedLyrics {
-            version: 1,
+            version: CACHE_VERSION,
             fetched_at: Utc::now().timestamp(),
             source: "lrclib".into(),
             instrumental: false,
@@ -1724,13 +1913,18 @@ mod tests {
             last_updated_ticks: 0,
             now_filetime_ticks: FILETIME_UNIX_EPOCH_TICKS,
         };
-        let (changed, new_track) = update_playback_state(&mut playback, Some(sample.clone()), t0);
+        let (changed, new_track) = update_playback_state(&mut playback, Some(sample.clone()), t0, 0);
         assert!(changed && new_track.is_some());
         // Broken player with Position=0 still advances monotonically from track start.
         let snap = playback.as_ref().unwrap();
         assert_eq!(snap.position_ms(t0 + Duration::from_millis(2_500), 0), 2_500);
         assert_eq!(snap.position_ms(t0 + Duration::from_millis(2_500), 500), 3_000);
         assert_eq!(snap.position_ms(t0 + Duration::from_millis(2_500), -5_000), 0);
+        // Single-track repeat on timeline-less player wraps past duration instead of freezing.
+        assert_eq!(
+            snap.position_ms(t0 + Duration::from_millis(122_000), 0),
+            2_000
+        );
 
         // Pause freezes position and expires after PAUSE_GRACE_MS.
         let paused_sample = RawSmtcSample {
@@ -1739,12 +1933,113 @@ mod tests {
             ..sample
         };
         let t_pause = t0 + Duration::from_millis(3_000);
-        let (changed, _) = update_playback_state(&mut playback, Some(paused_sample), t_pause);
+        let (changed, _) = update_playback_state(&mut playback, Some(paused_sample), t_pause, 0);
         assert!(changed);
         let snap = playback.as_ref().unwrap();
         assert!(snap.is_live(t_pause + Duration::from_millis(500)));
         assert!(!snap.is_live(t_pause + Duration::from_millis(PAUSE_GRACE_MS)));
         assert_eq!(snap.position_ms(t_pause + Duration::from_millis(1_000), 0), 3_000);
+    }
+
+    #[test]
+    fn stale_smtc_timeline_does_not_leak_across_track_changes() {
+        let t0 = Instant::now();
+        let ticks = FILETIME_UNIX_EPOCH_TICKS + 1_000_000_000;
+        let mut playback = None;
+        let track_a = RawSmtcSample {
+            track: MediaTrack {
+                title: "Song A".into(),
+                artist: "Artist".into(),
+                album: String::new(),
+                duration_ms: 200_000,
+                app_id: "Spotify.exe".into(),
+                browser_like: false,
+            },
+            playing: true,
+            paused: false,
+            raw_pos_ms: 195_000,
+            last_updated_ticks: ticks,
+            now_filetime_ticks: ticks,
+        };
+        update_playback_state(&mut playback, Some(track_a), t0, 0);
+        assert_eq!(playback.as_ref().unwrap().anchor_pos_ms, 195_000);
+
+        // Track changes to Song B, but SMTC still holds Song A's unchanged ticks.
+        let track_b_stale = RawSmtcSample {
+            track: MediaTrack {
+                title: "Song B".into(),
+                artist: "Artist".into(),
+                album: String::new(),
+                duration_ms: 180_000,
+                app_id: "Spotify.exe".into(),
+                browser_like: false,
+            },
+            playing: true,
+            paused: false,
+            raw_pos_ms: 195_000,
+            last_updated_ticks: ticks,
+            now_filetime_ticks: ticks + 2_000_000,
+        };
+        let t1 = t0 + Duration::from_millis(200);
+        update_playback_state(&mut playback, Some(track_b_stale), t1, 0);
+        assert_eq!(playback.as_ref().unwrap().anchor_pos_ms, 0);
+
+        // Once SMTC publishes a fresh timeline for Song B, sync snaps onto it.
+        let track_b_fresh = RawSmtcSample {
+            track: MediaTrack {
+                title: "Song B".into(),
+                artist: "Artist".into(),
+                album: String::new(),
+                duration_ms: 180_000,
+                app_id: "Spotify.exe".into(),
+                browser_like: false,
+            },
+            playing: true,
+            paused: false,
+            raw_pos_ms: 1_200,
+            last_updated_ticks: ticks + 5_000_000,
+            now_filetime_ticks: ticks + 5_000_000,
+        };
+        let t2 = t1 + Duration::from_millis(300);
+        update_playback_state(&mut playback, Some(track_b_fresh), t2, 0);
+        assert_eq!(playback.as_ref().unwrap().anchor_pos_ms, 1_200);
+    }
+
+    #[test]
+    fn scores_cross_script_exact_duration_and_prefers_original_over_remix() {
+        let songs = vec![
+            serde_json::json!({
+                "id": 3430331915u64,
+                "name": "バーンアウト",
+                "duration": 132000u64,
+                "artists": [{"name": "柿崎ユウタ"}]
+            }),
+            serde_json::json!({
+                "id": 2706328904u64,
+                "name": "Lepido",
+                "duration": 219559u64,
+                "artists": [{"name": "柿崎ユウタ"}]
+            }),
+        ];
+        let ranked = rank_netease_candidates(&songs, "burnout", "カササギ", 132);
+        assert_eq!(ranked.first().copied(), Some((3430331915, 132000)));
+
+        let remix_first = vec![
+            serde_json::json!({
+                "id": 100u64,
+                "name": "Wannabe (Remix)",
+                "duration": 200000u64,
+                "artists": [{"name": "Unlike Pluto"}]
+            }),
+            serde_json::json!({
+                "id": 200u64,
+                "name": "Wannabe",
+                "duration": 190000u64,
+                "artists": [{"name": "Unlike Pluto"}]
+            }),
+        ];
+        let ranked_orig = rank_netease_candidates(&remix_first, "Wannabe", "Unlike Pluto", 0);
+        assert_eq!(ranked_orig.first().copied(), Some((200, 190000)));
     }
 
     #[test]
@@ -1798,6 +2093,11 @@ mod tests {
             parse_window_title_track("QQMusic.exe", "晴天 - 周杰伦"),
             Some(("晴天".into(), "周杰伦".into()))
         );
+        assert_eq!(
+            parse_window_title_track("Spotify.exe", "カササギ - burnout"),
+            Some(("burnout".into(), "カササギ".into()))
+        );
+        assert_eq!(parse_window_title_track("Spotify.exe", "Spotify Premium"), None);
     }
 
     #[test]
@@ -1837,7 +2137,7 @@ mod tests {
         );
         let now = Instant::now();
         let mut playback = None;
-        update_playback_state(&mut playback, Some(sample), now);
+        update_playback_state(&mut playback, Some(sample), now, 0);
         if let Some(pb) = playback.as_mut() {
             if pb.track.duration_ms == 0 && doc.duration_ms > 0 {
                 pb.track.duration_ms = doc.duration_ms;
@@ -1860,7 +2160,7 @@ mod tests {
     fn cache_round_trip_writes_atomically_and_reads_valid_entries() {
         let dir = tempfile::tempdir().unwrap();
         let doc = CachedLyrics {
-            version: 1,
+            version: CACHE_VERSION,
             fetched_at: Utc::now().timestamp(),
             source: "lrclib".into(),
             instrumental: false,
