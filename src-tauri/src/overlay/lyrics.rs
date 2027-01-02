@@ -467,9 +467,7 @@ fn worker_loop(
                 .ok()
                 .and_then(|op| op.join().ok());
         }
-        let smtc_sample = manager.as_ref().and_then(poll_smtc_session);
-        let used_fallback = smtc_sample.is_none();
-        let sample = smtc_sample.or_else(poll_window_title_fallback);
+        let (sample, used_fallback) = poll_media_source(manager.as_ref());
         if used_fallback && sample.is_some() && !warned_fallback {
             warned_fallback = true;
             crate::toast(
@@ -590,6 +588,25 @@ fn session_status(
     session: &GlobalSystemMediaTransportControlsSession,
 ) -> Option<GlobalSystemMediaTransportControlsSessionPlaybackStatus> {
     session.GetPlaybackInfo().ok()?.PlaybackStatus().ok()
+}
+
+fn poll_media_source(
+    manager: Option<&GlobalSystemMediaTransportControlsSessionManager>,
+) -> (Option<RawSmtcSample>, bool) {
+    let smtc = manager.and_then(poll_smtc_session);
+    match smtc {
+        Some(s) if s.playing => (Some(s), false),
+        paused_smtc => match poll_window_title_fallback() {
+            Some(fb) if fb.playing => (Some(fb), true),
+            fb => match paused_smtc {
+                Some(s) => (Some(s), false),
+                None => {
+                    let is_fb = fb.is_some();
+                    (fb, is_fb)
+                }
+            },
+        },
+    }
 }
 
 fn poll_smtc_session(
@@ -1729,6 +1746,62 @@ mod tests {
             parse_window_title_track("QQMusic.exe", "晴天 - 周杰伦"),
             Some(("晴天".into(), "周杰伦".into()))
         );
+    }
+
+    #[test]
+    #[ignore = "reads live Windows SMTC / player window and fetches public lyrics"]
+    fn live_probe_playing_track_and_lyrics() {
+        let com_ok = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() };
+        let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
+            .ok()
+            .and_then(|op| op.join().ok());
+        let (sample, used_fallback) = poll_media_source(manager.as_ref());
+        let mode = if used_fallback {
+            "WindowTitle+WASAPI"
+        } else {
+            "SMTC"
+        };
+        let sample = sample.expect("no active SMTC session or supported music window detected");
+        println!(
+            "DETECTED [{mode}]: app={} playing={} paused={} title={:?} artist={:?} raw_pos_ms={} dur_ms={}",
+            sample.track.app_id,
+            sample.playing,
+            sample.paused,
+            sample.track.title,
+            sample.track.artist,
+            sample.raw_pos_ms,
+            sample.track.duration_ms
+        );
+        let key = sample.track.key();
+        let doc = resolve_lyrics(&sample.track, &key, None);
+        let tr_count = doc.lines.iter().filter(|l| l.translation.is_some()).count();
+        println!(
+            "LYRICS: source={} instrumental={} dur_ms={} lines={} translated={}",
+            doc.source,
+            doc.instrumental,
+            doc.duration_ms,
+            doc.lines.len(),
+            tr_count
+        );
+        let now = Instant::now();
+        let mut playback = None;
+        update_playback_state(&mut playback, Some(sample), now);
+        if let Some(pb) = playback.as_mut() {
+            if pb.track.duration_ms == 0 && doc.duration_ms > 0 {
+                pb.track.duration_ms = doc.duration_ms;
+            }
+            let load = LyricsLoad::Ready(doc.clone());
+            let view0 = build_lyric_view(pb, Some(&load), now, true, 0);
+            println!("VIEW@now: {:?}", view0);
+            let sample_time = now + Duration::from_secs(15);
+            let view15 = build_lyric_view(pb, Some(&load), sample_time, true, 0);
+            println!("VIEW@+15s: {:?}", view15);
+        }
+        if com_ok {
+            unsafe {
+                CoUninitialize();
+            }
+        }
     }
 
     #[test]
